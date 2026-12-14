@@ -248,9 +248,9 @@ export const HOST_BASE_PER_SOL = 50;
 /** Buildings within NEST_TERRITORY + HOST_NEAR tiles of a burrow add pressure. */
 export const HOST_NEAR = 3;
 /** Pressure per period from one building: (NEST_TERRITORY + HOST_NEAR + 1 - distance in tiles) * this. */
-export const HOST_BUILDING = 2;
+export const HOST_BUILDING = 3;
 /** One dig (ice or regolith) inside a burrow's territory. */
-export const HOST_MINE = 4;
+export const HOST_MINE = 8;
 /** One of the burrow's creatures killed. */
 export const HOST_KILL = 12;
 /** Decay per period for a burrow under no pressure, down to the floor. */
