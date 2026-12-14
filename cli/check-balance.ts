@@ -29,8 +29,25 @@ if (!m) {
 }
 const wins = Number(m[1]);
 const total = Number(m[2]);
+if (total !== count) {
+  console.error(`check-balance: FAIL, runner reported ${total} matches, expected ${count}`);
+  process.exit(1);
+}
+
+// Every per-seed line must report a closed ledger (audit clean at the end).
+const seedLines = (res.stdout ?? '').split('\n').filter((l) => /^seed \d+:/.test(l));
+if (seedLines.length !== count) {
+  console.error(`check-balance: FAIL, ${seedLines.length} per-seed lines, expected ${count}`);
+  process.exit(1);
+}
+const open = seedLines.filter((l) => !/\| ledger closed \|/.test(l));
+if (open.length > 0) {
+  console.error(`check-balance: FAIL, ledger not closed on ${open.length} seed(s):\n  ${open.join('\n  ')}`);
+  process.exit(1);
+}
+
 if (wins < minWins) {
   console.error(`check-balance: FAIL, won ${wins}/${total}, need at least ${minWins}`);
   process.exit(1);
 }
-console.log(`check-balance: ok, won ${wins}/${total} (floor ${minWins})`);
+console.log(`check-balance: ok, won ${wins}/${total} (floor ${minWins}), all ledgers closed`);

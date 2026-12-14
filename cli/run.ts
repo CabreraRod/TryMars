@@ -30,4 +30,5 @@ for (let s = seed; s < seed + count; s++) {
     for (const e of g.log.filter((e) => e.kind !== 'info').slice(-25)) console.log(`  [${(e.tick / TICKS_PER_SOL).toFixed(2)}] ${e.text}`);
   }
 }
-if (count > 1) console.log(`won ${wins}/${count}`);
+// Always printed (also for count 1): cli/check-balance.ts parses it.
+console.log(`won ${wins}/${count}`);
