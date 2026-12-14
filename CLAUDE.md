@@ -68,8 +68,9 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
 3. Re-run the same sweep, and a wider one (`npm run sim -- 1 100`) for anything that
    moves the result. Compare win rate and loss reasons against the baseline.
 4. Put the before/after win rate in the commit message or PR. CI fails below 14/20
-   (`npx tsx cli/check-balance.ts 1 20 14`). If a deliberate difficulty change needs a
-   new floor, change it in the workflow in the same PR and say why.
+   (`npm run check:balance`, i.e. `cli/check-balance.ts 1 20 14`). If a deliberate
+   difficulty change needs a new floor, change it in that `package.json` script in the
+   same PR and say why.
 
 ## Testing expectations
 
