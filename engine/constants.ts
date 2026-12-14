@@ -1,0 +1,208 @@
+// Game constants. Every quantity in the engine is an integer:
+// energy in joules (J), mass in kilograms (kg), positions in centi-tiles
+// (1 tile = 100 units), time in ticks. No floating point in the simulation.
+
+/** One sol (Mars day) is 88,775 s; it is split into 1,000 ticks of 88.775 s. */
+export const TICKS_PER_SOL = 1000;
+/** Mars seconds per tick, times 1,000 (88.775 s). */
+export const MILLIS_PER_TICK = 88_775;
+
+export const MAP_W = 48;
+export const MAP_H = 48;
+export const TILE = 100; // centi-tiles per tile
+
+/** The crew lands at the start of this sol; the habitat must be ready by then. */
+export const CREW_LANDING_SOL = 10;
+export const CREW_LANDING_TICK = CREW_LANDING_SOL * TICKS_PER_SOL;
+
+/** Habitat stocks required when the crew lands. */
+export const HABITAT_WATER_KG = 300;
+export const HABITAT_O2_KG = 200;
+
+/** Scripted dust storm (ticks). Solar output falls to DUST_FACTOR / 1000. */
+export const DUST_START = 6 * TICKS_PER_SOL;
+export const DUST_END = 7 * TICKS_PER_SOL + 600;
+export const DUST_FACTOR = 300;
+
+/** Energy delivered in one tick by a load or source of `watts`. */
+export function joulesPerTick(watts: number): number {
+  return Math.floor((watts * MILLIS_PER_TICK) / 1000);
+}
+
+export const MJ = 1_000_000;
+
+export type Material = 'ice' | 'water' | 'o2' | 'h2' | 'regolith' | 'parts' | 'module' | 'J';
+export const MATERIALS: Material[] = ['ice', 'water', 'o2', 'h2', 'regolith', 'parts', 'module', 'J'];
+/** Mass of one unit of each material, kg. Energy has no mass. */
+export const KG_PER_UNIT: Record<Material, number> = {
+  ice: 1,
+  water: 1,
+  o2: 1,
+  h2: 1,
+  regolith: 1,
+  parts: 5,
+  module: 10,
+  J: 0,
+};
+
+export type BuildingKind =
+  | 'lander'
+  | 'solar'
+  | 'battery'
+  | 'pad'
+  | 'waterplant'
+  | 'electrolyzer'
+  | 'printer'
+  | 'turret'
+  | 'habitat'
+  | 'robotbay';
+
+export interface BuildingSpec {
+  name: string;
+  /** Parts needed to build it. */
+  parts: number;
+  /** Builder-ticks of work once all parts are on site. */
+  buildTicks: number;
+  hp: number;
+  /** Draw while working, W. */
+  power: number;
+  /** Peak generation, W. */
+  solar?: number;
+  /** Energy storage capacity, J. */
+  storage?: number;
+  /** Charge rate for robots, W. */
+  chargeW?: number;
+  /** Recipe: inputs → outputs over `ticks` of powered work. Mass must balance. */
+  recipe?: { inputs: Partial<Record<Material, number>>; outputs: Partial<Record<Material, number>>; ticks: number };
+  /** Output buffer limit, kg; the factory stops when its outputs reach it. */
+  outputCap?: number;
+  key: string;
+  help: string;
+}
+
+export const BUILDINGS: Record<BuildingKind, BuildingSpec> = {
+  lander: {
+    name: 'Lander',
+    parts: 0,
+    buildTicks: 0,
+    hp: 400,
+    power: 0,
+    solar: 2000,
+    storage: 60 * MJ,
+    chargeW: 3000,
+    key: '',
+    help: 'Depot for parts and stocks. Small solar array, battery and a robot charging port.',
+  },
+  solar: { name: 'Solar panel', parts: 4, buildTicks: 40, hp: 80, power: 0, solar: 3000, key: '1', help: '3 kW peak in daylight. Dust storms cut output.' },
+  battery: { name: 'Battery', parts: 6, buildTicks: 50, hp: 100, power: 0, storage: 150 * MJ, key: '2', help: 'Stores 150 MJ for the night.' },
+  pad: { name: 'Charging pad', parts: 5, buildTicks: 40, hp: 100, power: 0, chargeW: 6000, key: '3', help: 'Recharges robots at 6 kW.' },
+  waterplant: {
+    name: 'Water plant',
+    parts: 8,
+    buildTicks: 60,
+    hp: 120,
+    power: 3000,
+    recipe: { inputs: { ice: 10 }, outputs: { water: 10 }, ticks: 30 },
+    outputCap: 60,
+    key: '4',
+    help: 'Melts and filters ice into water. Needs ice from a miner.',
+  },
+  printer: {
+    name: 'Parts printer',
+    parts: 10,
+    buildTicks: 70,
+    hp: 120,
+    power: 3000,
+    recipe: { inputs: { regolith: 5 }, outputs: { parts: 1 }, ticks: 25 },
+    outputCap: 60,
+    key: '5',
+    help: 'Sinters regolith into parts (5 kg each). Needs regolith from a miner.',
+  },
+  electrolyzer: {
+    name: 'Electrolyzer',
+    parts: 10,
+    buildTicks: 70,
+    hp: 120,
+    power: 4000,
+    recipe: { inputs: { water: 9 }, outputs: { o2: 8, h2: 1 }, ticks: 30 },
+    outputCap: 60,
+    key: '6',
+    help: 'Splits water into oxygen and hydrogen.',
+  },
+  habitat: {
+    name: 'Habitat',
+    parts: 20,
+    buildTicks: 150,
+    hp: 300,
+    power: 1000,
+    key: '7',
+    help: `Home for the crew. Needs power, ${HABITAT_WATER_KG} kg water and ${HABITAT_O2_KG} kg oxygen when they land.`,
+  },
+  turret: { name: 'Laser turret', parts: 8, buildTicks: 50, hp: 200, power: 300, key: '8', help: 'Steady beam, 7-tile range. 0.3 kW idle, 2.5 kW firing.' },
+  robotbay: { name: 'Robot bay', parts: 12, buildTicks: 80, hp: 150, power: 3000, key: '9', help: 'Assembles a new robot from 15 parts.' },
+};
+
+export const BUILDABLE: BuildingKind[] = ['solar', 'battery', 'pad', 'waterplant', 'printer', 'electrolyzer', 'habitat', 'turret', 'robotbay'];
+
+export const TURRET_FIRE_W = 2500;
+export const TURRET_RANGE = 7 * TILE;
+export const TURRET_DPS = 8; // hp per tick
+
+/** Load shedding: battery share (%) kept back from robot charging and from factories. */
+export const CHARGE_RESERVE = 25;
+export const FACTORY_RESERVE = 50;
+
+export type RobotKind = 'builder' | 'miner' | 'hauler';
+export const ROBOT_NAMES: Record<RobotKind, string> = { builder: 'Builder', miner: 'Miner', hauler: 'Hauler' };
+export const ROBOT_BATTERY = 40 * MJ;
+export const ROBOT_IDLE_W = 50;
+export const ROBOT_ACTIVE_W = 300;
+export const ROBOT_ARMED_FIRE_W = 1500;
+export const ROBOT_SPEED = 25; // centi-tiles per tick
+export const ROBOT_HP = 80;
+export const ROBOT_LOW = 25; // percent: go recharge below this
+export const ROBOT_FULL = 95; // percent: leave the charger above this
+export const ROBOT_CARRY_KG = 30;
+export const MINE_KG = 25;
+export const MINE_TICKS = 25;
+export const ARMED_RANGE = 4 * TILE;
+export const ARMED_DPS = 3;
+export const RESCUE_J = 10 * MJ;
+export const ROBOT_BAY_PARTS = 15;
+export const ROBOT_BAY_TICKS = 100;
+export const ROBOT_BAY_START_J = 15 * MJ;
+export const REPAIR_TICKS = 20;
+export const REPAIR_HP = 40;
+
+/** Starting kit delivered by the cargo lander. */
+export const KIT_PARTS = 60;
+export const KIT_LANDER_J = 40 * MJ;
+export const KIT_ROBOT_CHARGE = 80; // percent
+export const CREW_MODULES = 4;
+
+export const ALIEN_SPEED = 30;
+export const ALIEN_RANGE = 110; // melee reach, centi-tiles
+
+/** Raids before the crew lands, then the escalation when it does. */
+export interface WaveSpec {
+  tick: number;
+  count: number;
+  hp: number;
+  dmg: number;
+  arrival: boolean;
+}
+export const WAVES: WaveSpec[] = [
+  { tick: 3200, count: 2, hp: 40, dmg: 1, arrival: false },
+  { tick: 4100, count: 2, hp: 40, dmg: 1, arrival: false },
+  { tick: 5000, count: 3, hp: 45, dmg: 1, arrival: false },
+  { tick: 5800, count: 3, hp: 45, dmg: 2, arrival: false },
+  { tick: 6500, count: 4, hp: 50, dmg: 2, arrival: false }, // inside the dust storm
+  { tick: 7400, count: 4, hp: 50, dmg: 2, arrival: false },
+  { tick: 8300, count: 5, hp: 55, dmg: 2, arrival: false },
+  { tick: 9200, count: 5, hp: 55, dmg: 2, arrival: false },
+  { tick: 10200, count: 10, hp: 90, dmg: 3, arrival: true },
+  { tick: 10600, count: 8, hp: 110, dmg: 4, arrival: true },
+];
+
+export type JobCategory = 'build' | 'repair' | 'mine' | 'haul';
+export const JOB_CATEGORIES: JobCategory[] = ['build', 'repair', 'mine', 'haul'];

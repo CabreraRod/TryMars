@@ -1,0 +1,21 @@
+{
+  "name": "trymars",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Mars Colony Simulator: a deterministic colony and defence strategy game",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "sim": "tsx cli/run.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.3",
+    "vitest": "^5.1.2"
+  }
+}

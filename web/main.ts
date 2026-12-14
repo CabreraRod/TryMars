@@ -1,0 +1,411 @@
+// Browser client: runs the engine on a clock, draws it, and turns clicks and
+// keys into orders. All game rules live in engine/; this file only reads
+// state and sends orders.
+
+import {
+  BUILDABLE,
+  BUILDINGS,
+  CREW_LANDING_TICK,
+  JOB_CATEGORIES,
+  MAP_H,
+  MAP_W,
+  MJ,
+  ROBOT_BATTERY,
+  ROBOT_BAY_PARTS,
+  ROBOT_NAMES,
+  TICKS_PER_SOL,
+  type BuildingKind,
+  type JobCategory,
+  type Material,
+  type RobotKind,
+} from '../engine/constants.ts';
+import { Game, inDustStorm, sunFactor, timeOfDay, type Building, type Robot, type Task } from '../engine/game.ts';
+import { objectives } from '../engine/objectives.ts';
+import { MAP_PX, PX, clampCamera, render, type View } from './render.ts';
+
+const TICKS_PER_SECOND_AT_1X = 10;
+
+let game = new Game(seedFromUrl());
+let speed = 1; // 0 = paused
+let acc = 0;
+let last = performance.now();
+const view: View = { placing: null, hover: null, selected: null, zoom: 2, camX: 0, camY: 0 };
+
+function centreOnLander() {
+  view.zoom = 2;
+  view.camX = MAP_PX / 2 - MAP_PX / 4;
+  view.camY = MAP_PX / 2 - MAP_PX / 4;
+  clampCamera(view);
+}
+centreOnLander();
+
+const canvas = document.getElementById('map') as HTMLCanvasElement;
+const ctx = canvas.getContext('2d')!;
+const $ = (id: string) => document.getElementById(id)!;
+
+function seedFromUrl(): number {
+  const p = new URLSearchParams(location.search).get('seed');
+  return p ? Number(p) >>> 0 : 1 + Math.floor(Math.random() * 1_000_000);
+}
+
+function newGame(seed: number) {
+  game = new Game(seed);
+  view.selected = null;
+  view.placing = null;
+  centreOnLander();
+  speed = 1;
+  history.replaceState(null, '', `?seed=${seed}`);
+  $('overlay').hidden = true;
+  renderPanels();
+}
+
+// ---------- formatting ----------
+
+const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+const mj = (j: number) => (j / MJ).toFixed(j < 10 * MJ ? 1 : 0) + ' MJ';
+const kw = (jPerTick: number) => ((jPerTick / 88.775) / 1000).toFixed(1) + ' kW';
+const MATERIAL_NAMES: Record<Material, string> = { ice: 'Ice', water: 'Water', o2: 'Oxygen', h2: 'Hydrogen', regolith: 'Regolith', parts: 'Parts', module: 'Weapon modules', J: 'Energy' };
+const unit = (m: Material) => (m === 'parts' || m === 'module' ? '' : ' kg');
+
+function clock(tick: number): string {
+  const t = timeOfDay(tick);
+  const mins = Math.floor((t * 24 * 60) / 1000);
+  return `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
+}
+
+function taskText(g: Game, r: Robot): string {
+  if (r.dead) return 'Battery empty, waiting for help';
+  if (r.firing) return 'Firing at an alien';
+  const t: Task | null = r.task;
+  if (!t) return r.armPending ? 'Going to fit a weapon' : 'Idle';
+  const name = (id: number) => {
+    const b = g.building(id);
+    return b ? BUILDINGS[b.kind].name.toLowerCase() : 'site';
+  };
+  switch (t.type) {
+    case 'build': return t.phase === 'work' ? `Building ${name(t.site)}` : `Bringing parts to ${name(t.site)}`;
+    case 'repair': return `Repairing ${name(t.target)}`;
+    case 'mine': return t.phase === 'deliver' ? `Delivering ${t.what} to ${name(t.dest)}` : `Mining ${t.what}`;
+    case 'haul': return `Hauling ${MATERIAL_NAMES[t.material].toLowerCase()} to ${name(t.to)}`;
+    case 'rescue': return `Recharging robot #${t.target}`;
+    case 'charge': return r.charging ? 'Charging' : 'Going to charge';
+    case 'arm': return 'Fitting a weapon module';
+    case 'return': return 'Returning cargo to the lander';
+  }
+}
+
+function pctBar(frac: number): string {
+  const cls = frac < 0.25 ? 'low' : frac < 0.5 ? 'mid' : '';
+  return `<div class="bar ${cls}"><div style="width:${Math.round(Math.max(0, Math.min(1, frac)) * 100)}%"></div></div>`;
+}
+
+// ---------- panels ----------
+
+function renderTop() {
+  const s = game.state;
+  const sol = Math.floor(s.tick / TICKS_PER_SOL);
+  const left = CREW_LANDING_TICK - s.tick;
+  const sun = sunFactor(s.tick);
+  const badge = inDustStorm(s.tick)
+    ? '<span class="badge storm">Dust storm</span>'
+    : sun > 0 ? '<span class="badge day">Day</span>' : '<span class="badge night">Night</span>';
+  const crew = s.crewLanded
+    ? '<span class="stat countdown"><b>Crew on Mars</b></span>'
+    : `<span class="stat countdown">Crew lands in <b>${(left / TICKS_PER_SOL).toFixed(2)} sols</b></span>`;
+  const speeds = [0, 1, 2, 4]
+    .map((v) => `<button data-act="speed" data-v="${v}" class="${speed === v ? 'on' : ''}">${v === 0 ? '❚❚' : v + '×'}</button>`)
+    .join('');
+  $('topbar').innerHTML = `<h1>MARS COLONY · ACT 1</h1>
+    <span class="stat">Sol <b>${sol}</b> · <b>${clock(s.tick)}</b></span>${badge}${crew}
+    <span class="stat">Seed <b>${s.seed}</b></span>
+    <div class="speed">${speeds}</div>`;
+}
+
+function renderObjectives() {
+  const list = objectives(game);
+  const cur = list.find((o) => !o.done);
+  $('objectives').innerHTML = `<h3>Objectives</h3>` +
+    list.map((o) => `<div class="obj ${o.done ? 'done' : o === cur ? 'current' : ''}">${o.done ? '✓' : o === cur ? '▸' : '·'} ${esc(o.title)}</div>`).join('') +
+    (cur ? `<div class="hint">${esc(cur.hint)}</div>` : '');
+}
+
+function renderBuild() {
+  const l = game.lander();
+  const parts = l ? game.stock(l, 'parts') : 0;
+  $('build').innerHTML = `<h3>Build <span class="muted">· ${parts} parts at the lander · right-click or Esc cancels</span></h3><div class="buildgrid">` +
+    BUILDABLE.map((k) => {
+      const sp = BUILDINGS[k];
+      return `<button data-act="place" data-k="${k}" class="${view.placing === k ? 'on' : ''}" title="${esc(sp.help)}"><kbd>${sp.key}</kbd> ${esc(sp.name)}<small>${sp.parts} parts${sp.power ? ' · ' + (sp.power / 1000).toFixed(1) + ' kW' : ''}</small></button>`;
+    }).join('') + '</div>';
+}
+
+function inventory(acc: (m: Material) => number): string {
+  const rows = (['parts', 'ice', 'water', 'o2', 'h2', 'regolith', 'module'] as Material[])
+    .filter((m) => acc(m) > 0)
+    .map((m) => `<span>${MATERIAL_NAMES[m]}</span><span>${acc(m)}${unit(m)}</span>`);
+  return rows.length ? `<div class="kv">${rows.join('')}</div>` : '<div class="muted">Empty</div>';
+}
+
+function renderSelection() {
+  const sel = view.selected;
+  const el = $('selection');
+  if (!sel) {
+    el.innerHTML = `<h3>Selection</h3><div class="muted">Click a building or robot. Keys: <kbd>1</kbd>–<kbd>9</kbd> build, <kbd>Space</kbd> pause.</div>`;
+    return;
+  }
+  if (sel.k === 'b') {
+    const b = game.building(sel.id);
+    if (!b) { view.selected = null; return renderSelection(); }
+    const sp = BUILDINGS[b.kind];
+    let html = `<h3>${esc(sp.name)}</h3><div class="muted">${esc(sp.help)}</div>`;
+    html += `<div class="row"><span class="label">Integrity</span>${pctBar(b.hp / sp.hp)}<span class="val">${b.hp}/${sp.hp}</span></div>`;
+    if (!b.built) {
+      html += `<div class="row"><span class="label">Parts</span>${pctBar(b.partsDelivered / sp.parts)}<span class="val">${b.partsDelivered}/${sp.parts}</span></div>`;
+      html += `<div class="row"><span class="label">Assembly</span>${pctBar(b.progress / sp.buildTicks)}<span class="val">${Math.floor((b.progress * 100) / sp.buildTicks)}%</span></div>`;
+      html += `<div class="actions"><button data-act="cancel" data-id="${b.id}">Cancel site (parts back to lander)</button></div>`;
+    } else {
+      if (sp.power) html += `<div class="row"><span class="label">Power</span><span class="val">${b.enabled ? (b.powered ? 'On' : 'Waiting for power or input') : 'Switched off'}</span></div>`;
+      if (sp.storage) html += `<div class="row"><span class="label">Stored</span>${pctBar(game.stock(b, 'J') / sp.storage)}<span class="val">${mj(game.stock(b, 'J'))}</span></div>`;
+      if (sp.recipe) html += `<div class="row"><span class="label">Batch</span>${pctBar(b.work / sp.recipe.ticks)}</div>`;
+      html += inventory((m) => (m === 'J' ? 0 : game.stock(b, m)));
+      if (b.kind === 'robotbay') {
+        html += `<div class="row"><span class="label">Queue</span><span class="val">${b.queue} × ${ROBOT_NAMES[b.queueKind]} · parts ${game.stock(b, 'parts')}/${ROBOT_BAY_PARTS}</span></div>`;
+        html += '<div class="actions">' + (['builder', 'miner', 'hauler'] as RobotKind[])
+          .map((k) => `<button data-act="queue" data-id="${b.id}" data-k="${k}" ${b.queue > 0 && b.queueKind !== k ? 'disabled' : ''}>+ ${ROBOT_NAMES[k]}</button>`).join('') + '</div>';
+      }
+      if (b.kind !== 'lander') html += `<div class="actions"><button data-act="toggle" data-id="${b.id}">${b.enabled ? 'Switch off' : 'Switch on'}</button></div>`;
+    }
+    el.innerHTML = html;
+    return;
+  }
+  const r = game.robot(sel.id);
+  if (!r) { view.selected = null; return renderSelection(); }
+  const l = game.lander();
+  const modules = l ? game.stock(l, 'module') : 0;
+  let html = `<h3>${ROBOT_NAMES[r.kind]} #${r.id}${r.armed ? ' · armed' : ''}</h3>`;
+  html += `<div class="row"><span class="label">Battery</span>${pctBar(game.battery(r) / ROBOT_BATTERY)}<span class="val">${game.batteryPct(r)}%</span></div>`;
+  html += `<div class="row"><span class="label">Integrity</span>${pctBar(r.hp / 80)}<span class="val">${r.hp}/80</span></div>`;
+  html += `<div class="row"><span class="label">Doing</span><span class="val">${esc(taskText(game, r))}</span></div>`;
+  const c = game.carrying(r);
+  if (c) html += `<div class="row"><span class="label">Carrying</span><span class="val">${c.q}${unit(c.m)} ${MATERIAL_NAMES[c.m].toLowerCase()}</span></div>`;
+  html += `<div class="muted">Specialty: ${r.kind === 'builder' ? 'building and repair (2× faster)' : r.kind === 'miner' ? 'mining (2× yield)' : 'hauling (2× load)'}. Robots help with other jobs by priority.</div>`;
+  if (!r.armed) html += `<div class="actions"><button data-act="arm" data-id="${r.id}" ${modules < 1 || r.armPending ? 'disabled' : ''}>Fit weapon module (${modules} available)</button></div>`;
+  el.innerHTML = html;
+}
+
+function renderColony() {
+  const s = game.state;
+  const p = game.power;
+  const l = game.lander();
+  const hab = game.habitatStatus();
+  const pri = (c: JobCategory) => `<span class="pri"><button data-act="pri" data-c="${c}" data-v="${s.priorities[c] - 1}">−</button><b style="width:14px;text-align:center">${s.priorities[c]}</b><button data-act="pri" data-c="${c}" data-v="${s.priorities[c] + 1}">+</button></span>`;
+  const modes = (['auto', 'ice', 'regolith'] as const).map((m) => `<button data-act="miner" data-v="${m}" class="${s.minerMode === m ? 'on' : ''}">${m}</button>`).join('');
+  $('colony').innerHTML = `<h3>Power</h3>
+    <div class="row"><span class="label">Solar</span><span class="val">${kw(p.generatedJ)}</span><span class="label">Demand</span><span class="val">${kw(p.demandJ)}</span></div>
+    <div class="row"><span class="label">Batteries</span>${pctBar(p.capacityJ ? p.storedJ / p.capacityJ : 0)}<span class="val">${mj(p.storedJ)} / ${mj(p.capacityJ)}</span></div>
+    ${p.shortfall ? '<div class="row" style="color:var(--bad)">Power shortfall: low-priority loads are shed (factories below 50% battery, chargers below 25%).</div>' : ''}
+    <h3 style="margin-top:10px">Job priorities <span class="muted">· 0 = off, 5 = first</span></h3>
+    ${JOB_CATEGORIES.map((c) => `<div class="row"><span class="label">${c[0].toUpperCase() + c.slice(1)}</span>${pri(c)}</div>`).join('')}
+    <div class="row"><span class="label">Miners dig</span><span class="pri">${modes}</span></div>
+    <h3 style="margin-top:10px">Stocks</h3>
+    <div class="kv"><span>Lander</span><span>${l ? (['parts', 'ice', 'water', 'o2', 'regolith', 'module'] as Material[]).map((m) => `${MATERIAL_NAMES[m].toLowerCase()} ${game.stock(l, m)}${unit(m)}`).join(' · ') : 'destroyed'}</span>
+    <span>Habitat</span><span>${hab.built ? `water ${hab.water}/300 kg · oxygen ${hab.o2}/200 kg · ${hab.powered ? 'powered' : 'no power'}` : 'not built'}</span>
+    <span>Killed</span><span>${s.stats.aliensKilled} aliens</span></div>`;
+}
+
+function renderRobots() {
+  $('robots').innerHTML = `<h3>Robots (${game.state.robots.length})</h3>` + game.state.robots.map((r) => {
+    const sel = view.selected?.k === 'r' && view.selected.id === r.id;
+    return `<div class="robot ${sel ? 'sel' : ''}" data-act="selrobot" data-id="${r.id}"><span>${r.armed ? '⚔ ' : ''}${ROBOT_NAMES[r.kind]} #${r.id}</span>${pctBar(game.battery(r) / ROBOT_BATTERY)}<span class="task">${esc(taskText(game, r))}</span></div>`;
+  }).join('');
+}
+
+function renderLog() {
+  const items = game.log.slice(-14).reverse();
+  $('log').innerHTML = '<h3>Event log</h3>' + items.map((e) => `<div class="entry ${e.kind}">[${(e.tick / TICKS_PER_SOL).toFixed(2)}] ${esc(e.text)}</div>`).join('');
+}
+
+function renderOverlay() {
+  const s = game.state;
+  const o = $('overlay');
+  if (!s.outcome) { o.hidden = true; return; }
+  if (!o.hidden) return;
+  o.hidden = false;
+  o.innerHTML = `<div class="card"><h2 class="${s.outcome}">${s.outcome === 'won' ? 'Act 1 complete' : 'Mission failed'}</h2>
+    <p>${esc(s.outcomeReason)}</p>
+    <p>Sol ${(s.tick / TICKS_PER_SOL).toFixed(2)} · ${s.stats.aliensKilled} aliens stopped · ${s.robots.length} robots left</p>
+    <div class="actions" style="justify-content:center"><button data-act="retry">Retry this seed</button><button data-act="new">New map</button></div></div>`;
+}
+
+function renderPanels() {
+  renderTop();
+  renderObjectives();
+  renderBuild();
+  renderSelection();
+  renderColony();
+  renderRobots();
+  renderLog();
+  renderOverlay();
+}
+
+// ---------- input ----------
+
+/** Mouse position in map pixels (16 per tile), through the camera. */
+function mapPos(ev: MouseEvent): { x: number; y: number } {
+  const r = canvas.getBoundingClientRect();
+  const fx = (ev.clientX - r.left) / r.width;
+  const fy = (ev.clientY - r.top) / r.height;
+  return { x: view.camX + (fx * MAP_PX) / view.zoom, y: view.camY + (fy * MAP_PX) / view.zoom };
+}
+
+function tileAt(ev: MouseEvent): { tx: number; ty: number } {
+  const p = mapPos(ev);
+  return { tx: Math.floor(p.x / PX), ty: Math.floor(p.y / PX) };
+}
+
+function pickAt(ev: MouseEvent): View['selected'] {
+  const p = mapPos(ev);
+  const x = (p.x * 100) / PX;
+  const y = (p.y * 100) / PX;
+  let best: Robot | undefined;
+  let bd = 70 * 70;
+  for (const rb of game.state.robots) {
+    const d = (rb.x - x) ** 2 + (rb.y - y) ** 2;
+    if (d < bd) { bd = d; best = rb; }
+  }
+  if (best) return { k: 'r', id: best.id };
+  const t = tileAt(ev);
+  const b: Building | undefined = game.occupied(t.tx, t.ty);
+  return b ? { k: 'b', id: b.id } : null;
+}
+
+// Left button: click to place or select; drag to pan. Wheel: zoom at the cursor.
+let drag: { x: number; y: number; camX: number; camY: number; moved: boolean } | null = null;
+
+canvas.addEventListener('mousemove', (ev) => {
+  const t = tileAt(ev);
+  view.hover = t.tx >= 0 && t.ty >= 0 && t.tx < MAP_W && t.ty < MAP_H ? t : null;
+  if (drag) {
+    const r = canvas.getBoundingClientRect();
+    const dx = ev.clientX - drag.x;
+    const dy = ev.clientY - drag.y;
+    if (Math.abs(dx) + Math.abs(dy) > 5) drag.moved = true;
+    if (drag.moved) {
+      view.camX = drag.camX - (dx / r.width) * (MAP_PX / view.zoom);
+      view.camY = drag.camY - (dy / r.height) * (MAP_PX / view.zoom);
+      clampCamera(view);
+    }
+  }
+});
+canvas.addEventListener('mouseleave', () => {
+  view.hover = null;
+  drag = null;
+});
+canvas.addEventListener('contextmenu', (ev) => {
+  ev.preventDefault();
+  view.placing = null;
+  renderPanels();
+});
+canvas.addEventListener('wheel', (ev) => {
+  ev.preventDefault();
+  const before = mapPos(ev);
+  view.zoom *= ev.deltaY < 0 ? 1.25 : 0.8;
+  clampCamera(view);
+  const after = mapPos(ev);
+  view.camX += before.x - after.x;
+  view.camY += before.y - after.y;
+  clampCamera(view);
+}, { passive: false });
+canvas.addEventListener('mousedown', (ev) => {
+  if (ev.button === 0) drag = { x: ev.clientX, y: ev.clientY, camX: view.camX, camY: view.camY, moved: false };
+});
+canvas.addEventListener('mouseup', (ev) => {
+  if (ev.button !== 0 || !drag) return;
+  const moved = drag.moved;
+  drag = null;
+  if (moved) return;
+  if (view.placing) {
+    const { tx, ty } = tileAt(ev);
+    if (game.canPlace(view.placing, tx, ty) === null) {
+      game.order({ type: 'place', kind: view.placing, tx, ty });
+      if (!ev.shiftKey) view.placing = null;
+    }
+  } else {
+    view.selected = pickAt(ev);
+  }
+  renderPanels();
+});
+
+document.addEventListener('pointerdown', (ev) => {
+  const el = (ev.target as HTMLElement).closest<HTMLElement>('[data-act]');
+  if (!el || (el as HTMLButtonElement).disabled) return;
+  const d = el.dataset;
+  const id = Number(d.id);
+  switch (d.act) {
+    case 'speed': speed = Number(d.v); break;
+    case 'place': view.placing = view.placing === d.k ? null : (d.k as BuildingKind); break;
+    case 'cancel': game.order({ type: 'cancel', id }); view.selected = null; break;
+    case 'toggle': game.order({ type: 'toggle', id }); break;
+    case 'queue': game.order({ type: 'queueRobot', id, kind: d.k as RobotKind }); break;
+    case 'arm': game.order({ type: 'arm', robotId: id }); break;
+    case 'pri': game.order({ type: 'priority', category: d.c as JobCategory, value: Number(d.v) }); break;
+    case 'miner': game.order({ type: 'minerMode', mode: d.v as 'auto' | 'ice' | 'regolith' }); break;
+    case 'selrobot': view.selected = { k: 'r', id }; break;
+    case 'retry': newGame(game.state.seed); return;
+    case 'new': newGame(1 + Math.floor(Math.random() * 1_000_000)); return;
+    default: return;
+  }
+  // Orders apply on the next tick; step once when paused so the change shows.
+  if (speed === 0 && ['toggle', 'queue', 'arm', 'pri', 'miner', 'cancel'].includes(d.act!)) game.step();
+  renderPanels();
+});
+
+const PAN: Record<string, [number, number]> = {
+  ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
+  a: [-1, 0], d: [1, 0], w: [0, -1], s: [0, 1],
+};
+
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === ' ') { speed = speed === 0 ? 1 : 0; ev.preventDefault(); }
+  else if (ev.key === 'Escape') { view.placing = null; view.selected = null; }
+  else if (ev.key === '+' || ev.key === '=') speed = Math.min(4, speed === 0 ? 1 : speed * 2);
+  else if (ev.key === '-') speed = speed <= 1 ? 0 : speed / 2;
+  else if (PAN[ev.key]) {
+    const step = 120 / view.zoom;
+    view.camX += PAN[ev.key][0] * step;
+    view.camY += PAN[ev.key][1] * step;
+    clampCamera(view);
+    return;
+  } else {
+    const k = BUILDABLE.find((b) => BUILDINGS[b].key === ev.key);
+    if (k) view.placing = view.placing === k ? null : k;
+    else return;
+  }
+  renderPanels();
+});
+
+// ---------- loop ----------
+
+let panelTimer = 0;
+function frame(now: number) {
+  const dt = Math.min(250, now - last);
+  last = now;
+  if (speed > 0 && !game.state.outcome) {
+    acc += (dt / 1000) * TICKS_PER_SECOND_AT_1X * speed;
+    let n = 0;
+    while (acc >= 1 && n < 20) { game.step(); acc -= 1; n++; }
+    if (n === 20) acc = 0;
+  }
+  render(ctx, game, view);
+  panelTimer += dt;
+  if (panelTimer > 200) { panelTimer = 0; renderPanels(); }
+  requestAnimationFrame(frame);
+}
+
+// 1.5× the map's pixel size, so labels stay sharp when zoomed.
+canvas.width = MAP_PX * 1.5;
+canvas.height = MAP_PX * 1.5;
+history.replaceState(null, '', `?seed=${game.state.seed}`);
+renderPanels();
+requestAnimationFrame(frame);
+(window as unknown as { game: () => Game }).game = () => game;
