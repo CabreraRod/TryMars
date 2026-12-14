@@ -947,6 +947,7 @@ export class Game {
 
   private alienStep(a: Alien): void {
     const s = this.state;
+    if (a.hp <= 0) return; // killed this tick: cleanup counts it
     if (a.role === 'observer') return this.observerStep(a);
     let pos = this.targetPos(a);
     if (!pos || (s.tick + a.id) % 25 === 0) {
