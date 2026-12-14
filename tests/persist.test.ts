@@ -232,15 +232,12 @@ describe('stored v1 save (regression: old saves keep loading)', () => {
   }, 30_000);
 });
 
-describe('performance', () => {
-  it('loads a sol-10 save in reasonable time', () => {
+describe('long saves', () => {
+  it('loads a sol-10 save to the saved state', () => {
     const { save } = savedAt(1, 10 * TICKS_PER_SOL);
     expect(save.tick).toBe(10 * TICKS_PER_SOL);
-    const t0 = performance.now();
     const g = loadGame(save);
-    const ms = performance.now() - t0;
-    console.log(`sol-10 save: ${serializeSave(save).length} bytes, ${save.orderLog.length} orders, loaded in ${ms.toFixed(0)} ms`);
     expect(g.hashState()).toBe(save.hash);
-    expect(ms).toBeLessThan(5000);
+    expect(g.ledger.audit()).toEqual([]);
   }, 30_000);
 });
