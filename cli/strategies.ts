@@ -26,27 +26,60 @@ export interface Layout {
   wy: number;
 }
 
+function plantTileFor(ice: { tx: number; ty: number }, lx: number): { wx: number; wy: number } {
+  return { wx: ice.tx + (ice.tx < lx ? 2 : -2), wy: Math.max(0, Math.min(MAP_W - 1, ice.ty)) };
+}
+
+/**
+ * The original fixed layout, from the whole map's ice (it ignores the fog of
+ * war). Only used by timetableOrders, the static order list kept for old callers.
+ */
 export function layout(g: Game): Layout {
   const lx = LANDER_TX;
   const ly = LANDER_TY;
   let ice = g.world.iceTiles[0];
   let bd = Infinity;
   for (const t of g.world.iceTiles) {
-    const d = (t.tx - lx) ** 2 + (t.ty - ly) ** 2;
+    const d = (t.tx - lx) * (t.tx - lx) + (t.ty - ly) * (t.ty - ly);
     if (d < bd) { bd = d; ice = t; }
   }
-  const wx = ice.tx + (ice.tx < lx ? 2 : -2);
-  const wy = Math.max(0, Math.min(MAP_W - 1, ice.ty));
-  return { lx, ly, ice, wx, wy };
+  return { lx, ly, ice, ...plantTileFor(ice, lx) };
 }
 
-/** A build step: place `kind` at (dx, dy) from the lander, or from the water plant with `rel: 'water'`. */
+/**
+ * Where to put the water plant, from what the colony knows: the explored ice
+ * tile nearest the lander whose plant tile is explored. With `avoid`, ice whose
+ * plant tile lies inside a discovered burrow's territory is skipped while any
+ * other choice exists. Null while no ice has been found.
+ */
+export function findWaterSite(g: Game, avoid: boolean): Layout | null {
+  const lx = LANDER_TX;
+  const ly = LANDER_TY;
+  let best: Layout | null = null;
+  let bd = Infinity;
+  for (const t of g.world.iceTiles) {
+    if (!g.isExplored(t.tx, t.ty)) continue;
+    const p = plantTileFor(t, lx);
+    if (!g.isExplored(p.wx, p.wy)) continue;
+    let d = (t.tx - lx) * (t.tx - lx) + (t.ty - ly) * (t.ty - ly);
+    if (avoid && g.territoryAt(p.wx, p.wy)) d += 10_000;
+    if (d < bd) { bd = d; best = { lx, ly, ice: t, ...p }; }
+  }
+  return best;
+}
+
+/**
+ * A build step: place `kind` at (dx, dy) from the lander, from the water plant
+ * with `rel: 'water'`, or `dx` tiles from the lander toward the nearest
+ * discovered burrow with `rel: 'nest'` (falls back to (dy, -2) from the lander
+ * when no burrow is known 800 ticks after the step was due).
+ */
 export interface Step {
   at: number;
   kind: BuildingKind;
   dx: number;
   dy: number;
-  rel?: 'lander' | 'water';
+  rel?: 'lander' | 'water' | 'nest';
 }
 
 export type Timetable = Step[];
@@ -66,7 +99,7 @@ export const CAREFUL: Timetable = [
   { at: 300, kind: 'printer', dx: 3, dy: -1 },
   { at: 600, kind: 'solar', dx: -2, dy: 2 },
   { at: 600, kind: 'solar', dx: -3, dy: 2 },
-  { at: 1500, kind: 'turret', dx: 1, dy: -2 },
+  { at: 1500, kind: 'turret', dx: 3, dy: 1, rel: 'nest' },
   { at: 1500, kind: 'habitat', dx: 1, dy: 3 },
   { at: 2000, kind: 'electrolyzer', dx: 3, dy: 3 },
   { at: 2000, kind: 'solar', dx: -2, dy: 3 },
@@ -186,13 +219,16 @@ export const RUSH_HABITAT_NAIVE: Timetable = [
 
 // ---------------------------------------------------------------- helpers
 
-/** Absolute tile of a timetable step. */
+/** Absolute tile of a lander- or water-relative step under a fixed layout (no fog, no 'nest'). */
 export function stepTile(L: Layout, s: Step): { tx: number; ty: number } {
   return s.rel === 'water' ? { tx: L.wx + s.dx, ty: L.wy + s.dy } : { tx: L.lx + s.dx, ty: L.ly + s.dy };
 }
 
-/** Nearest free in-map tile to (tx, ty) in a deterministic square spiral, skipping `taken`. */
-export function freeTileNear(g: Game, tx: number, ty: number, taken: Set<number>): { tx: number; ty: number } | null {
+/**
+ * Nearest free, explored in-map tile to (tx, ty) in a deterministic square
+ * spiral, skipping `taken` and, with `avoid`, discovered burrow territory.
+ */
+export function freeTileNear(g: Game, tx: number, ty: number, taken: Set<number>, avoid = false): { tx: number; ty: number } | null {
   for (let r = 0; r < 8; r++) {
     for (let dy = -r; dy <= r; dy++) {
       for (let dx = -r; dx <= r; dx++) {
@@ -200,7 +236,8 @@ export function freeTileNear(g: Game, tx: number, ty: number, taken: Set<number>
         const x = tx + dx;
         const y = ty + dy;
         if (x < 0 || y < 0 || x >= MAP_W || y >= MAP_H) continue;
-        if (taken.has(y * MAP_W + x) || g.occupied(x, y)) continue;
+        if (taken.has(y * MAP_W + x) || g.occupied(x, y) || !g.isExplored(x, y)) continue;
+        if (avoid && g.territoryAt(x, y)?.inside) continue;
         return { tx: x, ty: y };
       }
     }
@@ -208,7 +245,7 @@ export function freeTileNear(g: Game, tx: number, ty: number, taken: Set<number>
   return null;
 }
 
-/** Orders for a timetable as a Map<tick, Order[]> (fixed tiles, no collision handling). */
+/** Orders for a timetable as a Map<tick, Order[]> (fixed omniscient layout, no fog handling). */
 export function timetableOrders(g: Game, table: Timetable): Map<number, Order[]> {
   const L = layout(g);
   const plan = new Map<number, Order[]>();
@@ -221,29 +258,69 @@ export function timetableOrders(g: Game, table: Timetable): Map<number, Order[]>
   return plan;
 }
 
+export interface TimetableOptions {
+  /** Place on the planned tile even if taken (the engine then rejects it), as the original script did. */
+  exact?: boolean;
+  /** Keep buildings (and the water plant) out of discovered burrow territory. */
+  avoid?: boolean;
+  /** Every this many ticks, re-place any placed building that was destroyed, on its tile. */
+  rebuild?: number;
+}
+
 /**
- * Timetable controller. `exact` places on the planned tile even if taken (the
- * engine then rejects the order, as the original script did); otherwise the
- * nearest free tile is used, so a seed whose ice overlaps the base still gets
- * its building.
+ * Timetable controller under the fog of war. A step becomes due at its tick
+ * and stays pending until it can be placed: its anchor must be known (the
+ * water site once ice is found; the nearest burrow for 'nest' steps) and its
+ * tile explored. Pending steps are retried every 10 ticks, in table order.
  */
-function timetable(g: Game, table: Timetable, exact: boolean): Controller {
-  if (exact) {
-    const plan = timetableOrders(g, table);
-    return (gg) => plan.get(gg.state.tick) ?? [];
-  }
-  const L = layout(g);
+export function timetable(g: Game, table: Timetable, opts: TimetableOptions = {}): Controller {
+  const pending: Step[] = [];
+  let site: Layout | null = null;
+  let next = 0;
+  const sorted = table.map((s, i) => ({ s, i })).sort((a, b) => a.s.at - b.s.at || a.i - b.i).map((x) => x.s);
+  const resolve = (gg: Game, s: Step): { tx: number; ty: number } | null => {
+    if (s.rel === 'water') {
+      if (!site) site = findWaterSite(gg, !!opts.avoid);
+      return site ? { tx: site.wx + s.dx, ty: site.wy + s.dy } : null;
+    }
+    if (s.rel === 'nest') {
+      const n = gg.nearestKnownNest();
+      if (!n) return gg.state.tick >= s.at + 800 ? { tx: LANDER_TX + s.dy, ty: LANDER_TY - 2 } : null;
+      // dx tiles from the lander's centre toward the burrow.
+      const cx = LANDER_TX + 1;
+      const cy = LANDER_TY + 1;
+      const vx = n.tx - cx;
+      const vy = n.ty - cy;
+      const d = Math.max(1, Math.round(Math.sqrt(vx * vx + vy * vy)));
+      return { tx: cx + Math.round((vx * s.dx) / d), ty: cy + Math.round((vy * s.dx) / d) };
+    }
+    return { tx: LANDER_TX + s.dx, ty: LANDER_TY + s.dy };
+  };
+  const placed: { kind: BuildingKind; tx: number; ty: number }[] = [];
   return (gg) => {
-    const due = table.filter((s) => s.at === gg.state.tick);
-    if (!due.length) return [];
-    const taken = new Set<number>();
+    const t = gg.state.tick;
+    while (next < sorted.length && sorted[next].at <= t) pending.push(sorted[next++]);
     const out: Order[] = [];
-    for (const s of due) {
-      const want = stepTile(L, s);
-      const t = freeTileNear(gg, want.tx, want.ty, taken);
-      if (!t) continue;
-      taken.add(t.ty * MAP_W + t.tx);
-      out.push({ type: 'place', kind: s.kind, tx: t.tx, ty: t.ty });
+    if (opts.rebuild && t > 0 && t % opts.rebuild === 0) {
+      for (const p of placed) if (!gg.occupied(p.tx, p.ty)) out.push({ type: 'place', kind: p.kind, tx: p.tx, ty: p.ty });
+    }
+    if (!pending.length || t % 10 !== 0) return out;
+    const taken = new Set<number>();
+    for (let i = 0; i < pending.length; i++) {
+      const s = pending[i];
+      const want = resolve(gg, s);
+      if (!want) continue;
+      let tile: { tx: number; ty: number } | null = want;
+      if (opts.exact) {
+        if (!gg.isExplored(want.tx, want.ty)) continue;
+      } else {
+        tile = freeTileNear(gg, want.tx, want.ty, taken, opts.avoid);
+        if (!tile) continue;
+      }
+      taken.add(tile.ty * MAP_W + tile.tx);
+      out.push({ type: 'place', kind: s.kind, tx: tile.tx, ty: tile.ty });
+      placed.push({ kind: s.kind, tx: tile.tx, ty: tile.ty });
+      pending.splice(i--, 1);
     }
     return out;
   };
@@ -277,43 +354,45 @@ export function armRobots(g: Game): Order[] {
   return [];
 }
 
-/**
- * Rebuild: every `every` ticks, re-place any timetable building whose time has
- * come but whose tile is empty (it was destroyed). Reacts to raid damage.
- */
-export function rebuildLost(g: Game, table: Timetable, every = 50): Controller {
-  const L = layout(g);
-  return (gg) => {
-    const t = gg.state.tick;
-    if (t === 0 || t % every !== 0) return [];
-    const out: Order[] = [];
-    for (const s of table) {
-      if (s.at >= t) continue;
-      const { tx, ty } = stepTile(L, s);
-      if (tx < 0 || ty < 0 || tx >= MAP_W || ty >= MAP_H || gg.occupied(tx, ty)) continue;
-      out.push({ type: 'place', kind: s.kind, tx, ty });
-    }
-    return out;
-  };
-}
-
 function compose(...parts: Controller[]): Controller {
   return (g) => parts.flatMap((p) => p(g));
 }
 
+/**
+ * Scouting: priority `early` from the start (robots scout when nothing else
+ * is queued), `late` once Operation 01's map mission has latched.
+ */
+export function scoutPlan(early: number, late: number): Controller {
+  let phase = 0;
+  return (g) => {
+    if (phase === 0) {
+      phase = 1;
+      return early === g.state.priorities.scout ? [] : [{ type: 'priority', category: 'scout', value: early }];
+    }
+    if (phase === 1 && g.state.objectivesDone.includes('map')) {
+      phase = 2;
+      return [{ type: 'priority', category: 'scout', value: late }];
+    }
+    return [];
+  };
+}
+
 // ---------------------------------------------------------------- strategies
 
-export const careful: Strategy = (g) => compose(timetable(g, CAREFUL, true), legacyStormToggle, armRobots);
-export const noStormPrep: Strategy = (g) => compose(timetable(g, CAREFUL, true), armRobots);
-export const greedyEco: Strategy = (g) => compose(timetable(g, GREEDY_ECO, false), shedFactoriesForStorm, armRobots);
-export const turtle: Strategy = (g) => compose(timetable(g, TURTLE, false), shedFactoriesForStorm, armRobots);
-export const rushHabitat: Strategy = (g) => compose(timetable(g, RUSH_HABITAT, false), shedFactoriesForStorm, armRobots);
+/** Scouts hard, keeps out of burrow territory, faces its first turret toward the nearest burrow. */
+export const careful: Strategy = (g) => compose(scoutPlan(3, 1), timetable(g, CAREFUL, { avoid: true }), legacyStormToggle, armRobots);
+export const noStormPrep: Strategy = (g) => compose(scoutPlan(3, 1), timetable(g, CAREFUL, { avoid: true }), armRobots);
+/** Builds wherever is nearest, territory or not; default scouting. */
+export const greedyEco: Strategy = (g) => compose(timetable(g, GREEDY_ECO), shedFactoriesForStorm, armRobots);
+export const turtle: Strategy = (g) => compose(timetable(g, TURTLE, { avoid: true }), shedFactoriesForStorm, armRobots);
+export const rushHabitat: Strategy = (g) => compose(timetable(g, RUSH_HABITAT, { avoid: true }), shedFactoriesForStorm, armRobots);
 export const idle: Strategy = () => () => [];
 
 /** Diagnostic variants, not in the default 'all' set. */
-export const carefulRebuild: Strategy = (g) => compose(timetable(g, CAREFUL, true), rebuildLost(g, CAREFUL), legacyStormToggle, armRobots);
-export const greedyNoEarlyTurret: Strategy = (g) => compose(timetable(g, GREEDY_NO_EARLY_TURRET, false), shedFactoriesForStorm, armRobots);
-export const rushHabitatNaive: Strategy = (g) => compose(timetable(g, RUSH_HABITAT_NAIVE, false), shedFactoriesForStorm, armRobots);
+export const carefulRebuild: Strategy = (g) =>
+  compose(scoutPlan(3, 1), timetable(g, CAREFUL, { avoid: true, rebuild: 50 }), legacyStormToggle, armRobots);
+export const greedyNoEarlyTurret: Strategy = (g) => compose(timetable(g, GREEDY_NO_EARLY_TURRET), shedFactoriesForStorm, armRobots);
+export const rushHabitatNaive: Strategy = (g) => compose(timetable(g, RUSH_HABITAT_NAIVE, { avoid: true }), shedFactoriesForStorm, armRobots);
 
 export const STRATEGIES: Record<string, Strategy> = {
   careful,
