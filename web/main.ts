@@ -115,10 +115,14 @@ function loadFromText(text: string | null, what: string) {
   if (!text) return notice(`No ${what} found.`, true);
   try {
     const g = loadGameFromText(text);
+    // Loading replaces the running match: keep it in the autosave slot first so
+    // a stray load is recoverable (finished matches are not worth keeping).
+    const kept = !game.state.outcome && storeSave(AUTOSAVE_SLOT);
     swapGame(g, 0);
     const sel = g.state.robots[0];
     if (sel) centreOn(sel.x, sel.y);
-    notice(`Loaded ${what}: sol ${(g.state.tick / TICKS_PER_SOL).toFixed(2)}. Paused — press Space to continue.`);
+    notice(`Loaded ${what}: sol ${(g.state.tick / TICKS_PER_SOL).toFixed(2)}. Paused — press Space to continue.` +
+      (kept ? ' Previous match kept in the autosave.' : ''));
   } catch (e) {
     if (e instanceof SaveVersionError) notice(`That ${what} was made by a newer version of the game.`, true);
     else if (e instanceof DesyncError) notice(`That ${what} no longer matches this version of the game's rules.`, true);
@@ -142,10 +146,17 @@ function exportSave() {
 }
 
 const importInput = $('importfile') as HTMLInputElement;
+const MAX_IMPORT_BYTES = 1024 * 1024;
 importInput.addEventListener('change', async () => {
   const f = importInput.files?.[0];
   importInput.value = '';
-  if (f) loadFromText(await f.text(), 'file');
+  if (!f) return;
+  if (f.size > MAX_IMPORT_BYTES) return notice('That file is too large to be a Mars Colony save (over 1 MB).', true);
+  try {
+    loadFromText(await f.text(), 'file');
+  } catch (e) {
+    notice(`Could not read that file: ${(e as Error).message}`, true);
+  }
 });
 
 /** Autosave at the start of every sol, so a loss can be retried from shortly before. */
@@ -155,6 +166,12 @@ function maybeAutosave() {
     lastAutosaveTick = t;
     storeSave(AUTOSAVE_SLOT);
   }
+}
+
+/** Every step the client performs goes through here, so the sol-boundary autosave is never skipped. */
+function stepGame() {
+  game.step();
+  maybeAutosave();
 }
 
 // ---------- formatting ----------
@@ -501,9 +518,24 @@ canvas.addEventListener('mouseup', (ev) => {
   renderPanels();
 });
 
+// Panel buttons act on `click`, so they also work from the keyboard (Enter and
+// Space on a focused button). Panels re-render every 200 ms; while a pointer is
+// held on a control the periodic refresh waits (see frame()), so the element
+// under the press is still there when the click arrives.
+let pressingControl = false;
 document.addEventListener('pointerdown', (ev) => {
+  pressingControl = !!(ev.target as HTMLElement).closest('[data-act]');
+}, true);
+const endPress = () => { pressingControl = false; };
+window.addEventListener('pointerup', endPress, true);
+window.addEventListener('pointercancel', endPress, true);
+
+document.addEventListener('click', (ev) => {
   const el = (ev.target as HTMLElement).closest<HTMLElement>('[data-act]');
   if (!el || (el as HTMLButtonElement).disabled) return;
+  // A mouse click leaves focus on the button; give the keyboard back to the
+  // game so Space pauses instead of pressing the button again.
+  if (ev.detail > 0 && el instanceof HTMLButtonElement) el.blur();
   const d = el.dataset;
   const id = Number(d.id);
   switch (d.act) {
@@ -528,7 +560,7 @@ document.addEventListener('pointerdown', (ev) => {
     default: return;
   }
   // Orders apply on the next tick; step once when paused so the change shows.
-  if (speed === 0 && ['toggle', 'queue', 'arm', 'pri', 'miner', 'cancel'].includes(d.act!)) game.step();
+  if (speed === 0 && ['toggle', 'queue', 'arm', 'pri', 'miner', 'cancel'].includes(d.act!)) stepGame();
   renderPanels();
 });
 
@@ -563,14 +595,23 @@ document.addEventListener('keydown', (ev) => {
   // Leave typing keys to form controls (the options in the top bar).
   const tgt = ev.target as HTMLElement;
   if (tgt.closest('input, select, textarea')) return;
+  // Space and Enter on a focused control activate it; they are not game keys there.
+  const onControl = !!tgt.closest('button, a[href], [data-act]');
+  if (onControl && (ev.key === ' ' || ev.key === 'Enter')) return;
   if ((ev.ctrlKey || ev.metaKey) && (ev.key === 's' || ev.key === 'l')) {
     ev.preventDefault();
+    if (ev.repeat) return; // holding the keys must not save or load over and over
     if (ev.key === 's') quickSave();
     else loadFromText(readOpt(SAVE_SLOT), 'quick save');
     return;
   }
   if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
-  if (ev.key === 'Tab') { cycleRobot(ev.shiftKey ? -1 : 1); ev.preventDefault(); }
+  if (ev.key === 'Tab') {
+    // Cycle robots only when nothing focusable has focus; otherwise Tab moves focus.
+    if (tgt !== document.body && tgt !== canvas) return;
+    cycleRobot(ev.shiftKey ? -1 : 1);
+    ev.preventDefault();
+  }
   else if (ev.key === 'f' || ev.key === 'F') { focusSelection(); return; }
   else if (ev.key === 'Home') {
     const l = game.lander();
@@ -605,7 +646,7 @@ function frame(now: number) {
   if (speed > 0 && !game.state.outcome) {
     acc += (dt / 1000) * TICKS_PER_SECOND_AT_1X * speed;
     let n = 0;
-    while (acc >= 1 && n < 20) { game.step(); maybeAutosave(); acc -= 1; n++; }
+    while (acc >= 1 && n < 20) { stepGame(); acc -= 1; n++; }
     if (n === 20) acc = 0;
   }
   const raids = threats.poll(game);
@@ -616,7 +657,7 @@ function frame(now: number) {
   fx.update(game, now);
   render(ctx, game, view, fx, now);
   panelTimer += dt;
-  if (panelTimer > 200) { panelTimer = 0; renderPanels(); }
+  if (panelTimer > 200 && !pressingControl) { panelTimer = 0; renderPanels(); }
   requestAnimationFrame(frame);
 }
 
