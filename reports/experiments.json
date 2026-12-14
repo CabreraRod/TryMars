@@ -1,0 +1,1117 @@
+{
+ "note": "Throwaway engine/constants.ts edits, each measured on seeds 1-100 then reverted. Summaries only; regenerate with cli/sweep.ts.",
+ "experiments": {
+  "base": {
+   "change": "no change",
+   "runtimeMs": 40343,
+   "strategies": {
+    "careful": {
+     "wins": 90,
+     "n": 100,
+     "ci95": [
+      0.826,
+      0.945
+     ],
+     "reasons": {
+      "won": 90,
+      "deadline-o2": 10
+     },
+     "habitatReadyMedianTick": 4379,
+     "stormCriticalTicksMean": 0,
+     "stormShortfallTicksMean": 17.3,
+     "arrivalBuildingsLostMean": 1.85
+    },
+    "greedy-eco": {
+     "wins": 82,
+     "n": 100,
+     "ci95": [
+      0.733,
+      0.883
+     ],
+     "reasons": {
+      "won": 82,
+      "deadline-water": 17,
+      "lander-destroyed": 1
+     },
+     "habitatReadyMedianTick": 3744,
+     "stormCriticalTicksMean": 0.3,
+     "stormShortfallTicksMean": 8,
+     "arrivalBuildingsLostMean": 1.56
+    },
+    "turtle": {
+     "wins": 99,
+     "n": 100,
+     "ci95": [
+      0.946,
+      0.998
+     ],
+     "reasons": {
+      "won": 99,
+      "deadline-o2": 1
+     },
+     "habitatReadyMedianTick": 5106,
+     "stormCriticalTicksMean": 10.6,
+     "stormShortfallTicksMean": 129.4,
+     "arrivalBuildingsLostMean": 1.43
+    },
+    "no-storm-prep": {
+     "wins": 90,
+     "n": 100,
+     "ci95": [
+      0.826,
+      0.945
+     ],
+     "reasons": {
+      "won": 90,
+      "deadline-o2": 10
+     },
+     "habitatReadyMedianTick": 4379,
+     "stormCriticalTicksMean": 14.1,
+     "stormShortfallTicksMean": 1390.2,
+     "arrivalBuildingsLostMean": 1.78
+    },
+    "idle": {
+     "wins": 0,
+     "n": 100,
+     "ci95": [
+      0,
+      0.037
+     ],
+     "reasons": {
+      "lander-destroyed": 100
+     },
+     "habitatReadyMedianTick": null,
+     "stormCriticalTicksMean": 0,
+     "stormShortfallTicksMean": 0,
+     "arrivalBuildingsLostMean": 0
+    },
+    "rush-habitat": {
+     "wins": 91,
+     "n": 100,
+     "ci95": [
+      0.838,
+      0.952
+     ],
+     "reasons": {
+      "won": 91,
+      "deadline-water": 9
+     },
+     "habitatReadyMedianTick": 4482,
+     "stormCriticalTicksMean": 0,
+     "stormShortfallTicksMean": 1.7,
+     "arrivalBuildingsLostMean": 1.88
+    },
+    "careful-rebuild": {
+     "wins": 100,
+     "n": 100,
+     "ci95": [
+      0.963,
+      1
+     ],
+     "reasons": {
+      "won": 100
+     },
+     "habitatReadyMedianTick": 4389.5,
+     "stormCriticalTicksMean": 0,
+     "stormShortfallTicksMean": 21.1,
+     "arrivalBuildingsLostMean": 2.19
+    }
+   }
+  },
+  "arrival": {
+   "change": "arrival waves 14x140hp dmg4 + 12x170hp dmg5",
+   "runtimeMs": 38032,
+   "strategies": {
+    "careful": {
+     "wins": 1,
+     "n": 100,
+     "ci95": [
+      0.002,
+      0.054
+     ],
+     "reasons": {
+      "lander-destroyed": 36,
+      "deadline-o2": 10,
+      "habitat-destroyed": 53,
+      "won": 1
+     },
+     "habitatReadyMedianTick": 4379,
+     "stormCriticalTicksMean": 0,
+     "stormShortfallTicksMean": 17.3,
+     "arrivalBuildingsLostMean": 9.99
+    },
+    "greedy-eco": {
+     "wins": 0,
+     "n": 100,
+     "ci95": [
+      0,
+      0.037
+     ],
+     "reasons": {
+      "habitat-destroyed": 51,
+      "lander-destroyed": 32,
+      "deadline-water": 17
+     },
+     "habitatReadyMedianTick": 3744,
+     "stormCriticalTicksMean": 0.3,
+     "stormShortfallTicksMean": 8,
+     "arrivalBuildingsLostMean": 9.63
+    },
+    "turtle": {
+     "wins": 21,
+     "n": 100,
+     "ci95": [
+      0.142,
+      0.3
+     ],
+     "reasons": {
+      "won": 21,
+      "lander-destroyed": 27,
+      "habitat-destroyed": 51,
+      "deadline-o2": 1
+     },
+     "habitatReadyMedianTick": 5106,
+     "stormCriticalTicksMean": 10.6,
+     "stormShortfallTicksMean": 129.4,
+     "arrivalBuildingsLostMean": 12.83
+    },
+    "no-storm-prep": {
+     "wins": 1,
+     "n": 100,
+     "ci95": [
+      0.002,
+      0.054
+     ],
+     "reasons": {
+      "habitat-destroyed": 52,
+      "lander-destroyed": 37,
+      "deadline-o2": 10,
+      "won": 1
+     },
+     "habitatReadyMedianTick": 4379,
+     "stormCriticalTicksMean": 14.1,
+     "stormShortfallTicksMean": 1390.2,
+     "arrivalBuildingsLostMean": 10.5
+    },
+    "idle": {
+     "wins": 0,
+     "n": 100,
+     "ci95": [
+      0,
+      0.037
+     ],
+     "reasons": {
+      "lander-destroyed": 100
+     },
+     "habitatReadyMedianTick": null,
+     "stormCriticalTicksMean": 0,
+     "stormShortfallTicksMean": 0,
+     "arrivalBuildingsLostMean": 0
+    },
+    "rush-habitat": {
+     "wins": 0,
+     "n": 100,
+     "ci95": [
+      0,
+      0.037
+     ],
+     "reasons": {
+      "habitat-destroyed": 55,
+      "lander-destroyed": 36,
+      "deadline-water": 9
+     },
+     "habitatReadyMedianTick": 4482,
+     "stormCriticalTicksMean": 0,
+     "stormShortfallTicksMean": 1.7,
+     "arrivalBuildingsLostMean": 10.36
+    },
+    "careful-rebuild": {
+     "wins": 9,
+     "n": 100,
+     "ci95": [
+      0.048,
+      0.162
+     ],
+     "reasons": {
+      "won": 9,
+      "lander-destroyed": 31,
+      "habitat-destroyed": 60
+     },
+     "habitatReadyMedianTick": 4389.5,
+     "stormCriticalTicksMean": 0,
+     "stormShortfallTicksMean": 21.1,
+     "arrivalBuildingsLostMean": 19.5
+    }
+   }
+  },
+  "arrival-mild": {
+   "change": "arrival waves 12x100hp dmg3 + 10x120hp dmg4",
+   "runtimeMs": 52106,
+   "strategies": {
+    "careful": {
+     "wins": 85,
+     "n": 100,
+     "ci95": [
+      0.767,
+      0.907
+     ],
+     "reasons": {
+      "won": 85,
+      "habitat-destroyed": 4,
+      "deadline-o2": 10,
+      "lander-destroyed": 1
+     },
+     "habitatReadyMedianTick": 4379,
+     "stormCriticalTicksMean": 0,
+     "stormShortfallTicksMean": 17.3,
+     "arrivalBuildingsLostMean": 4.33
+    },
+    "greedy-eco": {
+     "wins": 76,
+     "n": 100,
+     "ci95": [
+      0.668,
+      0.833
+     ],
+     "reasons": {
+      "won": 76,
+      "habitat-destroyed": 6,
+      "deadline-water": 17,
+      "lander-destroyed": 1
+     },
+     "habitatReadyMedianTick": 3744,
+     "stormCriticalTicksMean": 0.3,
+     "stormShortfallTicksMean": 8,
+     "arrivalBuildingsLostMean": 4.18
+    },
+    "turtle": {
+     "wins": 99,
+     "n": 100,
+     "ci95": [
+      0.946,
+      0.998
+     ],
+     "reasons": {
+      "won": 99,
+      "deadline-o2": 1
+     },
+     "habitatReadyMedianTick": 5106,
+     "stormCriticalTicksMean": 10.6,
+     "stormShortfallTicksMean": 129.4,
+     "arrivalBuildingsLostMean": 2.98
+    },
+    "no-storm-prep": {
+     "wins": 83,
+     "n": 100,
+     "ci95": [
+      0.745,
+      0.891
+     ],
+     "reasons": {
+      "won": 83,
+      "habitat-destroyed": 5,
+      "deadline-o2": 10,
+      "lander-destroyed": 2
+     },
+     "habitatReadyMedianTick": 4379,
+     "stormCriticalTicksMean": 14.1,
+     "stormShortfallTicksMean": 1390.2,
+     "arrivalBuildingsLostMean": 4.41
+    },
+    "idle": {
+     "wins": 0,
+     "n": 100,
+     "ci95": [
+      0,
+      0.037
+     ],
+     "reasons": {
+      "lander-destroyed": 100
+     },
+     "habitatReadyMedianTick": null,
+     "stormCriticalTicksMean": 0,
+     "stormShortfallTicksMean": 0,
+     "arrivalBuildingsLostMean": 0
+    },
+    "rush-habitat": {
+     "wins": 87,
+     "n": 100,
+     "ci95": [
+      0.79,
+      0.922
+     ],
+     "reasons": {
+      "won": 87,
+      "habitat-destroyed": 3,
+      "deadline-water": 9,
+      "lander-destroyed": 1
+     },
+     "habitatReadyMedianTick": 4482,
+     "stormCriticalTicksMean": 0,
+     "stormShortfallTicksMean": 1.7,
+     "arrivalBuildingsLostMean": 4.49
+    },
+    "careful-rebuild": {
+     "wins": 98,
+     "n": 100,
+     "ci95": [
+      0.93,
+      0.994
+     ],
+     "reasons": {
+      "won": 98,
+      "lander-destroyed": 1,
+      "habitat-destroyed": 1
+     },
+     "habitatReadyMedianTick": 4389.5,
+     "stormCriticalTicksMean": 0,
+     "stormShortfallTicksMean": 21.1,
+     "arrivalBuildingsLostMean": 6.1
+    }
+   }
+  },
+  "waterhp": {
+   "change": "waterplant hp 120->300",
+   "runtimeMs": 41237,
+   "strategies": {
+    "careful": {
+     "wins": 95,
+     "n": 100,
+     "ci95": [
+      0.888,
+      0.978
+     ],
+     "reasons": {
+      "won": 95,
+      "deadline-o2": 5
+     },
+     "habitatReadyMedianTick": 4379,
+     "stormCriticalTicksMean": 0,
+     "stormShortfallTicksMean": 17.3,
+     "arrivalBuildingsLostMean": 1.84
+    },
+    "greedy-eco": {
+     "wins": 90,
+     "n": 100,
+     "ci95": [
+      0.826,
+      0.945
+     ],
+     "reasons": {
+      "won": 90,
+      "deadline-water": 9,
+      "lander-destroyed": 1
+     },
+     "habitatReadyMedianTick": 3737,
+     "stormCriticalTicksMean": 0.3,
+     "stormShortfallTicksMean": 8,
+     "arrivalBuildingsLostMean": 1.7
+    },
+    "turtle": {
+     "wins": 99,
+     "n": 100,
+     "ci95": [
+      0.946,
+      0.998
+     ],
+     "reasons": {
+      "won": 99,
+      "deadline-o2": 1
+     },
+     "habitatReadyMedianTick": 5106,
+     "stormCriticalTicksMean": 10.6,
+     "stormShortfallTicksMean": 129.4,
+     "arrivalBuildingsLostMean": 1.39
+    },
+    "no-storm-prep": {
+     "wins": 95,
+     "n": 100,
+     "ci95": [
+      0.888,
+      0.978
+     ],
+     "reasons": {
+      "won": 95,
+      "deadline-o2": 5
+     },
+     "habitatReadyMedianTick": 4379,
+     "stormCriticalTicksMean": 14.1,
+     "stormShortfallTicksMean": 1427.2,
+     "arrivalBuildingsLostMean": 1.76
+    },
+    "idle": {
+     "wins": 0,
+     "n": 100,
+     "ci95": [
+      0,
+      0.037
+     ],
+     "reasons": {
+      "lander-destroyed": 100
+     },
+     "habitatReadyMedianTick": null,
+     "stormCriticalTicksMean": 0,
+     "stormShortfallTicksMean": 0,
+     "arrivalBuildingsLostMean": 0
+    },
+    "rush-habitat": {
+     "wins": 95,
+     "n": 100,
+     "ci95": [
+      0.888,
+      0.978
+     ],
+     "reasons": {
+      "won": 95,
+      "deadline-water": 5
+     },
+     "habitatReadyMedianTick": 4482,
+     "stormCriticalTicksMean": 0,
+     "stormShortfallTicksMean": 2.7,
+     "arrivalBuildingsLostMean": 1.89
+    },
+    "careful-rebuild": {
+     "wins": 100,
+     "n": 100,
+     "ci95": [
+      0.963,
+      1
+     ],
+     "reasons": {
+      "won": 100
+     },
+     "habitatReadyMedianTick": 4380,
+     "stormCriticalTicksMean": 0,
+     "stormShortfallTicksMean": 17.3,
+     "arrivalBuildingsLostMean": 2.08
+    }
+   }
+  },
+  "stocks": {
+   "change": "HABITAT_WATER_KG 300->500, HABITAT_O2_KG 200->400",
+   "runtimeMs": 39548,
+   "strategies": {
+    "careful": {
+     "wins": 89,
+     "n": 100,
+     "ci95": [
+      0.814,
+      0.937
+     ],
+     "reasons": {
+      "won": 89,
+      "deadline-water": 11
+     },
+     "habitatReadyMedianTick": 8471,
+     "stormCriticalTicksMean": 0,
+     "stormShortfallTicksMean": 95.7,
+     "arrivalBuildingsLostMean": 1.74
+    },
+    "greedy-eco": {
+     "wins": 62,
+     "n": 100,
+     "ci95": [
+      0.522,
+      0.709
+     ],
+     "reasons": {
+      "won": 62,
+      "deadline-water": 35,
+      "no-habitat": 2,
+      "deadline-o2": 1
+     },
+     "habitatReadyMedianTick": 5621,
+     "stormCriticalTicksMean": 4.9,
+     "stormShortfallTicksMean": 22.7,
+     "arrivalBuildingsLostMean": 1.29
+    },
+    "turtle": {
+     "wins": 99,
+     "n": 100,
+     "ci95": [
+      0.946,
+      0.998
+     ],
+     "reasons": {
+      "won": 99,
+      "deadline-water": 1
+     },
+     "habitatReadyMedianTick": 8601,
+     "stormCriticalTicksMean": 9.9,
+     "stormShortfallTicksMean": 224,
+     "arrivalBuildingsLostMean": 1.47
+    },
+    "no-storm-prep": {
+     "wins": 89,
+     "n": 100,
+     "ci95": [
+      0.814,
+      0.937
+     ],
+     "reasons": {
+      "won": 89,
+      "deadline-water": 11
+     },
+     "habitatReadyMedianTick": 8421,
+     "stormCriticalTicksMean": 60.7,
+     "stormShortfallTicksMean": 1509.7,
+     "arrivalBuildingsLostMean": 1.79
+    },
+    "idle": {
+     "wins": 0,
+     "n": 100,
+     "ci95": [
+      0,
+      0.037
+     ],
+     "reasons": {
+      "lander-destroyed": 100
+     },
+     "habitatReadyMedianTick": null,
+     "stormCriticalTicksMean": 0,
+     "stormShortfallTicksMean": 0,
+     "arrivalBuildingsLostMean": 0
+    },
+    "rush-habitat": {
+     "wins": 91,
+     "n": 100,
+     "ci95": [
+      0.838,
+      0.952
+     ],
+     "reasons": {
+      "won": 91,
+      "deadline-water": 9
+     },
+     "habitatReadyMedianTick": 8686,
+     "stormCriticalTicksMean": 0,
+     "stormShortfallTicksMean": 24,
+     "arrivalBuildingsLostMean": 1.83
+    },
+    "careful-rebuild": {
+     "wins": 100,
+     "n": 100,
+     "ci95": [
+      0.963,
+      1
+     ],
+     "reasons": {
+      "won": 100
+     },
+     "habitatReadyMedianTick": 8492,
+     "stormCriticalTicksMean": 0,
+     "stormShortfallTicksMean": 109.5,
+     "arrivalBuildingsLostMean": 2.22
+    }
+   }
+  },
+  "stocks-dust": {
+   "change": "stocks 500/400 + DUST_FACTOR 300->100",
+   "runtimeMs": 34902,
+   "strategies": {
+    "careful": {
+     "wins": 0,
+     "n": 100,
+     "ci95": [
+      0,
+      0.037
+     ],
+     "reasons": {
+      "lander-destroyed": 89,
+      "deadline-water": 11
+     },
+     "habitatReadyMedianTick": null,
+     "stormCriticalTicksMean": 386.2,
+     "stormShortfallTicksMean": 1266,
+     "arrivalBuildingsLostMean": 0
+    },
+    "greedy-eco": {
+     "wins": 62,
+     "n": 100,
+     "ci95": [
+      0.522,
+      0.709
+     ],
+     "reasons": {
+      "won": 62,
+      "deadline-water": 35,
+      "no-habitat": 1,
+      "deadline-o2": 1,
+      "lander-destroyed": 1
+     },
+     "habitatReadyMedianTick": 5621,
+     "stormCriticalTicksMean": 18,
+     "stormShortfallTicksMean": 533.1,
+     "arrivalBuildingsLostMean": 1.18
+    },
+    "turtle": {
+     "wins": 0,
+     "n": 100,
+     "ci95": [
+      0,
+      0.037
+     ],
+     "reasons": {
+      "lander-destroyed": 99,
+      "deadline-water": 1
+     },
+     "habitatReadyMedianTick": null,
+     "stormCriticalTicksMean": 634.4,
+     "stormShortfallTicksMean": 1432.1,
+     "arrivalBuildingsLostMean": 0
+    },
+    "no-storm-prep": {
+     "wins": 0,
+     "n": 100,
+     "ci95": [
+      0,
+      0.037
+     ],
+     "reasons": {
+      "lander-destroyed": 99,
+      "deadline-water": 1
+     },
+     "habitatReadyMedianTick": null,
+     "stormCriticalTicksMean": 434.7,
+     "stormShortfallTicksMean": 1584,
+     "arrivalBuildingsLostMean": 0
+    },
+    "idle": {
+     "wins": 0,
+     "n": 100,
+     "ci95": [
+      0,
+      0.037
+     ],
+     "reasons": {
+      "lander-destroyed": 100
+     },
+     "habitatReadyMedianTick": null,
+     "stormCriticalTicksMean": 0,
+     "stormShortfallTicksMean": 0,
+     "arrivalBuildingsLostMean": 0
+    },
+    "rush-habitat": {
+     "wins": 0,
+     "n": 100,
+     "ci95": [
+      0,
+      0.037
+     ],
+     "reasons": {
+      "lander-destroyed": 91,
+      "deadline-water": 9
+     },
+     "habitatReadyMedianTick": null,
+     "stormCriticalTicksMean": 361.3,
+     "stormShortfallTicksMean": 1268.7,
+     "arrivalBuildingsLostMean": 0
+    },
+    "careful-rebuild": {
+     "wins": 2,
+     "n": 100,
+     "ci95": [
+      0.006,
+      0.07
+     ],
+     "reasons": {
+      "deadline-water": 2,
+      "lander-destroyed": 79,
+      "no-habitat": 16,
+      "deadline-o2": 1,
+      "won": 2
+     },
+     "habitatReadyMedianTick": 8398,
+     "stormCriticalTicksMean": 424.2,
+     "stormShortfallTicksMean": 1332.8,
+     "arrivalBuildingsLostMean": 0.03
+    }
+   }
+  },
+  "stocks-dust200": {
+   "change": "stocks 500/400 + DUST_FACTOR 300->200",
+   "runtimeMs": 36628,
+   "strategies": {
+    "careful": {
+     "wins": 89,
+     "n": 100,
+     "ci95": [
+      0.814,
+      0.937
+     ],
+     "reasons": {
+      "won": 89,
+      "deadline-water": 11
+     },
+     "habitatReadyMedianTick": 8477,
+     "stormCriticalTicksMean": 24.1,
+     "stormShortfallTicksMean": 485,
+     "arrivalBuildingsLostMean": 1.71
+    },
+    "greedy-eco": {
+     "wins": 62,
+     "n": 100,
+     "ci95": [
+      0.522,
+      0.709
+     ],
+     "reasons": {
+      "won": 62,
+      "deadline-water": 35,
+      "no-habitat": 1,
+      "deadline-o2": 1,
+      "lander-destroyed": 1
+     },
+     "habitatReadyMedianTick": 5621,
+     "stormCriticalTicksMean": 5.5,
+     "stormShortfallTicksMean": 202,
+     "arrivalBuildingsLostMean": 1.19
+    },
+    "turtle": {
+     "wins": 34,
+     "n": 100,
+     "ci95": [
+      0.255,
+      0.437
+     ],
+     "reasons": {
+      "won": 34,
+      "deadline-o2": 28,
+      "lander-destroyed": 29,
+      "no-habitat": 4,
+      "deadline-water": 4,
+      "habitat-destroyed": 1
+     },
+     "habitatReadyMedianTick": 8587,
+     "stormCriticalTicksMean": 297.5,
+     "stormShortfallTicksMean": 802.3,
+     "arrivalBuildingsLostMean": 0.7
+    },
+    "no-storm-prep": {
+     "wins": 63,
+     "n": 100,
+     "ci95": [
+      0.532,
+      0.718
+     ],
+     "reasons": {
+      "won": 63,
+      "deadline-water": 11,
+      "lander-destroyed": 8,
+      "deadline-o2": 16,
+      "habitat-destroyed": 1,
+      "no-habitat": 1
+     },
+     "habitatReadyMedianTick": 8448.5,
+     "stormCriticalTicksMean": 143.4,
+     "stormShortfallTicksMean": 1551.2,
+     "arrivalBuildingsLostMean": 1.61
+    },
+    "idle": {
+     "wins": 0,
+     "n": 100,
+     "ci95": [
+      0,
+      0.037
+     ],
+     "reasons": {
+      "lander-destroyed": 100
+     },
+     "habitatReadyMedianTick": null,
+     "stormCriticalTicksMean": 0,
+     "stormShortfallTicksMean": 0,
+     "arrivalBuildingsLostMean": 0
+    },
+    "rush-habitat": {
+     "wins": 91,
+     "n": 100,
+     "ci95": [
+      0.838,
+      0.952
+     ],
+     "reasons": {
+      "won": 91,
+      "deadline-water": 9
+     },
+     "habitatReadyMedianTick": 8703,
+     "stormCriticalTicksMean": 13.8,
+     "stormShortfallTicksMean": 354.1,
+     "arrivalBuildingsLostMean": 1.75
+    },
+    "careful-rebuild": {
+     "wins": 100,
+     "n": 100,
+     "ci95": [
+      0.963,
+      1
+     ],
+     "reasons": {
+      "won": 100
+     },
+     "habitatReadyMedianTick": 8484,
+     "stormCriticalTicksMean": 26.1,
+     "stormShortfallTicksMean": 549.1,
+     "arrivalBuildingsLostMean": 2.14
+    }
+   }
+  },
+  "package": {
+   "change": "stocks + DUST_FACTOR 100 + waterplant hp 300 + arrival-mild",
+   "runtimeMs": 33961,
+   "strategies": {
+    "careful": {
+     "wins": 0,
+     "n": 100,
+     "ci95": [
+      0,
+      0.037
+     ],
+     "reasons": {
+      "lander-destroyed": 92,
+      "deadline-water": 8
+     },
+     "habitatReadyMedianTick": null,
+     "stormCriticalTicksMean": 397.8,
+     "stormShortfallTicksMean": 1283.7,
+     "arrivalBuildingsLostMean": 0
+    },
+    "greedy-eco": {
+     "wins": 65,
+     "n": 100,
+     "ci95": [
+      0.553,
+      0.736
+     ],
+     "reasons": {
+      "won": 65,
+      "habitat-destroyed": 5,
+      "deadline-water": 25,
+      "lander-destroyed": 3,
+      "no-habitat": 1,
+      "deadline-o2": 1
+     },
+     "habitatReadyMedianTick": 5628,
+     "stormCriticalTicksMean": 15.5,
+     "stormShortfallTicksMean": 524,
+     "arrivalBuildingsLostMean": 3.43
+    },
+    "turtle": {
+     "wins": 0,
+     "n": 100,
+     "ci95": [
+      0,
+      0.037
+     ],
+     "reasons": {
+      "lander-destroyed": 99,
+      "deadline-water": 1
+     },
+     "habitatReadyMedianTick": null,
+     "stormCriticalTicksMean": 634.4,
+     "stormShortfallTicksMean": 1432.2,
+     "arrivalBuildingsLostMean": 0
+    },
+    "no-storm-prep": {
+     "wins": 0,
+     "n": 100,
+     "ci95": [
+      0,
+      0.037
+     ],
+     "reasons": {
+      "lander-destroyed": 99,
+      "deadline-water": 1
+     },
+     "habitatReadyMedianTick": null,
+     "stormCriticalTicksMean": 445.7,
+     "stormShortfallTicksMean": 1587.5,
+     "arrivalBuildingsLostMean": 0
+    },
+    "idle": {
+     "wins": 0,
+     "n": 100,
+     "ci95": [
+      0,
+      0.037
+     ],
+     "reasons": {
+      "lander-destroyed": 100
+     },
+     "habitatReadyMedianTick": null,
+     "stormCriticalTicksMean": 0,
+     "stormShortfallTicksMean": 0,
+     "arrivalBuildingsLostMean": 0
+    },
+    "rush-habitat": {
+     "wins": 0,
+     "n": 100,
+     "ci95": [
+      0,
+      0.037
+     ],
+     "reasons": {
+      "lander-destroyed": 95,
+      "deadline-water": 5
+     },
+     "habitatReadyMedianTick": null,
+     "stormCriticalTicksMean": 375.9,
+     "stormShortfallTicksMean": 1292.1,
+     "arrivalBuildingsLostMean": 0
+    },
+    "careful-rebuild": {
+     "wins": 2,
+     "n": 100,
+     "ci95": [
+      0.006,
+      0.07
+     ],
+     "reasons": {
+      "deadline-water": 4,
+      "lander-destroyed": 76,
+      "no-habitat": 16,
+      "deadline-power": 1,
+      "won": 2,
+      "deadline-o2": 1
+     },
+     "habitatReadyMedianTick": 8431.5,
+     "stormCriticalTicksMean": 424,
+     "stormShortfallTicksMean": 1340.2,
+     "arrivalBuildingsLostMean": 0.09
+    }
+   }
+  },
+  "package2": {
+   "change": "stocks 500/400 + DUST_FACTOR 200 + waterplant hp 300 + arrival-mild (recommended)",
+   "runtimeMs": 39016,
+   "strategies": {
+    "careful": {
+     "wins": 85,
+     "n": 100,
+     "ci95": [
+      0.767,
+      0.907
+     ],
+     "reasons": {
+      "won": 85,
+      "habitat-destroyed": 5,
+      "deadline-water": 8,
+      "lander-destroyed": 2
+     },
+     "habitatReadyMedianTick": 8474.5,
+     "stormCriticalTicksMean": 24.9,
+     "stormShortfallTicksMean": 503.5,
+     "arrivalBuildingsLostMean": 4.66
+    },
+    "greedy-eco": {
+     "wins": 65,
+     "n": 100,
+     "ci95": [
+      0.553,
+      0.736
+     ],
+     "reasons": {
+      "won": 65,
+      "habitat-destroyed": 6,
+      "deadline-water": 25,
+      "lander-destroyed": 2,
+      "no-habitat": 1,
+      "deadline-o2": 1
+     },
+     "habitatReadyMedianTick": 5628,
+     "stormCriticalTicksMean": 5.5,
+     "stormShortfallTicksMean": 215.6,
+     "arrivalBuildingsLostMean": 3.42
+    },
+    "turtle": {
+     "wins": 33,
+     "n": 100,
+     "ci95": [
+      0.246,
+      0.427
+     ],
+     "reasons": {
+      "won": 33,
+      "deadline-o2": 29,
+      "lander-destroyed": 28,
+      "no-habitat": 5,
+      "deadline-water": 4,
+      "habitat-destroyed": 1
+     },
+     "habitatReadyMedianTick": 8587,
+     "stormCriticalTicksMean": 297.5,
+     "stormShortfallTicksMean": 801.4,
+     "arrivalBuildingsLostMean": 1.67
+    },
+    "no-storm-prep": {
+     "wins": 60,
+     "n": 100,
+     "ci95": [
+      0.502,
+      0.691
+     ],
+     "reasons": {
+      "won": 60,
+      "habitat-destroyed": 4,
+      "lander-destroyed": 11,
+      "deadline-water": 8,
+      "deadline-o2": 16,
+      "no-habitat": 1
+     },
+     "habitatReadyMedianTick": 8448.5,
+     "stormCriticalTicksMean": 146.5,
+     "stormShortfallTicksMean": 1563.3,
+     "arrivalBuildingsLostMean": 3.64
+    },
+    "idle": {
+     "wins": 0,
+     "n": 100,
+     "ci95": [
+      0,
+      0.037
+     ],
+     "reasons": {
+      "lander-destroyed": 100
+     },
+     "habitatReadyMedianTick": null,
+     "stormCriticalTicksMean": 0,
+     "stormShortfallTicksMean": 0,
+     "arrivalBuildingsLostMean": 0
+    },
+    "rush-habitat": {
+     "wins": 92,
+     "n": 100,
+     "ci95": [
+      0.85,
+      0.959
+     ],
+     "reasons": {
+      "won": 92,
+      "habitat-destroyed": 2,
+      "deadline-water": 5,
+      "lander-destroyed": 1
+     },
+     "habitatReadyMedianTick": 8699,
+     "stormCriticalTicksMean": 14.5,
+     "stormShortfallTicksMean": 369,
+     "arrivalBuildingsLostMean": 4.4
+    },
+    "careful-rebuild": {
+     "wins": 99,
+     "n": 100,
+     "ci95": [
+      0.946,
+      0.998
+     ],
+     "reasons": {
+      "won": 99,
+      "lander-destroyed": 1
+     },
+     "habitatReadyMedianTick": 8478.5,
+     "stormCriticalTicksMean": 25.8,
+     "stormShortfallTicksMean": 543.2,
+     "arrivalBuildingsLostMean": 5.9
+    }
+   }
+  }
+ }
+}
