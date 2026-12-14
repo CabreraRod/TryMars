@@ -44,6 +44,21 @@ canvas#map { width: min(100%, calc(100vh - 70px)); height: auto; image-rendering
 .obj.done { color: var(--good); }
 .obj.current { color: var(--text); font-weight: 600; }
 .hint { margin: 6px 0 0; padding: 7px 9px; background: #2a1f1a; border-left: 3px solid var(--accent); border-radius: 3px; color: #e7cdbd; }
+/* Operations panel */
+.op { padding: 3px 0 4px; border-bottom: 1px solid rgba(255,255,255,0.05); }
+.op-head { display: flex; align-items: baseline; gap: 6px; color: var(--text); font-weight: 600; }
+.op-num { font-variant-numeric: tabular-nums; color: var(--accent); min-width: 1.6em; }
+.op-status { margin-left: auto; font-weight: 400; font-size: 0.85em; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.op.active .op-status { color: var(--warn); }
+.op.done .op-head, .op.done .op-status { color: var(--good); }
+.op.locked { opacity: 0.5; }
+.op.locked .op-head { font-weight: 400; }
+.op-lock { font-size: 0.85em; color: var(--muted); padding-left: 2.1em; }
+.op.active .obj { padding-left: 1.6em; }
+/* Threat meter in the top bar */
+#topbar .threat { display: inline-flex; align-items: center; gap: 4px; }
+#topbar .tbar { display: inline-block; width: 46px; height: 6px; background: rgba(0,0,0,0.5); border: 1px solid rgba(255,255,255,0.2); border-radius: 2px; overflow: hidden; }
+#topbar .tbar > span { display: block; height: 100%; }
 .buildgrid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 5px; }
 .buildgrid button { text-align: left; padding: 5px 7px; }
 .buildgrid button small { display: block; color: var(--muted); }

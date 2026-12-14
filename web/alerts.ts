@@ -1,8 +1,9 @@
 // Threat alerts: watches the event log for raids and waves.
 
-import type { Game, GameEvent } from '../engine/game.ts';
+import { nestCenter, type Game, type GameEvent } from '../engine/game.ts';
 
 export function isRaidEvent(e: GameEvent): boolean {
+  if (e.kind === 'warn' && e.text.startsWith('Movement detected')) return true; // the raid's advance warning
   return e.kind === 'bad' && (e.text.startsWith('Alien raid') || e.text.startsWith('A large alien wave'));
 }
 
@@ -32,10 +33,17 @@ export class ThreatWatch {
   }
 }
 
-/** Centroid of the living aliens in centi-tiles, or null when there are none. */
+/**
+ * Centroid of the living hostile aliens in centi-tiles (watchers excluded);
+ * with none about, the burrow whose raid is due next (the one a "movement
+ * detected" warning names), or null.
+ */
 export function alienCentroid(g: Game): { x: number; y: number } | null {
-  const a = g.state.aliens;
-  if (!a.length) return null;
+  const a = g.state.aliens.filter((e) => e.role !== 'observer');
+  if (!a.length) {
+    const next = g.state.nests.filter((n) => n.nextRaid > 0).sort((p, q) => p.nextRaid - q.nextRaid || p.id - q.id)[0];
+    return next ? nestCenter(next) : null;
+  }
   let x = 0;
   let y = 0;
   for (const e of a) { x += e.x; y += e.y; }

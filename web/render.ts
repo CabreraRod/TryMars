@@ -1,7 +1,8 @@
 // Draws the match on a 2D canvas. Reads the engine state; never changes it.
 
-import { BUILDINGS, MAP_H, MAP_W, ROBOT_BATTERY, TILE, TURRET_RANGE, type BuildingKind } from '../engine/constants.ts';
-import { buildingCenter, inDustStorm, sunFactor, type Alien, type Building, type Game, type Robot } from '../engine/game.ts';
+import { BUILDINGS, MAP_H, MAP_SURVEY_RADIUS, MAP_W, NEST_TERRITORY, ROBOT_BATTERY, TILE, TURRET_RANGE, type BuildingKind } from '../engine/constants.ts';
+import { buildingCenter, inDustStorm, levelOf, nestCenter, sunFactor, type Alien, type Building, type Game, type Nest, type Robot } from '../engine/game.ts';
+import { LANDER_CX, LANDER_CY } from '../engine/world.ts';
 import type { Fx } from './fx.ts';
 
 export const PX = 16; // canvas pixels per tile
@@ -209,17 +210,18 @@ function offGlyph(ctx: CanvasRenderingContext2D, cx: number, cy: number) {
 
 // ---------- guidance ----------
 
-let iceCache: { seed: number; tiles: { tx: number; ty: number }[] } | null = null;
+let iceCache: { seed: number; found: number; tiles: { tx: number; ty: number }[] } | null = null;
 
 /** Tiles of the ice deposit closest to the lander (4-connected flood fill, at most 4 tiles from its nearest tile). */
 export function nearestIceDeposit(g: Game): { tx: number; ty: number }[] {
-  if (iceCache && iceCache.seed === g.state.seed) return iceCache.tiles;
+  if (iceCache && iceCache.seed === g.state.seed && iceCache.found === g.state.iceFound.length) return iceCache.tiles;
   const l = g.lander();
   const cx = l ? l.tx + 1 : MAP_W / 2;
   const cy = l ? l.ty + 1 : MAP_H / 2;
   let start: { tx: number; ty: number } | null = null;
   let bd = Infinity;
   for (const t of g.world.iceTiles) {
+    if (!g.isExplored(t.tx, t.ty)) continue; // only ice the colony knows about
     const d = (t.tx + 0.5 - cx) ** 2 + (t.ty + 0.5 - cy) ** 2;
     if (d < bd) { bd = d; start = t; }
   }
@@ -234,7 +236,7 @@ export function nearestIceDeposit(g: Game): { tx: number; ty: number }[] {
         const nx = t.tx + dx;
         const ny = t.ty + dy;
         const i = ny * MAP_W + nx;
-        if (nx < 0 || ny < 0 || nx >= MAP_W || ny >= MAP_H || seen.has(i) || !g.world.ice[i]) continue;
+        if (nx < 0 || ny < 0 || nx >= MAP_W || ny >= MAP_H || seen.has(i) || !g.world.ice[i] || !g.state.explored[i]) continue;
         // Deposits can touch; stay near the closest tile so the hint points at one spot.
         if ((nx - start.tx) ** 2 + (ny - start.ty) ** 2 > 16) continue;
         seen.add(i);
@@ -242,7 +244,7 @@ export function nearestIceDeposit(g: Game): { tx: number; ty: number }[] {
       }
     }
   }
-  iceCache = { seed: g.state.seed, tiles };
+  iceCache = { seed: g.state.seed, found: g.state.iceFound.length, tiles };
   return tiles;
 }
 
@@ -251,10 +253,32 @@ function drawGuidance(ctx: CanvasRenderingContext2D, g: Game, view: View, now: n
   if (view.objective === 'water') {
     ctx.fillStyle = `rgba(220,245,255,${(0.08 + pulse * 0.17).toFixed(3)})`;
     for (const t of nearestIceDeposit(g)) ctx.fillRect(t.tx * PX, t.ty * PX, PX, PX);
+  } else if (view.objective === 'map' || view.objective === 'ice' || view.objective === 'nest') {
+    // The survey circle of Operation 01.
+    ctx.strokeStyle = `rgba(200,230,255,${(0.2 + pulse * 0.2).toFixed(3)})`;
+    ctx.setLineDash([3, 5]);
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(LANDER_CX * PX, LANDER_CY * PX, MAP_SURVEY_RADIUS * PX, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
   } else if (view.objective === 'turret') {
     const l = g.lander();
     if (!l) return;
     const c = buildingCenter(l);
+    const n = g.nearestKnownNest();
+    if (n) {
+      // Point from the lander toward the burrow the turret should face.
+      const nc = nestCenter(n);
+      ctx.strokeStyle = `rgba(255,200,120,${(0.35 + pulse * 0.3).toFixed(3)})`;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(px(c.x), px(c.y));
+      ctx.lineTo(px(nc.x), px(nc.y));
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
     ctx.strokeStyle = `rgba(255,200,120,${(0.25 + pulse * 0.2).toFixed(3)})`;
     ctx.setLineDash([2, 5]);
     ctx.lineWidth = 1;
@@ -331,7 +355,25 @@ function drawRobotHud(ctx: CanvasRenderingContext2D, g: Game, r: Robot, selected
   }
 }
 
+/** Watchers: a hollow eye. They never attack, so they must not look like raiders. */
+function drawObserver(ctx: CanvasRenderingContext2D, a: Alien) {
+  const x = px(a.x);
+  const y = px(a.y);
+  ctx.strokeStyle = '#c9a6ff';
+  ctx.fillStyle = 'rgba(40,10,60,0.55)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.ellipse(x, y, 5, 3, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#e8d8ff';
+  ctx.beginPath();
+  ctx.arc(x, y, 1.4, 0, Math.PI * 2);
+  ctx.fill();
+}
+
 function drawAlien(ctx: CanvasRenderingContext2D, a: Alien, flash: number) {
+  if (a.role === 'observer') return drawObserver(ctx, a);
   const x = px(a.x);
   const y = px(a.y);
   const r = a.arrival ? 6 : 5;
@@ -351,6 +393,106 @@ function drawAlien(ctx: CanvasRenderingContext2D, a: Alien, flash: number) {
   ctx.closePath();
   ctx.fill();
   ctx.stroke();
+}
+
+// ---------- burrows and fog ----------
+
+/** Threat-level colours; the level number is always shown next to them. */
+export const LEVEL_COLORS = ['#9fd08c', '#f2c14e', '#ff8a3d', '#ff4d4d'];
+
+function drawNest(ctx: CanvasRenderingContext2D, n: Nest, now: number) {
+  const c = nestCenter(n);
+  const x = px(c.x);
+  const y = px(c.y);
+  const lvl = levelOf(n.hostility);
+  const col = LEVEL_COLORS[lvl - 1];
+  // Territory boundary: a dashed ring in the burrow's level colour.
+  ctx.strokeStyle = col;
+  ctx.globalAlpha = 0.55;
+  ctx.setLineDash([5, 4]);
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(x, y, NEST_TERRITORY * PX + PX / 2, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.globalAlpha = 1;
+  // The burrow: a dark mound with three ridges and a breathing glow.
+  const glow = 0.5 + 0.5 * Math.sin(now / 700 + n.id);
+  ctx.fillStyle = '#2a1036';
+  ctx.beginPath();
+  ctx.arc(x, y, 7, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#d06bff';
+  ctx.lineWidth = 1.2;
+  for (let i = 0; i < 3; i++) {
+    const ang = (i * Math.PI * 2) / 3 - Math.PI / 2;
+    ctx.beginPath();
+    ctx.moveTo(x + Math.cos(ang) * 3, y + Math.sin(ang) * 3);
+    ctx.lineTo(x + Math.cos(ang) * 8, y + Math.sin(ang) * 8);
+    ctx.stroke();
+  }
+  ctx.fillStyle = `rgba(208,107,255,${(0.4 + glow * 0.5).toFixed(3)})`;
+  ctx.beginPath();
+  ctx.arc(x, y, 2.5, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+/** Level badge over a burrow (drawn above the night overlay). */
+function drawNestHud(ctx: CanvasRenderingContext2D, n: Nest) {
+  const c = nestCenter(n);
+  const lvl = levelOf(n.hostility);
+  ctx.font = 'bold 6px system-ui';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'bottom';
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = '#000';
+  const label = `BURROW · L${lvl}`;
+  ctx.strokeText(label, px(c.x), px(c.y) - 9);
+  ctx.fillStyle = LEVEL_COLORS[lvl - 1];
+  ctx.fillText(label, px(c.x), px(c.y) - 9);
+}
+
+let fogCache: { seed: number; count: number; canvas: HTMLCanvasElement } | null = null;
+
+/** Unexplored tiles as near-black with a little noise, cached until the fog changes. */
+function fog(g: Game): HTMLCanvasElement {
+  let count = 0;
+  for (const e of g.state.explored) count += e;
+  if (fogCache && fogCache.seed === g.state.seed && fogCache.count === count) return fogCache.canvas;
+  const c = fogCache?.canvas ?? document.createElement('canvas');
+  c.width = MAP_W * PX;
+  c.height = MAP_H * PX;
+  const f = c.getContext('2d')!;
+  f.clearRect(0, 0, c.width, c.height);
+  const shades = ['#0b0807', '#0e0a08', '#090706', '#100b09'];
+  for (let ty = 0; ty < MAP_H; ty++) {
+    for (let tx = 0; tx < MAP_W; tx++) {
+      const i = ty * MAP_W + tx;
+      if (g.state.explored[i]) continue;
+      f.fillStyle = shades[(g.world.shade[i] + tx * 7 + ty * 3) % 4];
+      f.fillRect(tx * PX, ty * PX, PX, PX);
+      // A few specks of noise, so the dark reads as ground not yet seen.
+      f.fillStyle = 'rgba(120,80,60,0.12)';
+      f.fillRect(tx * PX + ((tx * 5 + ty * 11) % 13), ty * PX + ((tx * 3 + ty * 7) % 13), 1, 1);
+    }
+  }
+  // Soften the frontier: a faint dark band on explored tiles next to the fog.
+  f.fillStyle = 'rgba(0,0,0,0.25)';
+  for (let ty = 0; ty < MAP_H; ty++) {
+    for (let tx = 0; tx < MAP_W; tx++) {
+      const i = ty * MAP_W + tx;
+      if (!g.state.explored[i]) continue;
+      const edge = (tx > 0 && !g.state.explored[i - 1]) || (tx < MAP_W - 1 && !g.state.explored[i + 1]) ||
+        (ty > 0 && !g.state.explored[i - MAP_W]) || (ty < MAP_H - 1 && !g.state.explored[i + MAP_W]);
+      if (edge) f.fillRect(tx * PX, ty * PX, PX, PX);
+    }
+  }
+  fogCache = { seed: g.state.seed, count, canvas: c };
+  return c;
+}
+
+function visible(g: Game, x: number, y: number): boolean {
+  return g.isExplored(Math.floor(x / TILE), Math.floor(y / TILE));
 }
 
 // ---------- frame ----------
@@ -402,6 +544,11 @@ export function render(ctx: CanvasRenderingContext2D, g: Game, view: View, fx: F
   for (const r of s.robots) drawRobotBody(ctx, r, fx.flash('r' + r.id, now));
   for (const a of s.aliens) drawAlien(ctx, a, fx.flash('a' + a.id, now));
 
+  // Fog of war over everything on the ground: what has not been explored stays dark.
+  ctx.drawImage(fog(g), 0, 0);
+  // A discovered burrow stays marked even where its own tile is still in the fog.
+  for (const n of s.nests) if (n.discovered) drawNest(ctx, n, now);
+
   // Night and dust. Darkness fades in only near dusk and night, so mornings stay readable.
   const dark = Math.max(0, (350 - sunFactor(s.tick)) / 350);
   if (dark > 0) {
@@ -418,8 +565,9 @@ export function render(ctx: CanvasRenderingContext2D, g: Game, view: View, fx: F
   for (const r of s.robots) drawRobotHud(ctx, g, r, view.selected?.k === 'r' && view.selected.id === r.id);
   for (const a of s.aliens) {
     const r = a.arrival ? 6 : 5;
-    if (a.hp < a.maxHp) bar(ctx, px(a.x) - 5, px(a.y) - r - 4, 10, a.hp / a.maxHp, '#d06bff');
+    if (a.hp < a.maxHp && visible(g, a.x, a.y)) bar(ctx, px(a.x) - 5, px(a.y) - r - 4, 10, a.hp / a.maxHp, '#d06bff');
   }
+  for (const n of s.nests) if (n.discovered) drawNestHud(ctx, n);
 
   drawGuidance(ctx, g, view, now);
 
@@ -446,6 +594,19 @@ export function render(ctx: CanvasRenderingContext2D, g: Game, view: View, fx: F
       ctx.stroke();
     }
     if (view.placing === 'turret') ring(ctx, tx * PX + PX / 2, ty * PX + PX / 2, px(TURRET_RANGE));
+    const why = g.canPlace(view.placing, tx, ty);
+    const terr = g.territoryAt(tx, ty);
+    const note = why ?? (terr ? (terr.inside ? 'Inside alien territory: raises hostility' : 'Near alien territory: raises hostility') : null);
+    if (note) {
+      ctx.font = 'bold 6px system-ui';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = '#000';
+      ctx.strokeText(note, tx * PX + PX / 2, ty * PX - 2);
+      ctx.fillStyle = why ? '#ffb0b0' : terr?.inside ? '#ff8a3d' : '#f2c14e';
+      ctx.fillText(note, tx * PX + PX / 2, ty * PX - 2);
+    }
   }
 
   fx.drawTop(ctx, now);
@@ -460,6 +621,7 @@ function drawOffscreenArrows(ctx: CanvasRenderingContext2D, g: Game, view: View,
   const SECTORS = 16;
   const groups = new Map<number, { n: number; dx: number; dy: number }>();
   for (const a of g.state.aliens) {
+    if (a.role === 'observer') continue; // watchers are not a threat
     const sx = (px(a.x) - view.camX) * z;
     const sy = (px(a.y) - view.camY) * z;
     if (sx >= 0 && sx <= W && sy >= 0 && sy <= H) continue;
