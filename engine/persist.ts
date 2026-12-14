@@ -344,7 +344,9 @@ function validateOrder(o: unknown, where: string): Order {
 function validate(s: RawSave): SaveFile {
   if (s.version !== SAVE_VERSION) fail(`expected version ${SAVE_VERSION}, got ${s.version}.`);
   if (typeof s.gameVersion !== 'string') fail('gameVersion must be a string.');
-  if (!isInt(s.seed)) fail('seed must be an integer.');
+  // The RNG and world generator use the seed as a uint32 (`seed >>> 0`), so
+  // anything outside 0..2^32-1 would alias another seed's match.
+  if (!isNonNegInt(s.seed) || s.seed > 0xffffffff) fail('seed must be an integer from 0 to 4294967295.');
   if (!isNonNegInt(s.tick)) fail('tick must be a non-negative integer.');
   if (!isHash(s.hash)) fail('hash must be an 8-digit hex string.');
   if (!Array.isArray(s.savedHashes) || !s.savedHashes.every(isHash)) fail('savedHashes must be a list of 8-digit hex strings.');
