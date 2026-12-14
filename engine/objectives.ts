@@ -159,9 +159,9 @@ export function operations(g: Game): Operation[] {
         },
         {
           id: 'reserve',
-          text: `Keep a reserve of ${PARTS_RESERVE} parts at the lander (${parts})`,
+          text: `Build up a reserve of ${PARTS_RESERVE} parts at the lander (${parts})`,
           hint: 'Repairs and rebuilding need parts on hand. Let the printer run; lower the build priority for a while if the stock never grows.',
-          done: parts >= PARTS_RESERVE,
+          done: count(g, 'printer') >= 1 && s.stats.partsPrinted >= PARTS_RESERVE && parts >= PARTS_RESERVE,
         },
       ],
     },
