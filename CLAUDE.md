@@ -52,8 +52,20 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
   `engine/game.ts` (job categories it does at double speed), then UI in `web/`.
 - **Material**: add to the `Material` type, `MATERIALS` and `KG_PER_UNIT` (kg per unit;
   `J` is massless). Any recipe that uses it must still balance.
-- **Waves / timing**: `WAVES`, `DUST_*`, `CREW_LANDING_SOL`. Watts are converted with
+- **Waves / timing**: `WAVES` (only the crew-arrival assault; it spawns at the burrows and is
+  scaled by hostility), `DUST_*`, `CREW_LANDING_SOL`. Watts are converted with
   `joulesPerTick()`; never hand-compute J per tick.
+- **Burrows and hostility**: placement `NEST_*` (count, distance band, spacing, ice rule,
+  territory radius, hp; generated in `engine/world.ts`), hostility sources `HOST_*` and
+  `HOSTILITY_PERIOD`, levels `THREAT_LEVELS` / `THREAT_NAMES`, raids per level `RAIDS`
+  (index 0 = level 2) with `RAID_*`, watchers `OBSERVER_*`. Behaviour lives in
+  `engine/game.ts` (`updateHostility`, `nestActivity`, `retarget`). Keep every value an
+  integer; per-period amounts, not per-tick fractions.
+- **Exploration**: `REVEAL_*`, `SCOUT_RADIUS`, `NEST_DETECT`, `MAP_SURVEY_*`. Fog is
+  `state.explored` (one entry per tile); `canPlace` refuses unexplored tiles.
+- **Operations / missions**: `engine/objectives.ts`. A mission's `id` is what latches in
+  `state.objectivesDone` and what `cli/sweep.ts` reports, so never rename an id; add new ones.
+  Add the id to `SUGGEST` to make it the panel's highlighted guidance.
 
 ## Tuning workflow
 
