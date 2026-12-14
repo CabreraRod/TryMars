@@ -206,8 +206,10 @@ export function operations(g: Game): Operation[] {
         {
           id: 'observer',
           text: 'Observe the watchers',
-          hint: 'While the burrows are calm they send a watcher to the edge of their ground. Keep that ground explored and you will see one. It does no harm.',
-          done: s.stats.observersSeen > 0,
+          hint: 'While the burrows are calm they send a watcher to the edge of their ground. Keep that ground explored and you will see one. It does no harm. Once the aliens turn to war (threat 3) they stop watching.',
+          // Watchers only come at threat 1-2 before the crew lands; once that window has closed the mission
+          // can no longer be done, so it stops blocking Operation 07.
+          done: s.stats.observersSeen > 0 || s.threat >= 3 || s.crewLanded,
         },
       ],
     },

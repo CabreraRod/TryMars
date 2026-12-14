@@ -60,6 +60,8 @@ const FLOAT_MS = 950;
 /** A new hit on the same entity within this window adds to the existing number. */
 const MERGE_MS = 350;
 const FLASH_MS = 140;
+/** A creature that vanishes within this long of being hit counts as killed. */
+const KILL_WINDOW_MS = 1200;
 const FLICKER_MS = 650;
 const DEBRIS_TICKS = TICKS_PER_SOL;
 
@@ -70,6 +72,7 @@ export class Fx {
   private snaps = new Map<string, Snap>();
   private floats: FloatText[] = [];
   private flashes = new Map<string, number>();
+  private lastHit = new Map<string, number>();
   private sparks: Spark[] = [];
   private flickers: Flicker[] = [];
   private debris: Debris[] = [];
@@ -93,6 +96,7 @@ export class Fx {
     this.snaps.clear();
     this.floats = [];
     this.flashes.clear();
+    this.lastHit.clear();
     this.sparks = [];
     this.flickers = [];
     this.debris = [];
@@ -106,7 +110,8 @@ export class Fx {
       out.set('b' + b.id, { kind: 'b', hp: b.hp, x: b.tx * PX + size / 2, y: b.ty * PX + size / 2, size, built: b.built });
     }
     for (const r of g.state.robots) out.set('r' + r.id, { kind: 'r', hp: r.hp, x: px(r.x), y: px(r.y), size: 9, built: true });
-    for (const a of g.state.aliens) out.set('a' + a.id, { kind: 'a', hp: a.hp, x: px(a.x), y: px(a.y), size: a.arrival ? 12 : 10, built: true });
+    // Watchers never fight, and aliens in the fog must not give their position away.
+    for (const a of g.state.aliens) if (a.role !== 'observer' && g.isExplored(Math.floor(a.x / TILE), Math.floor(a.y / TILE))) out.set('a' + a.id, { kind: 'a', hp: a.hp, x: px(a.x), y: px(a.y), size: a.arrival ? 12 : 10, built: true });
   }
 
   /** Diff the game against the last frame and spawn effects. Call once per rendered frame. */
@@ -122,6 +127,7 @@ export class Fx {
       if (d < 0) {
         this.addFloat(key, cur, d, now, cur.kind === 'a' ? '#f0d0ff' : '#ff8a6b');
         this.flashes.set(key, now);
+        this.lastHit.set(key, now);
         if (cur.kind !== 'a') this.burst(cur.x, cur.y, 2, '#ffd27a', now);
       } else if (d > 0 && cur.kind === 'b' && prev.built && cur.built) {
         // Repairs. Sites gain hp as they are assembled; that is not shown.
@@ -140,7 +146,9 @@ export class Fx {
       if (next.has(key)) continue;
       const id = Number(key.slice(1));
       if (prev.kind === 'a') {
-        this.burst(prev.x, prev.y, 8, '#d06bff', now);
+        // Only a creature hit just before it vanished died; otherwise it walked home or into the fog.
+        const hit = this.lastHit.get(key);
+        if (hit !== undefined && now - hit < KILL_WINDOW_MS) this.burst(prev.x, prev.y, 8, '#d06bff', now);
       } else if (prev.kind === 'b' && this.cancelled.has(id)) {
         this.cancelled.delete(id);
       } else {
@@ -155,6 +163,7 @@ export class Fx {
     this.flickers = this.flickers.filter((f) => now - f.born < FLICKER_MS);
     this.debris = this.debris.filter((d) => g.state.tick - d.tick < DEBRIS_TICKS && g.state.tick >= d.tick);
     for (const [k, t] of this.flashes) if (now - t > FLASH_MS) this.flashes.delete(k);
+    for (const [k, t] of this.lastHit) if (now - t > KILL_WINDOW_MS) this.lastHit.delete(k);
   }
 
   private addFloat(key: string, at: Snap, d: number, now: number, color: string): void {

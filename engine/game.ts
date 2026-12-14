@@ -1,4 +1,4 @@
-// The deterministic simulation. Pure TypeScript: no DOM, no Math.random, no
+﻿// The deterministic simulation. Pure TypeScript: no DOM, no Math.random, no
 // floating-point state. The same seed and the same order log always produce
 // the same per-sol hashes.
 
@@ -138,7 +138,7 @@ export interface Robot {
 }
 
 /**
- * 'raid': sent by a burrow at threat level `lvl` (2–4). 'observer': watches
+ * 'raid': sent by a burrow at threat level `lvl` (2â€“4). 'observer': watches
  * from the territory edge and goes home; never attacks and is never shot at.
  * 'assault': the crew-arrival waves.
  */
@@ -213,7 +213,7 @@ export interface State {
   /** Fog of war: 1 = explored, one entry per tile (ty * MAP_W + tx). */
   explored: number[];
   nests: Nest[];
-  /** Colony threat level 1–4 (max over the burrows), as last announced. */
+  /** Colony threat level 1â€“4 (max over the burrows), as last announced. */
   threat: number;
   /** Hostility never falls below this (set when the crew lands). */
   hostilityFloor: number;
@@ -254,12 +254,12 @@ export interface PowerReport {
   shortfall: boolean;
 }
 
-/** Local Mars time of day, 0–999. The game starts mid-morning. */
+/** Local Mars time of day, 0â€“999. The game starts mid-morning. */
 export function timeOfDay(tick: number): number {
   return (tick + 300) % TICKS_PER_SOL;
 }
 
-/** Sunlight factor 0–1000: a parabola over daylight hours (250–750). */
+/** Sunlight factor 0â€“1000: a parabola over daylight hours (250â€“750). */
 export function sunFactor(tick: number): number {
   const s = timeOfDay(tick);
   if (s < 250 || s >= 750) return 0;
@@ -308,7 +308,7 @@ function dist2(ax: number, ay: number, bx: number, by: number): number {
   return dx * dx + dy * dy;
 }
 
-/** Threat level 1–4 for a hostility value. */
+/** Threat level 1â€“4 for a hostility value. */
 export function levelOf(h: number): number {
   let l = 1;
   for (const t of THREAT_LEVELS) if (h >= t) l++;
@@ -354,7 +354,7 @@ const SPECIALTY: Record<RobotKind, JobCategory[]> = {
  * Version of the simulation rules. Bump it whenever a change can alter the
  * outcome of an existing order log (balance, rules, RNG use); saves record it.
  */
-export const GAME_VERSION = '0.2.0';
+export const GAME_VERSION = '0.2.1';
 
 export class Game {
   state: State;
@@ -428,6 +428,8 @@ export class Game {
       });
     }
     this.reveal(c.x, c.y, REVEAL_LANDER);
+    // setup() drew from the generator; store its state so step() does not rewind it.
+    this.state.rng = this.rng.state;
     this.event('info', 'Cargo lander down. Four robots unpacked: 2 builders, 1 miner, 1 hauler.');
   }
 
@@ -528,7 +530,7 @@ export class Game {
   nest(id: number): Nest | undefined {
     return this.state.nests.find((n) => n.id === id);
   }
-  /** Colony threat level 1–4: the angriest burrow decides. */
+  /** Colony threat level 1â€“4: the angriest burrow decides. */
   threatLevel(): number {
     return levelOf(this.maxHostility());
   }
@@ -571,6 +573,7 @@ export class Game {
     if (tx < 0 || ty < 0 || tx >= MAP_W || ty >= MAP_H) return 'Outside the map';
     if (!this.isExplored(tx, ty)) return 'Unexplored ground: let robots scout it first';
     if (this.occupied(tx, ty)) return 'Tile already in use';
+    if (this.state.nests.some((n) => Math.abs(n.tx - tx) <= 1 && Math.abs(n.ty - ty) <= 1)) return 'Too close to an alien burrow';
     if (kind === 'lander') return 'Cannot build a lander';
     return null;
   }
@@ -858,7 +861,7 @@ export class Game {
       'Territorial war: coordinated raids on factories and power.',
       'Planetary resistance: large raids on power and the habitat.',
     ][lvl - 1];
-    this.event(up ? 'bad' : 'good', `Threat level ${lvl} · ${threatName(lvl)}. ${why}`);
+    this.event(up ? 'bad' : 'good', `Threat level ${lvl} Â· ${threatName(lvl)}. ${why}`);
   }
 
   /** Observers and raids, per burrow, on deterministic (Rng-jittered) timers. */

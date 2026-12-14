@@ -290,3 +290,27 @@ describe('determinism with the new systems', () => {
     expect(r.ledger.audit()).toEqual([]);
   });
 });
+
+describe('review fixes', () => {
+  it('refuses to build on or right next to a burrow, even once it is explored', () => {
+    const g = new Game(2);
+    const n = g.state.nests[0];
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) g.state.explored[(n.ty + dy) * 48 + n.tx + dx] = 1;
+    expect(g.canPlace('solar', n.tx, n.ty)).toBe('Too close to an alien burrow');
+    expect(g.canPlace('turret', n.tx + 1, n.ty - 1)).toBe('Too close to an alien burrow');
+    expect(g.canPlace('solar', n.tx + 2, n.ty)).not.toBe('Too close to an alien burrow');
+  });
+
+  it('keeps the generator state drawn during setup', () => {
+    const g = new Game(5);
+    expect(g.state.rng).toBe(g.rng.state);
+  });
+
+  it('does not leave the watcher mission blocking Operation 07 once the aliens are at war', () => {
+    const g = new Game(3);
+    g.state.nests[0].discovered = true;
+    g.state.threat = 3;
+    const op = operations(g).find((o) => o.id === '07')!;
+    expect(op.missions.find((m) => m.id === 'observer')!.done).toBe(true);
+  });
+});
