@@ -11,6 +11,13 @@
       <div id="topinfo"></div>
       <div id="topspeed" class="speed"></div>
       <div id="topctl">
+        <span class="savebar">
+          <button data-act="save" title="Quick save (Ctrl+S)">Save</button>
+          <button data-act="load" title="Load the quick save (Ctrl+L)">Load</button>
+          <button data-act="export" title="Download this match as a file">Export</button>
+          <button data-act="import" title="Load a match from a file">Import</button>
+          <input type="file" id="importfile" accept=".json,application/json" hidden />
+        </span>
         <label title="Pause the game automatically when a raid or wave starts"><input type="checkbox" id="opt-autopause" /> Pause on raid</label>
         <label title="Size of the side panel">Panel
           <select id="opt-uiscale">
@@ -26,6 +33,7 @@
         <canvas id="map" width="768" height="768"></canvas>
         <div id="toast" role="alert" hidden></div>
         <div id="tooltip" hidden></div>
+        <div id="notice" role="status" hidden></div>
         <div id="overlay" hidden></div>
       </div>
       <aside id="side">

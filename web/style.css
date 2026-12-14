@@ -102,3 +102,20 @@ body[data-ui='large'] #side { zoom: 1.2; }
   border: 1px solid var(--line); border-radius: 5px; font-size: 12px; line-height: 1.35; color: var(--text); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5); }
 #tooltip[hidden] { display: none; }
 #tooltip .tt-muted { color: var(--muted); }
+
+/* Save/load bar and transient notices */
+.savebar { display: inline-flex; gap: 4px; margin-right: 10px; }
+.savebar button { padding: 3px 8px; }
+#notice { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); background: #1f2a1f; border: 1px solid var(--good); color: var(--text); padding: 7px 14px; border-radius: 6px; pointer-events: none; z-index: 5; }
+#notice.bad { background: #2e1a1a; border-color: var(--bad); }
+#notice[hidden] { display: none; }
+
+/* Narrow screens: map on top, panels below, top bar wraps. */
+@media (max-width: 900px) {
+  body { overflow: auto; height: auto; }
+  main { flex-direction: column; }
+  #mapwrap { flex: none; }
+  canvas#map { width: min(100%, 92vh); }
+  #side { width: 100%; border-left: none; border-top: 1px solid var(--line); overflow: visible; }
+  #topbar { gap: 8px; }
+}

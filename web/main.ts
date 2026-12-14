@@ -21,6 +21,7 @@ import {
 } from '../engine/constants.ts';
 import { Game, buildingCenter, inDustStorm, sunFactor, timeOfDay, type Building, type GameEvent, type Robot } from '../engine/game.ts';
 import { objectives } from '../engine/objectives.ts';
+import { DesyncError, SaveFormatError, SaveVersionError, loadGameFromText, saveGame, serializeSave } from '../engine/persist.ts';
 import { ThreatWatch, alienCentroid } from './alerts.ts';
 import { MATERIAL_NAMES, esc, taskText, unit } from './format.ts';
 import { Fx } from './fx.ts';
@@ -63,15 +64,97 @@ function seedFromUrl(): number {
 }
 
 function newGame(seed: number) {
-  game = new Game(seed);
+  swapGame(new Game(seed), 1);
+  centreOnLander();
+}
+
+/** Makes `g` the current match. Effects and threat alerts reset themselves when the game object changes. */
+function swapGame(g: Game, newSpeed: number) {
+  game = g;
   view.selected = null;
   view.placing = null;
-  centreOnLander();
-  speed = 1;
-  history.replaceState(null, '', `?seed=${seed}`);
+  speed = newSpeed;
+  lastAutosaveTick = g.state.tick;
+  history.replaceState(null, '', `?seed=${g.state.seed}`);
   $('overlay').hidden = true;
   hideToast();
   renderPanels();
+}
+
+// ---------- save, load, export, import ----------
+
+const SAVE_SLOT = 'mars.save';
+const AUTOSAVE_SLOT = 'mars.autosave';
+let lastAutosaveTick = 0;
+let noticeTimer = 0;
+
+function notice(text: string, bad = false) {
+  const n = $('notice');
+  n.textContent = text;
+  n.classList.toggle('bad', bad);
+  n.hidden = false;
+  clearTimeout(noticeTimer);
+  noticeTimer = window.setTimeout(() => (n.hidden = true), 3500);
+}
+
+function currentSaveText(): string {
+  return serializeSave(saveGame(game));
+}
+
+function storeSave(slot: string): boolean {
+  try {
+    localStorage.setItem(slot, currentSaveText());
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Loads a save; the match comes back paused. Explains failures in plain words. */
+function loadFromText(text: string | null, what: string) {
+  if (!text) return notice(`No ${what} found.`, true);
+  try {
+    const g = loadGameFromText(text);
+    swapGame(g, 0);
+    const sel = g.state.robots[0];
+    if (sel) centreOn(sel.x, sel.y);
+    notice(`Loaded ${what}: sol ${(g.state.tick / TICKS_PER_SOL).toFixed(2)}. Paused — press Space to continue.`);
+  } catch (e) {
+    if (e instanceof SaveVersionError) notice(`That ${what} was made by a newer version of the game.`, true);
+    else if (e instanceof DesyncError) notice(`That ${what} no longer matches this version of the game's rules.`, true);
+    else if (e instanceof SaveFormatError) notice(`That file is not a valid Mars Colony save.`, true);
+    else notice(`Could not load the ${what}: ${(e as Error).message}`, true);
+  }
+}
+
+function quickSave() {
+  if (storeSave(SAVE_SLOT)) notice(`Saved at sol ${(game.state.tick / TICKS_PER_SOL).toFixed(2)}.`);
+  else notice('Could not save: browser storage is unavailable.', true);
+}
+
+function exportSave() {
+  const blob = new Blob([currentSaveText()], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `mars-colony-seed${game.state.seed}-sol${game.sol()}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+const importInput = $('importfile') as HTMLInputElement;
+importInput.addEventListener('change', async () => {
+  const f = importInput.files?.[0];
+  importInput.value = '';
+  if (f) loadFromText(await f.text(), 'file');
+});
+
+/** Autosave at the start of every sol, so a loss can be retried from shortly before. */
+function maybeAutosave() {
+  const t = game.state.tick;
+  if (t !== lastAutosaveTick && t % TICKS_PER_SOL === 0 && !game.state.outcome) {
+    lastAutosaveTick = t;
+    storeSave(AUTOSAVE_SLOT);
+  }
 }
 
 // ---------- formatting ----------
@@ -237,7 +320,7 @@ function renderOverlay() {
   o.innerHTML = `<div class="card"><h2 class="${s.outcome}">${s.outcome === 'won' ? 'Act 1 complete' : 'Mission failed'}</h2>
     <p>${esc(s.outcomeReason)}</p>
     <p>Sol ${(s.tick / TICKS_PER_SOL).toFixed(2)} · ${s.stats.aliensKilled} aliens stopped · ${s.robots.length} robots left</p>
-    <div class="actions" style="justify-content:center"><button data-act="retry">Retry this seed</button><button data-act="new">New map</button></div></div>`;
+    <div class="actions" style="justify-content:center">${s.outcome === 'lost' && readOpt(AUTOSAVE_SLOT) ? '<button data-act="loadauto">Load autosave</button>' : ''}<button data-act="retry">Retry this seed</button><button data-act="new">New map</button></div></div>`;
 }
 
 function renderPanels() {
@@ -435,6 +518,11 @@ document.addEventListener('pointerdown', (ev) => {
     case 'selrobot': view.selected = { k: 'r', id }; break;
     case 'jump': jumpToAliens(); return;
     case 'toast-close': hideToast(); return;
+    case 'save': quickSave(); return;
+    case 'load': loadFromText(readOpt(SAVE_SLOT), 'quick save'); return;
+    case 'loadauto': loadFromText(readOpt(AUTOSAVE_SLOT), 'autosave'); return;
+    case 'export': exportSave(); return;
+    case 'import': importInput.click(); return;
     case 'retry': newGame(game.state.seed); return;
     case 'new': newGame(1 + Math.floor(Math.random() * 1_000_000)); return;
     default: return;
@@ -475,6 +563,12 @@ document.addEventListener('keydown', (ev) => {
   // Leave typing keys to form controls (the options in the top bar).
   const tgt = ev.target as HTMLElement;
   if (tgt.closest('input, select, textarea')) return;
+  if ((ev.ctrlKey || ev.metaKey) && (ev.key === 's' || ev.key === 'l')) {
+    ev.preventDefault();
+    if (ev.key === 's') quickSave();
+    else loadFromText(readOpt(SAVE_SLOT), 'quick save');
+    return;
+  }
   if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
   if (ev.key === 'Tab') { cycleRobot(ev.shiftKey ? -1 : 1); ev.preventDefault(); }
   else if (ev.key === 'f' || ev.key === 'F') { focusSelection(); return; }
@@ -511,7 +605,7 @@ function frame(now: number) {
   if (speed > 0 && !game.state.outcome) {
     acc += (dt / 1000) * TICKS_PER_SECOND_AT_1X * speed;
     let n = 0;
-    while (acc >= 1 && n < 20) { game.step(); acc -= 1; n++; }
+    while (acc >= 1 && n < 20) { game.step(); maybeAutosave(); acc -= 1; n++; }
     if (n === 20) acc = 0;
   }
   const raids = threats.poll(game);
