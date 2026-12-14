@@ -17,6 +17,16 @@ import {
   DUST_START,
   HABITAT_O2_KG,
   HABITAT_WATER_KG,
+  HOSTILITY_MAX,
+  HOSTILITY_PERIOD,
+  HOST_BASE_PER_SOL,
+  HOST_BUILDING,
+  HOST_CREW,
+  HOST_CREW_FLOOR,
+  HOST_DECAY,
+  HOST_KILL,
+  HOST_MINE,
+  HOST_NEAR,
   JOB_CATEGORIES,
   KG_PER_UNIT,
   KIT_LANDER_J,
@@ -27,9 +37,23 @@ import {
   MATERIALS,
   MINE_KG,
   MINE_TICKS,
+  NEST_DETECT,
+  NEST_HP,
+  NEST_TERRITORY,
+  OBSERVER_EVERY,
+  OBSERVER_JITTER,
+  OBSERVER_WATCH,
+  RAIDS,
+  RAID_FIRST_DELAY,
+  RAID_REACH,
+  RAID_STEP,
+  RAID_WARNING,
   REPAIR_HP,
   REPAIR_TICKS,
   RESCUE_J,
+  REVEAL_EVERY,
+  REVEAL_LANDER,
+  REVEAL_ROBOT,
   ROBOT_ACTIVE_W,
   ROBOT_ARMED_FIRE_W,
   ROBOT_BATTERY,
@@ -42,6 +66,9 @@ import {
   ROBOT_LOW,
   ROBOT_NAMES,
   ROBOT_SPEED,
+  SCOUT_RADIUS,
+  THREAT_LEVELS,
+  THREAT_NAMES,
   TICKS_PER_SOL,
   TILE,
   TURRET_DPS,
@@ -58,7 +85,7 @@ import { fnv1a } from './hash.ts';
 import { Ledger } from './ledger.ts';
 import { latchObjectives } from './objectives.ts';
 import { Rng } from './rng.ts';
-import { LANDER_TX, LANDER_TY, generateWorld, type World } from './world.ts';
+import { LANDER_CX, LANDER_CY, LANDER_TX, LANDER_TY, generateWorld, type World } from './world.ts';
 
 export interface Building {
   id: number;
@@ -89,6 +116,7 @@ export type Task =
   | { type: 'rescue'; target: number }
   | { type: 'charge'; at: number }
   | { type: 'arm' }
+  | { type: 'scout'; tx: number; ty: number }
   | { type: 'return' };
 
 export interface Robot {
@@ -109,6 +137,13 @@ export interface Robot {
   active: boolean;
 }
 
+/**
+ * 'raid': sent by a burrow at threat level `lvl` (2–4). 'observer': watches
+ * from the territory edge and goes home; never attacks and is never shot at.
+ * 'assault': the crew-arrival waves.
+ */
+export type AlienRole = 'raid' | 'observer' | 'assault';
+
 export interface Alien {
   id: number;
   x: number;
@@ -118,6 +153,34 @@ export interface Alien {
   dmg: number;
   arrival: boolean;
   target: { k: 'b' | 'r'; id: number } | null;
+  role: AlienRole;
+  /** Burrow it came from (nest id). */
+  nest: number;
+  /** Threat level of the burrow when it was sent (raids). */
+  lvl: number;
+  /** Observer: ticks left to watch once at its post. -1 = went home (removed, not a kill). */
+  timer: number;
+  /** Observer: destination (its post, then home), centi-tiles. */
+  wx: number;
+  wy: number;
+  /** Observer: seen by the colony (stood on an explored tile). */
+  seen: boolean;
+}
+
+/** An alien burrow. Hostility is 0..HOSTILITY_MAX; see updateHostility. */
+export interface Nest {
+  id: number;
+  tx: number;
+  ty: number;
+  hp: number;
+  hostility: number;
+  discovered: boolean;
+  /** Tick of the next raid (0 = none scheduled). */
+  nextRaid: number;
+  /** Tick of the next observer. */
+  nextObserver: number;
+  /** Hostility added by mining and kills since the last hostility update (blocks decay). */
+  pressure: number;
 }
 
 export type MinerMode = 'auto' | 'ice' | 'regolith';
@@ -137,7 +200,25 @@ export interface State {
   outcome: 'won' | 'lost' | null;
   outcomeReason: string;
   waveIndex: number;
-  stats: { waterMade: number; o2Made: number; partsPrinted: number; aliensKilled: number; robotsBuilt: number };
+  stats: {
+    waterMade: number;
+    o2Made: number;
+    partsPrinted: number;
+    aliensKilled: number;
+    robotsBuilt: number;
+    repairs: number;
+    observersSeen: number;
+    raids: number;
+  };
+  /** Fog of war: 1 = explored, one entry per tile (ty * MAP_W + tx). */
+  explored: number[];
+  nests: Nest[];
+  /** Colony threat level 1–4 (max over the burrows), as last announced. */
+  threat: number;
+  /** Hostility never falls below this (set when the crew lands). */
+  hostilityFloor: number;
+  /** Indices into world.iceClusters of the deposits found so far. */
+  iceFound: number[];
   objectivesDone: string[];
   /** State hash at the end of each sol. */
   hashes: string[];
@@ -227,8 +308,44 @@ function dist2(ax: number, ay: number, bx: number, by: number): number {
   return dx * dx + dy * dy;
 }
 
+/** Threat level 1–4 for a hostility value. */
+export function levelOf(h: number): number {
+  let l = 1;
+  for (const t of THREAT_LEVELS) if (h >= t) l++;
+  return l;
+}
+
+export function threatName(level: number): string {
+  return THREAT_NAMES[Math.max(1, Math.min(4, level)) - 1];
+}
+
+/** Eight-point compass direction of (x, y) seen from the lander, centi-tiles. */
+export function compassDir(x: number, y: number): string {
+  const dx = x - LANDER_CX * TILE;
+  const dy = y - LANDER_CY * TILE;
+  const ax = Math.abs(dx);
+  const ay = Math.abs(dy);
+  if (ax > 2 * ay) return dx > 0 ? 'east' : 'west';
+  if (ay > 2 * ax) return dy > 0 ? 'south' : 'north';
+  return (dy > 0 ? 'south' : 'north') + (dx > 0 ? '-east' : '-west');
+}
+
+export function nestCenter(n: { tx: number; ty: number }): { x: number; y: number } {
+  return { x: n.tx * TILE + TILE / 2, y: n.ty * TILE + TILE / 2 };
+}
+
+/** Whole-tile distance between two tiles, floored. */
+function tileDist(ax: number, ay: number, bx: number, by: number): number {
+  return Math.floor(Math.sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by)));
+}
+
+/**
+ * Job categories each robot kind prefers (+20 score) and does at double speed.
+ * Builders double as surveyors: they scout whenever no site needs them, so
+ * exploration happens without micromanagement (scouting has no speed bonus).
+ */
 const SPECIALTY: Record<RobotKind, JobCategory[]> = {
-  builder: ['build', 'repair'],
+  builder: ['build', 'repair', 'scout'],
   miner: ['mine'],
   hauler: ['haul'],
 };
@@ -237,7 +354,7 @@ const SPECIALTY: Record<RobotKind, JobCategory[]> = {
  * Version of the simulation rules. Bump it whenever a change can alter the
  * outcome of an existing order log (balance, rules, RNG use); saves record it.
  */
-export const GAME_VERSION = '0.1.0';
+export const GAME_VERSION = '0.2.0';
 
 export class Game {
   state: State;
@@ -248,6 +365,10 @@ export class Game {
   orderLog: LoggedOrder[] = [];
   power: PowerReport = { generatedJ: 0, demandJ: 0, servedJ: 0, curtailedJ: 0, storedJ: 0, capacityJ: 0, shortfall: false };
   private pending: Order[] = [];
+  /** Derived from state.explored (not state): unexplored tiles next to explored ones, rebuilt after each reveal. */
+  private frontierCache: number[] | null = null;
+  /** Derived from state.explored: exploredPct results by radius, cleared after each reveal. */
+  private pctCache = new Map<number, number>();
 
   constructor(seed: number) {
     this.world = generateWorld(seed);
@@ -262,15 +383,20 @@ export class Game {
       robots: [],
       aliens: [],
       ledger: this.ledger.balances,
-      priorities: { build: 3, repair: 4, mine: 3, haul: 3 },
+      priorities: { build: 3, repair: 4, mine: 3, haul: 3, scout: 2 },
       minerMode: 'auto',
       crewLanded: false,
       outcome: null,
       outcomeReason: '',
       waveIndex: 0,
-      stats: { waterMade: 0, o2Made: 0, partsPrinted: 0, aliensKilled: 0, robotsBuilt: 0 },
+      stats: { waterMade: 0, o2Made: 0, partsPrinted: 0, aliensKilled: 0, robotsBuilt: 0, repairs: 0, observersSeen: 0, raids: 0 },
       objectivesDone: [],
       hashes: [],
+      explored: new Array<number>(MAP_W * MAP_H).fill(0),
+      nests: [],
+      threat: 1,
+      hostilityFloor: 0,
+      iceFound: [],
     };
     this.setup();
   }
@@ -288,6 +414,20 @@ export class Game {
       const r = this.addRobot(k, c.x - 150 + i * 100, c.y + 150);
       this.ledger.post('J', 'earth', rAcc(r), Math.floor((ROBOT_BATTERY * KIT_ROBOT_CHARGE) / 100));
     });
+    for (const n of this.world.nests) {
+      this.state.nests.push({
+        id: this.state.nextId++,
+        tx: n.tx,
+        ty: n.ty,
+        hp: NEST_HP,
+        hostility: 0,
+        discovered: false,
+        nextRaid: 0,
+        nextObserver: Math.floor(OBSERVER_EVERY / 2) + this.rng.int(OBSERVER_JITTER),
+        pressure: 0,
+      });
+    }
+    this.reveal(c.x, c.y, REVEAL_LANDER);
     this.event('info', 'Cargo lander down. Four robots unpacked: 2 builders, 1 miner, 1 hauler.');
   }
 
@@ -363,8 +503,73 @@ export class Game {
       b.kind === 'lander' ? tx >= b.tx && tx <= b.tx + 1 && ty >= b.ty && ty <= b.ty + 1 : b.tx === tx && b.ty === ty,
     );
   }
+  isExplored(tx: number, ty: number): boolean {
+    return tx >= 0 && ty >= 0 && tx < MAP_W && ty < MAP_H && this.state.explored[ty * MAP_W + tx] === 1;
+  }
+  /** Share (%) of the tiles within `radius` tiles of the lander that are explored. */
+  exploredPct(radius: number): number {
+    const hit = this.pctCache.get(radius);
+    if (hit !== undefined) return hit;
+    let all = 0;
+    let seen = 0;
+    for (let ty = 0; ty < MAP_H; ty++) {
+      for (let tx = 0; tx < MAP_W; tx++) {
+        const dx = 2 * tx + 1 - 2 * LANDER_CX;
+        const dy = 2 * ty + 1 - 2 * LANDER_CY;
+        if (dx * dx + dy * dy > 4 * radius * radius) continue;
+        all++;
+        if (this.state.explored[ty * MAP_W + tx]) seen++;
+      }
+    }
+    const pct = all ? Math.floor((seen * 100) / all) : 100;
+    this.pctCache.set(radius, pct);
+    return pct;
+  }
+  nest(id: number): Nest | undefined {
+    return this.state.nests.find((n) => n.id === id);
+  }
+  /** Colony threat level 1–4: the angriest burrow decides. */
+  threatLevel(): number {
+    return levelOf(this.maxHostility());
+  }
+  maxHostility(): number {
+    let h = 0;
+    for (const n of this.state.nests) h = Math.max(h, n.hostility);
+    return h;
+  }
+  /**
+   * The discovered burrow whose territory (or its margin of HOST_NEAR tiles)
+   * contains tile (tx, ty), nearest first, or null. Undiscovered burrows are
+   * not reported: the UI must not leak them.
+   */
+  territoryAt(tx: number, ty: number): { nest: Nest; inside: boolean } | null {
+    let best: { nest: Nest; inside: boolean } | null = null;
+    let bd = Infinity;
+    for (const n of this.state.nests) {
+      if (!n.discovered) continue;
+      const d = tileDist(tx, ty, n.tx, n.ty);
+      if (d <= NEST_TERRITORY + HOST_NEAR && d < bd) {
+        bd = d;
+        best = { nest: n, inside: d <= NEST_TERRITORY };
+      }
+    }
+    return best;
+  }
+  /** Nearest discovered burrow to the lander, or undefined. */
+  nearestKnownNest(): Nest | undefined {
+    let best: Nest | undefined;
+    let bd = Infinity;
+    for (const n of this.state.nests) {
+      if (!n.discovered) continue;
+      const c = nestCenter(n);
+      const d = dist2(c.x, c.y, LANDER_CX * TILE, LANDER_CY * TILE);
+      if (d < bd) { bd = d; best = n; }
+    }
+    return best;
+  }
   canPlace(kind: BuildingKind, tx: number, ty: number): string | null {
     if (tx < 0 || ty < 0 || tx >= MAP_W || ty >= MAP_H) return 'Outside the map';
+    if (!this.isExplored(tx, ty)) return 'Unexplored ground: let robots scout it first';
     if (this.occupied(tx, ty)) return 'Tile already in use';
     if (kind === 'lander') return 'Cannot build a lander';
     return null;
@@ -459,6 +664,9 @@ export class Game {
     }
     this.pending = [];
 
+    if (s.tick % REVEAL_EVERY === 0) this.updateFog();
+    if (s.tick > 0 && s.tick % HOSTILITY_PERIOD === 0) this.updateHostility();
+    this.nestActivity();
     this.spawnWaves();
     this.chooseTargets();
     for (const r of s.robots) this.robotStep(r);
@@ -478,44 +686,282 @@ export class Game {
       s.hashes.push(this.hashState());
       this.event('info', `Sol ${s.tick / TICKS_PER_SOL} begins.`);
     }
-    if (s.tick === DUST_START - 300) this.event('warn', 'Forecast: a regional dust storm reaches the site in 0.3 sol. Solar output will fall to 30%.');
-    if (s.tick === DUST_START) this.event('warn', 'Dust storm: solar output down to 30%.');
+    if (s.tick === DUST_START - 300) this.event('warn', `Forecast: a regional dust storm reaches the site in 0.3 sol. Solar output will fall to ${Math.floor(DUST_FACTOR / 10)}%.`);
+    if (s.tick === DUST_START) this.event('warn', `Dust storm: solar output down to ${Math.floor(DUST_FACTOR / 10)}%.`);
     if (s.tick === DUST_END) this.event('good', 'The dust storm has passed.');
-    if (s.tick === 2600) this.event('warn', 'Seismic readings: something is moving near the site. Raids expected from sol 3.');
+  }
+
+  // ---------- exploration ----------
+
+  /** Marks every tile whose centre is within `r` tiles of (x, y) (centi-tiles) as explored. */
+  private reveal(x: number, y: number, r: number): number {
+    const ex = this.state.explored;
+    const lim = r * TILE * (r * TILE);
+    const tx0 = Math.max(0, Math.floor(x / TILE) - r - 1);
+    const tx1 = Math.min(MAP_W - 1, Math.floor(x / TILE) + r + 1);
+    const ty0 = Math.max(0, Math.floor(y / TILE) - r - 1);
+    const ty1 = Math.min(MAP_H - 1, Math.floor(y / TILE) + r + 1);
+    let fresh = 0;
+    for (let ty = ty0; ty <= ty1; ty++) {
+      for (let tx = tx0; tx <= tx1; tx++) {
+        const i = ty * MAP_W + tx;
+        if (ex[i]) continue;
+        if (dist2(x, y, tx * TILE + TILE / 2, ty * TILE + TILE / 2) > lim) continue;
+        ex[i] = 1;
+        fresh++;
+      }
+    }
+    if (fresh > 0) {
+      this.frontierCache = null;
+      this.pctCache.clear();
+    }
+    return fresh;
+  }
+
+  /** Robots reveal the ground around them; then check what has been found. */
+  private updateFog(): void {
+    const s = this.state;
+    let fresh = 0;
+    for (const r of s.robots) fresh += this.reveal(r.x, r.y, REVEAL_ROBOT);
+    if (fresh > 0) this.checkDiscoveries();
+    for (const a of s.aliens) {
+      if (a.role !== 'observer' || a.seen) continue;
+      if (!this.isExplored(Math.floor(a.x / TILE), Math.floor(a.y / TILE))) continue;
+      a.seen = true;
+      s.stats.observersSeen++;
+      this.event('warn', `Something is watching the colony from the ${compassDir(a.x, a.y)}.`);
+    }
+  }
+
+  private checkDiscoveries(): void {
+    const s = this.state;
+    const ex = s.explored;
+    this.world.iceClusters.forEach((c, i) => {
+      if (s.iceFound.includes(i) || !c.tiles.some((t) => ex[t] === 1)) return;
+      s.iceFound.push(i);
+      const d = tileDist(c.tx, c.ty, LANDER_CX, LANDER_CY);
+      this.event('good', `Water ice located to the ${compassDir(c.tx * TILE + TILE / 2, c.ty * TILE + TILE / 2)}, ${d} tiles from the lander.`);
+    });
+    for (const n of s.nests) {
+      if (n.discovered) continue;
+      let seen = false;
+      for (let dy = -NEST_DETECT; dy <= NEST_DETECT && !seen; dy++) {
+        for (let dx = -NEST_DETECT; dx <= NEST_DETECT && !seen; dx++) {
+          if (dx * dx + dy * dy <= NEST_DETECT * NEST_DETECT && this.isExplored(n.tx + dx, n.ty + dy)) seen = true;
+        }
+      }
+      if (!seen) continue;
+      n.discovered = true;
+      const c = nestCenter(n);
+      this.event('warn', `Unknown structure detected to the ${compassDir(c.x, c.y)}. It looks like a burrow: the ground around it is theirs.`);
+    }
+  }
+
+  /** Unexplored tiles within SCOUT_RADIUS of the lander that touch an explored tile, in tile order. */
+  frontier(): number[] {
+    if (this.frontierCache) return this.frontierCache;
+    const ex = this.state.explored;
+    const out: number[] = [];
+    for (let ty = 0; ty < MAP_H; ty++) {
+      for (let tx = 0; tx < MAP_W; tx++) {
+        const i = ty * MAP_W + tx;
+        if (ex[i]) continue;
+        const dx = 2 * tx + 1 - 2 * LANDER_CX;
+        const dy = 2 * ty + 1 - 2 * LANDER_CY;
+        if (dx * dx + dy * dy > 4 * SCOUT_RADIUS * SCOUT_RADIUS) continue;
+        if ((tx > 0 && ex[i - 1]) || (tx < MAP_W - 1 && ex[i + 1]) || (ty > 0 && ex[i - MAP_W]) || (ty < MAP_H - 1 && ex[i + MAP_W])) out.push(i);
+      }
+    }
+    this.frontierCache = out;
+    return out;
+  }
+
+  private scoutJob(r: Robot): Task | null {
+    const others: { tx: number; ty: number }[] = [];
+    for (const x of this.state.robots) if (x !== r && x.task?.type === 'scout') others.push(x.task);
+    let best = -1;
+    let bd = Infinity;
+    for (const i of this.frontier()) {
+      const tx = i % MAP_W;
+      const ty = Math.floor(i / MAP_W);
+      // Stay out of known alien ground, and spread out from the other scouts.
+      if (this.territoryAt(tx, ty)?.inside) continue;
+      if (others.some((o) => (o.tx - tx) * (o.tx - tx) + (o.ty - ty) * (o.ty - ty) < 25)) continue;
+      const d = dist2(r.x, r.y, tx * TILE + TILE / 2, ty * TILE + TILE / 2);
+      if (d < bd) { bd = d; best = i; }
+    }
+    if (best < 0) return null;
+    return { type: 'scout', tx: best % MAP_W, ty: Math.floor(best / MAP_W) };
+  }
+
+  // ---------- hostility ----------
+
+  /** The burrow nearest the lander feels the colony first: it gets the full time floor, the others half. */
+  private primaryNest(): Nest | undefined {
+    let best: Nest | undefined;
+    let bd = Infinity;
+    for (const n of this.state.nests) {
+      const c = nestCenter(n);
+      const d = dist2(c.x, c.y, LANDER_CX * TILE, LANDER_CY * TILE);
+      if (d < bd) { bd = d; best = n; }
+    }
+    return best;
+  }
+
+  /** Hostility floor for a burrow now: slow baseline growth over time, or the crew-landing floor. */
+  hostilityFloorOf(n: Nest): number {
+    const base = Math.floor((this.state.tick * HOST_BASE_PER_SOL) / TICKS_PER_SOL);
+    const time = n === this.primaryNest() ? base : Math.floor(base / 2);
+    return Math.min(HOSTILITY_MAX, Math.max(time, this.state.hostilityFloor));
+  }
+
+  /** Hostility pressure per period from the colony's built buildings near burrow `n`. */
+  buildingPressure(n: Nest): number {
+    let p = 0;
+    for (const b of this.state.buildings) {
+      if (!b.built) continue;
+      const bx = b.kind === 'lander' ? b.tx + 1 : b.tx;
+      const by = b.kind === 'lander' ? b.ty + 1 : b.ty;
+      const d = tileDist(bx, by, n.tx, n.ty);
+      if (d <= NEST_TERRITORY + HOST_NEAR) p += (NEST_TERRITORY + HOST_NEAR + 1 - d) * HOST_BUILDING;
+    }
+    return p;
+  }
+
+  private addHostility(n: Nest, amount: number): void {
+    n.hostility = Math.min(HOSTILITY_MAX, n.hostility + amount);
+    n.pressure += amount;
+  }
+
+  /**
+   * Every HOSTILITY_PERIOD ticks: buildings near a burrow add pressure; a burrow
+   * that had no pressure at all (no buildings near it, no digging in its
+   * territory, none of its creatures killed) calms down by HOST_DECAY; then
+   * hostility is held between its floor and HOSTILITY_MAX.
+   */
+  private updateHostility(): void {
+    const s = this.state;
+    for (const n of s.nests) {
+      const p = this.buildingPressure(n);
+      if (p > 0) n.hostility += p;
+      else if (n.pressure === 0) n.hostility -= HOST_DECAY;
+      n.pressure = 0;
+      n.hostility = Math.max(this.hostilityFloorOf(n), Math.min(HOSTILITY_MAX, n.hostility));
+    }
+    const lvl = this.threatLevel();
+    if (lvl === s.threat) return;
+    const up = lvl > s.threat;
+    s.threat = lvl;
+    const why = [
+      'The burrows are quiet again. They watch, but do not attack.',
+      'The aliens are defending their ground: expect small raids on whatever is near their territory.',
+      'Territorial war: coordinated raids on factories and power.',
+      'Planetary resistance: large raids on power and the habitat.',
+    ][lvl - 1];
+    this.event(up ? 'bad' : 'good', `Threat level ${lvl} · ${threatName(lvl)}. ${why}`);
+  }
+
+  /** Observers and raids, per burrow, on deterministic (Rng-jittered) timers. */
+  private nestActivity(): void {
+    const s = this.state;
+    for (const n of s.nests) {
+      if (n.hp <= 0) continue;
+      const lvl = levelOf(n.hostility);
+      if (s.crewLanded) {
+        n.nextRaid = 0; // the arrival assault replaces the raids
+        continue;
+      }
+      if (lvl <= 2 && s.tick >= n.nextObserver) {
+        this.spawnObserver(n);
+        n.nextObserver = s.tick + OBSERVER_EVERY + this.rng.int(OBSERVER_JITTER);
+      }
+      if (lvl < 2) {
+        n.nextRaid = 0;
+        continue;
+      }
+      if (n.nextRaid === 0) n.nextRaid = s.tick + RAID_FIRST_DELAY + this.rng.int(RAIDS[0].jitter);
+      const c = nestCenter(n);
+      if (s.tick === n.nextRaid - RAID_WARNING) this.event('warn', `Movement detected near the ${compassDir(c.x, c.y)} burrow.`);
+      if (s.tick < n.nextRaid) continue;
+      const spec = RAIDS[lvl - 2];
+      const lo = THREAT_LEVELS[lvl - 2];
+      const count = spec.count + Math.floor((n.hostility - lo) / RAID_STEP);
+      for (let i = 0; i < count; i++) this.spawnAlien(n, 'raid', lvl, spec.hp, spec.dmg);
+      s.stats.raids++;
+      this.event('bad', `Alien raid: ${count} creatures leaving the ${compassDir(c.x, c.y)} burrow.`);
+      n.nextRaid = s.tick + spec.cooldown + this.rng.int(spec.jitter);
+    }
+  }
+
+  private spawnAlien(n: Nest, role: Alien['role'], lvl: number, hp: number, dmg: number): Alien {
+    const c = nestCenter(n);
+    const a: Alien = {
+      id: this.state.nextId++,
+      x: c.x + this.rng.int(200) - 100,
+      y: c.y + this.rng.int(200) - 100,
+      hp,
+      maxHp: hp,
+      dmg,
+      arrival: role === 'assault',
+      target: null,
+      role,
+      nest: n.id,
+      lvl,
+      timer: 0,
+      wx: c.x,
+      wy: c.y,
+      seen: false,
+    };
+    this.state.aliens.push(a);
+    return a;
+  }
+
+  /** An observer walks to the edge of its territory on the colony's side, watches, and goes home. */
+  private spawnObserver(n: Nest): void {
+    const a = this.spawnAlien(n, 'observer', 1, 30, 0);
+    const c = nestCenter(n);
+    const dx = LANDER_CX * TILE - c.x;
+    const dy = LANDER_CY * TILE - c.y;
+    const d = Math.max(1, Math.floor(Math.sqrt(dx * dx + dy * dy)));
+    const reach = NEST_TERRITORY * TILE;
+    a.wx = c.x + Math.trunc((dx * reach) / d);
+    a.wy = c.y + Math.trunc((dy * reach) / d);
+    a.timer = OBSERVER_WATCH;
   }
 
   // ---------- waves and aliens ----------
 
+  /** The crew-arrival assault: spawned at the burrows, scaled by the angriest burrow's hostility. */
   private spawnWaves(): void {
     const s = this.state;
     while (s.waveIndex < WAVES.length && WAVES[s.waveIndex].tick === s.tick) {
       const w = WAVES[s.waveIndex++];
-      const side = this.rng.int(4);
-      for (let i = 0; i < w.count; i++) {
-        const along = this.rng.int(MAP_W * TILE);
-        const jitter = this.rng.int(200);
-        let x = 0;
-        let y = 0;
-        if (side === 0) { x = along; y = jitter; }
-        else if (side === 1) { x = MAP_W * TILE - 1 - jitter; y = along; }
-        else if (side === 2) { x = along; y = MAP_H * TILE - 1 - jitter; }
-        else { x = jitter; y = along; }
-        s.aliens.push({ id: s.nextId++, x, y, hp: w.hp, maxHp: w.hp, dmg: w.dmg, arrival: w.arrival, target: null });
-      }
-      const where = ['north', 'east', 'south', 'west'][side];
-      if (w.arrival) this.event('bad', `A large alien wave (${w.count}) is coming from the ${where}!`);
-      else this.event('bad', `Alien raid: ${w.count} creatures approaching from the ${where}.`);
+      const nests = s.nests.filter((n) => n.hp > 0).sort((a, b) => b.hostility - a.hostility || a.id - b.id);
+      if (!nests.length) continue;
+      const total = Math.max(1, Math.floor((w.count * this.maxHostility()) / HOSTILITY_MAX));
+      for (let i = 0; i < total; i++) this.spawnAlien(nests[i % nests.length], 'assault', 4, w.hp, w.dmg);
+      const dirs = nests.slice(0, Math.min(total, nests.length)).map((n) => compassDir(nestCenter(n).x, nestCenter(n).y));
+      this.event('bad', `A large alien wave (${total}) is coming from the ${dirs.join(' and ')} burrow${dirs.length > 1 ? 's' : ''}!`);
     }
   }
 
   private alienStep(a: Alien): void {
     const s = this.state;
+    if (a.hp <= 0) return; // killed this tick: cleanup counts it
+    if (a.role === 'observer') return this.observerStep(a);
     let pos = this.targetPos(a);
     if (!pos || (s.tick + a.id) % 25 === 0) {
       this.retarget(a);
       pos = this.targetPos(a);
     }
-    if (!pos) return;
+    if (!pos) {
+      // Nothing worth attacking within reach: go home.
+      if (moveToward(a, a.wx, a.wy, ALIEN_SPEED)) {
+        a.hp = 0;
+        a.timer = -1; // went home (not a kill)
+      }
+      return;
+    }
     const d2 = dist2(a.x, a.y, pos.x, pos.y);
     if (d2 > ALIEN_RANGE * ALIEN_RANGE) {
       moveToward(a, pos.x, pos.y, ALIEN_SPEED);
@@ -530,6 +976,22 @@ export class Game {
     }
   }
 
+  private observerStep(a: Alien): void {
+    if (!moveToward(a, a.wx, a.wy, ALIEN_SPEED)) return;
+    if (a.timer > 0) {
+      a.timer--;
+      if (a.timer === 0) {
+        const n = this.nest(a.nest);
+        const c = n ? nestCenter(n) : { x: a.x, y: a.y };
+        a.wx = c.x;
+        a.wy = c.y;
+      }
+      return;
+    }
+    a.hp = 0; // home: it goes underground (not a kill)
+    a.timer = -1;
+  }
+
   private targetPos(a: Alien): { x: number; y: number } | null {
     if (!a.target) return null;
     if (a.target.k === 'b') {
@@ -540,19 +1002,45 @@ export class Game {
     return r ? { x: r.x, y: r.y } : null;
   }
 
+  /**
+   * Picks the nearest target, weighted by what the raid is after:
+   * level 2 goes for mining equipment and miners near its territory (and
+   * nothing further than NEST_TERRITORY + RAID_REACH from its burrow);
+   * level 3 for factories and power; level 4 for power, then the habitat;
+   * the arrival assault for the habitat and anything powered.
+   */
   private retarget(a: Alien): void {
+    const n = this.nest(a.nest);
+    const home = n ? nestCenter(n) : { x: a.x, y: a.y };
+    const leash = a.role === 'raid' && a.lvl <= 2 ? (NEST_TERRITORY + RAID_REACH) * TILE : 0;
+    const inReach = (x: number, y: number) => !leash || dist2(x, y, home.x, home.y) <= leash * leash;
     let best: Alien['target'] = null;
     let bestScore = Infinity;
     for (const b of this.state.buildings) {
       const c = buildingCenter(b);
+      if (!inReach(c.x, c.y)) continue;
       let score = dist2(a.x, a.y, c.x, c.y);
-      // Powered and generating buildings draw the aliens' attention.
-      if (b.powered || BUILDINGS[b.kind].solar) score = Math.floor((score * 7) / 10);
+      const k = b.kind;
+      if (a.role === 'raid' && a.lvl <= 2) {
+        if (k === 'waterplant' || k === 'printer') score = Math.floor((score * 3) / 10);
+      } else if (a.role === 'raid' && a.lvl === 3) {
+        if (k === 'waterplant' || k === 'printer' || k === 'electrolyzer' || k === 'robotbay' || k === 'solar' || k === 'battery') score = Math.floor((score * 3) / 10);
+      } else if (a.role === 'raid') {
+        if (k === 'solar' || k === 'battery') score = Math.floor((score * 2) / 10);
+        else if (k === 'habitat') score = Math.floor((score * 4) / 10);
+      } else {
+        if (k === 'habitat') score = Math.floor((score * 5) / 10);
+        else if (b.powered || BUILDINGS[k].solar) score = Math.floor((score * 7) / 10);
+      }
       if (score < bestScore) { bestScore = score; best = { k: 'b', id: b.id }; }
     }
     for (const r of this.state.robots) {
-      const d = dist2(a.x, a.y, r.x, r.y);
-      if (d < 300 * 300 && d < bestScore) { bestScore = d; best = { k: 'r', id: r.id }; }
+      if (!inReach(r.x, r.y)) continue;
+      let d = dist2(a.x, a.y, r.x, r.y);
+      // Level-2 raids hunt the miners digging in their ground.
+      if (leash && r.kind === 'miner') d = Math.floor((d * 3) / 10);
+      else if (d >= 300 * 300) continue;
+      if (d < bestScore) { bestScore = d; best = { k: 'r', id: r.id }; }
     }
     a.target = best;
   }
@@ -561,6 +1049,7 @@ export class Game {
     let best: Alien | undefined;
     let bd = range * range;
     for (const a of this.state.aliens) {
+      if (a.role === 'observer') continue; // watchers are left alone
       const d = dist2(x, y, a.x, a.y);
       if (d <= bd) { bd = d; best = a; }
     }
@@ -599,10 +1088,13 @@ export class Game {
 
   private cleanup(): void {
     const s = this.state;
-    const before = s.aliens.length;
+    for (const a of s.aliens) {
+      if (a.hp > 0 || a.timer === -1) continue;
+      s.stats.aliensKilled++;
+      const n = this.nest(a.nest);
+      if (n) this.addHostility(n, HOST_KILL);
+    }
     s.aliens = s.aliens.filter((a) => a.hp > 0);
-    const killed = before - s.aliens.length;
-    if (killed > 0) s.stats.aliensKilled += killed;
 
     for (const b of [...s.buildings]) {
       if (b.hp > 0) continue;
@@ -641,7 +1133,10 @@ export class Game {
     const l = this.lander();
     if (l) this.ledger.post('module', 'earth', bAcc(l), CREW_MODULES);
     this.event('good', `The crew has landed! They brought ${CREW_MODULES} weapon modules: select a robot and fit one.`);
-    this.event('bad', 'The aliens have noticed the humans. Expect bigger, more aggressive waves.');
+    // Humans change everything: every burrow is roused, and stays at level 3 or more.
+    s.hostilityFloor = HOST_CREW_FLOOR;
+    for (const n of s.nests) n.hostility = Math.max(HOST_CREW_FLOOR, Math.min(HOSTILITY_MAX, n.hostility + HOST_CREW));
+    this.event('bad', 'Every burrow felt the landing. The aliens are gathering to drive the humans out: an assault is coming.');
   }
 
   private checkOutcome(): void {
@@ -653,9 +1148,9 @@ export class Game {
     } else if (s.crewLanded && !this.habitat()) {
       s.outcome = 'lost';
       s.outcomeReason = 'The habitat was destroyed with the crew inside.';
-    } else if (s.crewLanded && s.waveIndex >= WAVES.length && s.aliens.length === 0) {
+    } else if (s.crewLanded && s.waveIndex >= WAVES.length && !s.aliens.some((a) => a.role !== 'observer')) {
       s.outcome = 'won';
-      s.outcomeReason = 'The crew is safe and the first waves are beaten. Act 1 complete!';
+      s.outcomeReason = 'The crew is safe and the arrival assault is beaten. Act 1 complete!';
     }
     if (s.outcome) this.event(s.outcome === 'won' ? 'good' : 'bad', s.outcomeReason);
   }
@@ -899,6 +1394,7 @@ export class Game {
       if (b) return { type: 'repair', target: b.id, phase: 'fetch', work: 0 };
     }
     if (c === 'mine') return this.mineJob(r);
+    if (c === 'scout') return this.scoutJob(r);
     if (c === 'haul') {
       const jobs = this.haulJobs().filter(
         (j) => !this.reservedBy((t) => t.type === 'haul' && t.from === j.from && t.material === j.material),
@@ -932,12 +1428,14 @@ export class Game {
     let x = dc.x;
     let y = dc.y + 150;
     if (what === 'ice') {
-      const t = this.nearest(r, this.world.iceTiles, (t) => ({ x: t.tx * TILE + 50, y: t.ty * TILE + 50 }));
-      // Dig at the ice tile closest to where it will be delivered.
-      let best = t;
+      // Dig at the explored ice tile closest to where it will be delivered,
+      // avoiding known alien territory unless it is four times closer.
+      let best: { tx: number; ty: number } | undefined;
       let bd = Infinity;
       for (const it of this.world.iceTiles) {
-        const d = dist2(dc.x, dc.y, it.tx * TILE + 50, it.ty * TILE + 50);
+        if (!this.isExplored(it.tx, it.ty)) continue;
+        let d = dist2(dc.x, dc.y, it.tx * TILE + 50, it.ty * TILE + 50);
+        if (this.territoryAt(it.tx, it.ty)?.inside) d *= 4;
         if (d < bd) { bd = d; best = it; }
       }
       if (!best) return null;
@@ -1087,6 +1585,7 @@ export class Game {
         if (t.work >= REPAIR_TICKS) {
           L.post('parts', rAcc(r), 'embodied', 1);
           b.hp = Math.min(BUILDINGS[b.kind].hp, b.hp + REPAIR_HP);
+          this.state.stats.repairs++;
           this.dropTask(r);
         }
         return;
@@ -1106,11 +1605,22 @@ export class Game {
             const kg = fast('mine') ? MINE_KG : Math.floor(MINE_KG / 2);
             L.post(t.what, 'ground', rAcc(r), kg);
             t.phase = 'deliver';
+            // Digging in a burrow's territory angers it.
+            const mx = Math.floor(t.x / TILE);
+            const my = Math.floor(t.y / TILE);
+            for (const n of this.state.nests) if (n.hp > 0 && tileDist(mx, my, n.tx, n.ty) <= NEST_TERRITORY) this.addHostility(n, HOST_MINE);
           }
           return;
         }
         if (!this.goTo(r, dest)) return;
         L.post(t.what, rAcc(r), bAcc(dest), L.get(rAcc(r), t.what));
+        return this.dropTask(r);
+      }
+      case 'scout': {
+        if (this.isExplored(t.tx, t.ty)) return this.dropTask(r);
+        r.active = true;
+        if (!moveToward(r, t.tx * TILE + TILE / 2, t.ty * TILE + TILE / 2, ROBOT_SPEED)) return;
+        if (this.reveal(r.x, r.y, REVEAL_ROBOT) > 0) this.checkDiscoveries();
         return this.dropTask(r);
       }
       case 'haul': {

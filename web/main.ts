@@ -6,6 +6,9 @@ import {
   BUILDABLE,
   BUILDINGS,
   CREW_LANDING_TICK,
+  HABITAT_O2_KG,
+  HABITAT_WATER_KG,
+  HOSTILITY_MAX,
   JOB_CATEGORIES,
   MAP_H,
   MAP_W,
@@ -19,13 +22,13 @@ import {
   type Material,
   type RobotKind,
 } from '../engine/constants.ts';
-import { Game, buildingCenter, inDustStorm, sunFactor, timeOfDay, type Building, type GameEvent, type Robot } from '../engine/game.ts';
-import { objectives } from '../engine/objectives.ts';
+import { Game, buildingCenter, inDustStorm, sunFactor, threatName, timeOfDay, type Building, type GameEvent, type Robot } from '../engine/game.ts';
+import { currentObjective, operations } from '../engine/objectives.ts';
 import { DesyncError, SaveFormatError, SaveVersionError, loadGameFromText, saveGame, serializeSave } from '../engine/persist.ts';
 import { ThreatWatch, alienCentroid } from './alerts.ts';
 import { MATERIAL_NAMES, esc, taskText, unit } from './format.ts';
 import { Fx } from './fx.ts';
-import { MAP_PX, PX, clampCamera, render, type View } from './render.ts';
+import { LEVEL_COLORS, MAP_PX, PX, clampCamera, render, type View } from './render.ts';
 import { PICK_R, tooltipHtml } from './tooltip.ts';
 
 const TICKS_PER_SECOND_AT_1X = 10;
@@ -214,20 +217,39 @@ function renderTop() {
   const speeds = [0, 1, 2, 4]
     .map((v) => `<button data-act="speed" data-v="${v}" class="${speed === v ? 'on' : ''}">${v === 0 ? '❚❚' : v + '×'}</button>`)
     .join('');
+  // Threat meter: level number and name in words, plus a bar of the angriest burrow's hostility.
+  const lvl = game.threatLevel();
+  const host = game.maxHostility();
+  const threat = `<span class="stat threat" title="Hostility of the angriest burrow: ${host}/${HOSTILITY_MAX}. Building or digging near a burrow, and killing its creatures, raise it; leaving it alone lets it fall.">` +
+    `Threat <b>${lvl}</b> · <b>${threatName(lvl)}</b>` +
+    `<span class="tbar" aria-hidden="true"><span style="width:${Math.round((host * 100) / HOSTILITY_MAX)}%;background:${LEVEL_COLORS[lvl - 1]}"></span></span></span>`;
   setHtml($('topinfo'), `<h1>MARS COLONY · ACT 1</h1>
-    <span class="stat">Sol <b>${sol}</b> · <b>${clock(s.tick)}</b></span>${badge}${crew}
+    <span class="stat">Sol <b>${sol}</b> · <b>${clock(s.tick)}</b></span>${badge}${crew}${threat}
     <span class="stat">Seed <b>${s.seed}</b></span>`);
   // Separate container: the clock changes every refresh, the buttons rarely do.
   setHtml($('topspeed'), speeds);
 }
 
+/** Operations panel: every operation with its number, title and status; active ones list their missions. */
 function renderObjectives() {
-  const list = objectives(game);
-  const cur = list.find((o) => !o.done);
-  view.objective = cur?.id ?? null;
-  setHtml($('objectives'), `<h3>Objectives</h3>` +
-    list.map((o) => `<div class="obj ${o.done ? 'done' : o === cur ? 'current' : ''}">${o.done ? '✓' : o === cur ? '▸' : '·'} ${esc(o.title)}</div>`).join('') +
-    (cur ? `<div class="hint">${esc(cur.hint)}</div>` : ''));
+  const ops = operations(game);
+  const cur = currentObjective(game);
+  view.objective = cur?.mission.id ?? null;
+  const statusWord = { locked: 'locked', active: 'active', done: 'done' } as const;
+  const html = ops.map((op) => {
+    const head = `<div class="op-head"><span class="op-num">${op.id}</span> ${esc(op.title)} <span class="op-status">${op.status === 'done' ? '✓ ' : ''}${statusWord[op.status]}</span></div>`;
+    if (op.status === 'locked') {
+      return `<div class="op locked">${head}${op.lockedHint ? `<div class="op-lock">${esc(op.lockedHint)}</div>` : ''}</div>`;
+    }
+    if (op.status === 'done') return `<div class="op done">${head}</div>`;
+    const missions = op.missions.map((m) => {
+      const isCur = cur?.mission.id === m.id;
+      return `<div class="obj ${m.done ? 'done' : isCur ? 'current' : ''}">${m.done ? '✓' : isCur ? '▸' : '·'} ${esc(m.text)}</div>` +
+        (isCur ? `<div class="hint">${esc(m.hint)}</div>` : '');
+    }).join('');
+    return `<div class="op active">${head}${missions}</div>`;
+  }).join('');
+  setHtml($('objectives'), `<h3>Operations</h3>${html}`);
 }
 
 function renderBuild() {
@@ -289,7 +311,7 @@ function renderSelection() {
   html += `<div class="row"><span class="label">Doing</span><span class="val">${esc(taskText(game, r))}</span></div>`;
   const c = game.carrying(r);
   if (c) html += `<div class="row"><span class="label">Carrying</span><span class="val">${c.q}${unit(c.m)} ${MATERIAL_NAMES[c.m].toLowerCase()}</span></div>`;
-  html += `<div class="muted">Specialty: ${r.kind === 'builder' ? 'building and repair (2× faster)' : r.kind === 'miner' ? 'mining (2× yield)' : 'hauling (2× load)'}. Robots help with other jobs by priority.</div>`;
+  html += `<div class="muted">Specialty: ${r.kind === 'builder' ? 'building and repair (2× faster), scouting when idle' : r.kind === 'miner' ? 'mining (2× yield)' : 'hauling (2× load)'}. Robots help with other jobs by priority.</div>`;
   if (!r.armed) html += `<div class="actions"><button data-act="arm" data-id="${r.id}" ${modules < 1 || r.armPending ? 'disabled' : ''}>Fit weapon module (${modules} available)</button></div>`;
   setHtml(el, html);
 }
@@ -311,7 +333,7 @@ function renderColony() {
     <div class="row"><span class="label">Miners dig</span><span class="pri">${modes}</span></div>`);
   setHtml($('colony-stocks'), `    <h3 style="margin-top:10px">Stocks</h3>
     <div class="kv"><span>Lander</span><span>${l ? (['parts', 'ice', 'water', 'o2', 'regolith', 'module'] as Material[]).map((m) => `${MATERIAL_NAMES[m].toLowerCase()} ${game.stock(l, m)}${unit(m)}`).join(' · ') : 'destroyed'}</span>
-    <span>Habitat</span><span>${hab.built ? `water ${hab.water}/300 kg · oxygen ${hab.o2}/200 kg · ${hab.powered ? 'powered' : 'no power'}` : 'not built'}</span>
+    <span>Habitat</span><span>${hab.built ? `water ${hab.water}/${HABITAT_WATER_KG} kg · oxygen ${hab.o2}/${HABITAT_O2_KG} kg · ${hab.powered ? 'powered' : 'no power'}` : 'not built'}</span>
     <span>Killed</span><span>${s.stats.aliensKilled} aliens</span></div>`);
 }
 
