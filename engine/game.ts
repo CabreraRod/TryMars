@@ -233,6 +233,12 @@ const SPECIALTY: Record<RobotKind, JobCategory[]> = {
   hauler: ['haul'],
 };
 
+/**
+ * Version of the simulation rules. Bump it whenever a change can alter the
+ * outcome of an existing order log (balance, rules, RNG use); saves record it.
+ */
+export const GAME_VERSION = '0.1.0';
+
 export class Game {
   state: State;
   world: World;
@@ -385,6 +391,11 @@ export class Game {
   /** Queues an order; it takes effect at the start of the next tick and goes into the order log. */
   order(o: Order): void {
     this.pending.push(o);
+  }
+
+  /** Orders queued with order() that the next step() will apply (a copy). */
+  pendingOrders(): Order[] {
+    return this.pending.slice();
   }
 
   private applyOrder(o: Order): void {

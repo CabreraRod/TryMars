@@ -1,0 +1,204 @@
+{
+ "format": "mars-colony-save",
+ "version": 1,
+ "gameVersion": "0.1.0",
+ "seed": 1,
+ "tick": 5500,
+ "orderLog": [
+  {
+   "tick": 0,
+   "order": {
+    "type": "place",
+    "kind": "solar",
+    "tx": 21,
+    "ty": 23
+   }
+  },
+  {
+   "tick": 0,
+   "order": {
+    "type": "place",
+    "kind": "solar",
+    "tx": 21,
+    "ty": 24
+   }
+  },
+  {
+   "tick": 0,
+   "order": {
+    "type": "place",
+    "kind": "solar",
+    "tx": 20,
+    "ty": 23
+   }
+  },
+  {
+   "tick": 0,
+   "order": {
+    "type": "place",
+    "kind": "pad",
+    "tx": 26,
+    "ty": 24
+   }
+  },
+  {
+   "tick": 0,
+   "order": {
+    "type": "place",
+    "kind": "battery",
+    "tx": 20,
+    "ty": 24
+   }
+  },
+  {
+   "tick": 300,
+   "order": {
+    "type": "place",
+    "kind": "waterplant",
+    "tx": 28,
+    "ty": 26
+   }
+  },
+  {
+   "tick": 300,
+   "order": {
+    "type": "place",
+    "kind": "printer",
+    "tx": 26,
+    "ty": 22
+   }
+  },
+  {
+   "tick": 600,
+   "order": {
+    "type": "place",
+    "kind": "solar",
+    "tx": 21,
+    "ty": 25
+   }
+  },
+  {
+   "tick": 600,
+   "order": {
+    "type": "place",
+    "kind": "solar",
+    "tx": 20,
+    "ty": 25
+   }
+  },
+  {
+   "tick": 1500,
+   "order": {
+    "type": "place",
+    "kind": "turret",
+    "tx": 24,
+    "ty": 21
+   }
+  },
+  {
+   "tick": 1500,
+   "order": {
+    "type": "place",
+    "kind": "habitat",
+    "tx": 24,
+    "ty": 26
+   }
+  },
+  {
+   "tick": 2000,
+   "order": {
+    "type": "place",
+    "kind": "electrolyzer",
+    "tx": 26,
+    "ty": 26
+   }
+  },
+  {
+   "tick": 2000,
+   "order": {
+    "type": "place",
+    "kind": "solar",
+    "tx": 21,
+    "ty": 26
+   }
+  },
+  {
+   "tick": 2000,
+   "order": {
+    "type": "place",
+    "kind": "solar",
+    "tx": 20,
+    "ty": 26
+   }
+  },
+  {
+   "tick": 3000,
+   "order": {
+    "type": "place",
+    "kind": "turret",
+    "tx": 22,
+    "ty": 27
+   }
+  },
+  {
+   "tick": 3500,
+   "order": {
+    "type": "place",
+    "kind": "battery",
+    "tx": 21,
+    "ty": 22
+   }
+  },
+  {
+   "tick": 4000,
+   "order": {
+    "type": "place",
+    "kind": "turret",
+    "tx": 28,
+    "ty": 27
+   }
+  },
+  {
+   "tick": 4500,
+   "order": {
+    "type": "place",
+    "kind": "solar",
+    "tx": 21,
+    "ty": 27
+   }
+  },
+  {
+   "tick": 4500,
+   "order": {
+    "type": "place",
+    "kind": "solar",
+    "tx": 20,
+    "ty": 27
+   }
+  },
+  {
+   "tick": 4600,
+   "order": {
+    "type": "place",
+    "kind": "battery",
+    "tx": 22,
+    "ty": 22
+   }
+  }
+ ],
+ "pendingOrders": [
+  {
+   "type": "priority",
+   "category": "haul",
+   "value": 4
+  }
+ ],
+ "hash": "dd8255dd",
+ "savedHashes": [
+  "ee5bc9d6",
+  "968548fd",
+  "28e2ab56",
+  "fe5f83a2",
+  "641d11d5"
+ ]
+}
