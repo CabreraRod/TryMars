@@ -25,6 +25,7 @@ export function taskText(g: Game, r: Robot): string {
     case 'rescue': return `Recharging robot #${t.target}`;
     case 'charge': return r.charging ? 'Charging' : 'Going to charge';
     case 'arm': return 'Fitting a weapon module';
+    case 'scout': return 'Scouting unexplored ground';
     case 'return': return 'Returning cargo to the lander';
   }
 }

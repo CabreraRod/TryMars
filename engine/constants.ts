@@ -16,13 +16,13 @@ export const CREW_LANDING_SOL = 10;
 export const CREW_LANDING_TICK = CREW_LANDING_SOL * TICKS_PER_SOL;
 
 /** Habitat stocks required when the crew lands. */
-export const HABITAT_WATER_KG = 300;
-export const HABITAT_O2_KG = 200;
+export const HABITAT_WATER_KG = 500;
+export const HABITAT_O2_KG = 400;
 
 /** Scripted dust storm (ticks). Solar output falls to DUST_FACTOR / 1000. */
 export const DUST_START = 6 * TICKS_PER_SOL;
 export const DUST_END = 7 * TICKS_PER_SOL + 600;
-export const DUST_FACTOR = 300;
+export const DUST_FACTOR = 200;
 
 /** Energy delivered in one tick by a load or source of `watts`. */
 export function joulesPerTick(watts: number): number {
@@ -183,7 +183,12 @@ export const CREW_MODULES = 4;
 export const ALIEN_SPEED = 30;
 export const ALIEN_RANGE = 110; // melee reach, centi-tiles
 
-/** Raids before the crew lands, then the escalation when it does. */
+/**
+ * The crew-arrival assault. Before the crew lands there are no timed raids:
+ * attacks come from the alien burrows (see NEST_* and HOSTILITY_* below).
+ * These two waves spawn at the burrows; `count` is scaled by the angriest
+ * burrow's hostility (count * hostility / 1000) and shared out between them.
+ */
 export interface WaveSpec {
   tick: number;
   count: number;
@@ -192,17 +197,93 @@ export interface WaveSpec {
   arrival: boolean;
 }
 export const WAVES: WaveSpec[] = [
-  { tick: 3200, count: 2, hp: 40, dmg: 1, arrival: false },
-  { tick: 4100, count: 2, hp: 40, dmg: 1, arrival: false },
-  { tick: 5000, count: 3, hp: 45, dmg: 1, arrival: false },
-  { tick: 5800, count: 3, hp: 45, dmg: 2, arrival: false },
-  { tick: 6500, count: 4, hp: 50, dmg: 2, arrival: false }, // inside the dust storm
-  { tick: 7400, count: 4, hp: 50, dmg: 2, arrival: false },
-  { tick: 8300, count: 5, hp: 55, dmg: 2, arrival: false },
-  { tick: 9200, count: 5, hp: 55, dmg: 2, arrival: false },
-  { tick: 10200, count: 10, hp: 90, dmg: 3, arrival: true },
-  { tick: 10600, count: 8, hp: 110, dmg: 4, arrival: true },
+  { tick: 10200, count: 13, hp: 100, dmg: 3, arrival: true },
+  { tick: 10600, count: 11, hp: 120, dmg: 4, arrival: true },
 ];
 
-export type JobCategory = 'build' | 'repair' | 'mine' | 'haul';
-export const JOB_CATEGORIES: JobCategory[] = ['build', 'repair', 'mine', 'haul'];
+// ---------- exploration ----------
+
+/** Tiles revealed around the lander at the start. */
+export const REVEAL_LANDER = 6;
+/** Tiles each robot reveals around itself. */
+export const REVEAL_ROBOT = 4;
+/** The fog is updated every this many ticks. */
+export const REVEAL_EVERY = 10;
+/** Scouts look for unexplored tiles no further than this from the lander (tiles). */
+export const SCOUT_RADIUS = 20;
+/** Operation 01: share (%) of the tiles within MAP_SURVEY_RADIUS of the lander to explore. */
+export const MAP_SURVEY_RADIUS = 16;
+export const MAP_SURVEY_PCT = 60;
+/** A nest is discovered when a tile this close to it (tiles) is explored. */
+export const NEST_DETECT = 2;
+
+// ---------- alien burrows ----------
+
+/** Burrows per map: NEST_COUNT_MIN plus 0 or 1. */
+export const NEST_COUNT_MIN = 2;
+/** Distance band from the lander's centre, tiles. */
+export const NEST_MIN_DIST = 13;
+export const NEST_MAX_DIST = 20;
+/** Minimum distance between two burrows, tiles. */
+export const NEST_SPACING = 8;
+/** At least one burrow lies within this many tiles of an ice deposit. */
+export const NEST_ICE_DIST = 9;
+/** Territory radius around each burrow, tiles. */
+export const NEST_TERRITORY = 7;
+export const NEST_HP = 600;
+
+// ---------- hostility ----------
+// Per-burrow integer 0..HOSTILITY_MAX. The colony threat level is the maximum
+// over the burrows. All numbers below are integers; see engine/game.ts
+// (updateHostility) for how they combine.
+
+export const HOSTILITY_MAX = 1000;
+/** Level thresholds: level 1 below the first, 2, 3, 4 from each value. */
+export const THREAT_LEVELS = [250, 500, 750];
+export const THREAT_NAMES = ['Observation', 'Hostility', 'Territorial war', 'Planetary resistance'];
+/** Hostility bookkeeping runs every this many ticks (5 times a sol). */
+export const HOSTILITY_PERIOD = 200;
+/** Baseline growth: a time floor of this much hostility per sol (sol 5 = level 2). */
+export const HOST_BASE_PER_SOL = 50;
+/** Buildings within NEST_TERRITORY + HOST_NEAR tiles of a burrow add pressure. */
+export const HOST_NEAR = 3;
+/** Pressure per period from one building: (NEST_TERRITORY + HOST_NEAR + 1 - distance in tiles) * this. */
+export const HOST_BUILDING = 2;
+/** One dig (ice or regolith) inside a burrow's territory. */
+export const HOST_MINE = 4;
+/** One of the burrow's creatures killed. */
+export const HOST_KILL = 12;
+/** Decay per period for a burrow under no pressure, down to the floor. */
+export const HOST_DECAY = 5;
+/** Crew landing: every burrow gains this, and hostility never falls below the floor again. */
+export const HOST_CREW = 300;
+export const HOST_CREW_FLOOR = 500;
+
+/** Observers (levels 1 and 2): one every OBSERVER_EVERY + jitter ticks per burrow, watching for OBSERVER_WATCH ticks. */
+export const OBSERVER_EVERY = 700;
+export const OBSERVER_JITTER = 400;
+export const OBSERVER_WATCH = 200;
+
+/** Raids by level (index 0 = level 2). Size grows by 1 per RAID_STEP hostility inside the level. */
+export interface RaidSpec {
+  count: number;
+  hp: number;
+  dmg: number;
+  cooldown: number;
+  jitter: number;
+}
+export const RAIDS: RaidSpec[] = [
+  { count: 2, hp: 40, dmg: 1, cooldown: 1500, jitter: 400 },
+  { count: 3, hp: 50, dmg: 2, cooldown: 1200, jitter: 300 },
+  { count: 5, hp: 55, dmg: 2, cooldown: 1000, jitter: 300 },
+];
+export const RAID_STEP = 125;
+/** Delay before a burrow's first raid once it reaches level 2. */
+export const RAID_FIRST_DELAY = 500;
+/** The "movement detected" warning comes this many ticks before a raid. */
+export const RAID_WARNING = 150;
+/** Level-2 raiders only go after things within NEST_TERRITORY + RAID_REACH tiles of their burrow. */
+export const RAID_REACH = 3;
+
+export type JobCategory = 'build' | 'repair' | 'mine' | 'haul' | 'scout';
+export const JOB_CATEGORIES: JobCategory[] = ['build', 'repair', 'mine', 'haul', 'scout'];
