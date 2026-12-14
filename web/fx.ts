@@ -73,12 +73,19 @@ export class Fx {
   private sparks: Spark[] = [];
   private flickers: Flicker[] = [];
   private debris: Debris[] = [];
-  private cancelled = new Set<number>();
+  /** Construction sites the client cancelled → game tick when the cancel was sent. */
+  private cancelled = new Map<number, number>();
   private seq = 0;
 
-  /** The client cancelled this construction site: its removal is not a destruction. */
+  /**
+   * The client cancelled this construction site: its removal is not a
+   * destruction. Ignored unless `id` is a site (not yet built) in the last
+   * frame, so a stale or wrong id cannot hide a real destruction later.
+   */
   markCancelled(id: number): void {
-    this.cancelled.add(id);
+    const s = this.snaps.get('b' + id);
+    if (!this.game || !s || s.built) return;
+    this.cancelled.set(id, this.game.state.tick);
   }
 
   private reset(g: Game): void {
@@ -120,6 +127,13 @@ export class Fx {
         // Repairs. Sites gain hp as they are assembled; that is not shown.
         this.addFloat(key, cur, d, now, '#7ff0a0');
       }
+    }
+
+    // A cancel order applies on the next tick. If the site is still there
+    // after that (the order was refused) or has been finished, forget the mark.
+    for (const [id, tick] of this.cancelled) {
+      const cur = next.get('b' + id);
+      if (cur && (cur.built || g.state.tick > tick)) this.cancelled.delete(id);
     }
 
     for (const [key, prev] of this.snaps) {

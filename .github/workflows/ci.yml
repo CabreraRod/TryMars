@@ -2,6 +2,7 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
@@ -9,7 +10,8 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Superseded PR runs are cancelled; every push to main runs to completion.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   check:
@@ -30,7 +32,7 @@ jobs:
         run: npm run typecheck
 
       - name: Engine determinism guard
-        run: npx tsx cli/check-engine.ts
+        run: npm run check:engine
 
       - name: Tests
         run: npm test
@@ -40,4 +42,4 @@ jobs:
 
       # Scripted player on seeds 1-20 must win at least 14 (currently 16).
       - name: Balance smoke test
-        run: npx tsx cli/check-balance.ts 1 20 14
+        run: npm run check:balance

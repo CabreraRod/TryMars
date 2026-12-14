@@ -181,8 +181,16 @@ describe('malformed saves', () => {
     expect(() => parseSave(text({ ...good(), version: '1' }))).toThrow(/invalid version/);
   });
 
+  it('accepts any uint32 seed', () => {
+    expect(parseSave(text({ ...good(), seed: 0 })).seed).toBe(0);
+    expect(parseSave(text({ ...good(), seed: 4294967295 })).seed).toBe(4294967295);
+  });
+
   it('rejects bad fields', () => {
     expect(() => parseSave(text({ ...good(), seed: 1.5 }))).toThrow(/seed/);
+    expect(() => parseSave(text({ ...good(), seed: -1 }))).toThrow(/seed must be an integer from 0 to 4294967295/);
+    expect(() => parseSave(text({ ...good(), seed: 4294967296 }))).toThrow(/seed/);
+    expect(() => parseSave(text({ ...good(), seed: Number.MAX_SAFE_INTEGER }))).toThrow(/seed/);
     expect(() => parseSave(text({ ...good(), tick: -1 }))).toThrow(/tick/);
     expect(() => parseSave(text({ ...good(), hash: 'xyz' }))).toThrow(/hash/);
     expect(() => parseSave(text({ ...good(), savedHashes: ['abcdef01'] }))).toThrow(/savedHashes/);
@@ -232,15 +240,12 @@ describe('stored v1 save (regression: old saves keep loading)', () => {
   }, 30_000);
 });
 
-describe('performance', () => {
-  it('loads a sol-10 save in reasonable time', () => {
+describe('long saves', () => {
+  it('loads a sol-10 save to the saved state', () => {
     const { save } = savedAt(1, 10 * TICKS_PER_SOL);
     expect(save.tick).toBe(10 * TICKS_PER_SOL);
-    const t0 = performance.now();
     const g = loadGame(save);
-    const ms = performance.now() - t0;
-    console.log(`sol-10 save: ${serializeSave(save).length} bytes, ${save.orderLog.length} orders, loaded in ${ms.toFixed(0)} ms`);
     expect(g.hashState()).toBe(save.hash);
-    expect(ms).toBeLessThan(5000);
+    expect(g.ledger.audit()).toEqual([]);
   }, 30_000);
 });

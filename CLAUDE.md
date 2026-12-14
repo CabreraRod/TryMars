@@ -18,18 +18,24 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
 ## Determinism rules (engine/)
 
 - No `Math.random` (use `engine/rng.ts`, seeded mulberry32), no `Date`, `performance`,
-  timers, `document`/`window`.
+  timers, `document`/`window`/`globalThis`/`self`, `process`, `crypto`, `navigator`,
+  `localStorage`, `Intl`, `toLocale*`/`localeCompare`, `structuredClone`, `eval`,
+  `Function`, computed `import()`.
 - All state is integers below 2^53: joules, kg, centi-tiles (100 per tile), ticks.
-  No float literals (`0.5`, `1e-3`); express fractions as integer ratios
-  (`Math.floor((x * 7) / 10)`) or per-mille/percent constants.
-- Every division is floored or truncated (`Math.floor`, `Math.trunc`).
-- `Math.sqrt` is allowed (correctly rounded). `Math.sin/cos/tan/exp/log/pow/atan2/hypot/cbrt`
-  and other transcendental functions are not.
+  No float literals (`0.5`, `1e-3`) and no `**` (write the multiplication out); express
+  fractions as integer ratios (`Math.floor((x * 7) / 10)`) or per-mille/percent constants.
+- Every division is floored or truncated (`Math.floor`, `Math.trunc`). This is a review
+  rule: the static guard cannot check it, so reviewers must.
+- `Math` is whitelisted per member: only `Math.abs/floor/ceil/trunc/round/min/max/sign/
+  sqrt/imul/clz32`. Transcendental functions (`sin/cos/exp/log/pow/atan2/hypot/cbrt`...),
+  constants (`Math.PI`), `Math['x']`, `Math?.x` and destructuring are not allowed.
 - Iteration order must be deterministic: arrays or insertion-ordered `Map`/`Set`; sort
   with a total order (tie-break on id) whenever order affects the outcome.
 - Same seed + same order log must replay (`Game.replay`) to identical per-sol hashes.
-- Checked statically by `npx tsx cli/check-engine.ts`. Do not add allow-list entries
-  without a comment explaining why the code is still deterministic.
+- The rules above, except division flooring and iteration order, are checked statically
+  over `engine/**` by `npm run check:engine` (`cli/check-engine.ts`, tested in
+  `tests/check-engine.test.ts`). Do not add allow-list entries without a comment
+  explaining why the code is still deterministic.
 
 ## Ledger rules
 
@@ -62,8 +68,9 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
 3. Re-run the same sweep, and a wider one (`npm run sim -- 1 100`) for anything that
    moves the result. Compare win rate and loss reasons against the baseline.
 4. Put the before/after win rate in the commit message or PR. CI fails below 14/20
-   (`npx tsx cli/check-balance.ts 1 20 14`). If a deliberate difficulty change needs a
-   new floor, change it in the workflow in the same PR and say why.
+   (`npm run check:balance`, i.e. `cli/check-balance.ts 1 20 14`). If a deliberate
+   difficulty change needs a new floor, change it in that `package.json` script in the
+   same PR and say why.
 
 ## Testing expectations
 

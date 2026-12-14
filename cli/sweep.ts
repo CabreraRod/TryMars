@@ -405,16 +405,29 @@ function markdown(meta: Record<string, unknown>, summary: Summary, strategies: s
 
 // ---------------------------------------------------------------- main
 
-function parseSeeds(spec: string): number[] {
+/** A bad command line: reported as a one-line message, exit 1. */
+class UsageError extends Error {}
+
+export function parseSeeds(spec: string): number[] {
   const out: number[] = [];
   for (const part of spec.split(',')) {
-    const m = part.match(/^(\d+)(?:-(\d+))?$/);
-    if (!m) throw new Error(`bad --seeds ${spec}`);
+    const m = part.trim().match(/^(\d+)(?:-(\d+))?$/);
+    if (!m) throw new UsageError(`bad --seeds '${spec}': expected N, N-M or a comma list of those`);
     const a = Number(m[1]);
     const b = m[2] ? Number(m[2]) : a;
+    if (a > b) throw new UsageError(`bad --seeds '${spec}': range ${a}-${b} has from > to`);
     for (let s = a; s <= b; s++) out.push(s);
   }
+  if (out.length === 0) throw new UsageError(`bad --seeds '${spec}': no seeds`);
   return out;
+}
+
+export function parseWorkers(spec: string): number {
+  const n = Number(spec);
+  if (spec.trim() === '' || !Number.isInteger(n) || n < 1) {
+    throw new UsageError(`bad --workers '${spec}': expected a positive integer`);
+  }
+  return n;
 }
 
 async function main(): Promise<void> {
@@ -425,10 +438,10 @@ async function main(): Promise<void> {
   };
   const seedSpec = opt('seeds', '1-100');
   const stratSpec = opt('strategies', 'all');
-  const workers = Math.max(1, Number(opt('workers', String(Math.min(4, availableParallelism())))));
+  const workers = parseWorkers(opt('workers', String(Math.min(4, availableParallelism()))));
   const seeds = parseSeeds(seedSpec);
   const strategies = stratSpec === 'all' ? STRATEGY_NAMES : stratSpec === 'variants' ? Object.keys(VARIANTS) : stratSpec.split(',');
-  for (const st of strategies) if (!ALL_STRATEGIES[st]) throw new Error(`unknown strategy ${st}; known: ${Object.keys(ALL_STRATEGIES).join(', ')}`);
+  for (const st of strategies) if (!ALL_STRATEGIES[st]) throw new UsageError(`unknown strategy ${st}; known: ${Object.keys(ALL_STRATEGIES).join(', ')}`);
   const setName = opt('label', stratSpec === 'all' ? 'all' : strategies.join('+'));
   const root = join(dirname(fileURLToPath(import.meta.url)), '..');
   const reports = join(root, 'reports');
@@ -446,16 +459,36 @@ async function main(): Promise<void> {
     let done = 0;
     await new Promise<void>((resolve, reject) => {
       const pool = Array.from({ length: Math.min(workers, jobs.length) }, () => new Worker(fileURLToPath(import.meta.url)));
-      const feed = (w: Worker) => w.postMessage(next < jobs.length ? jobs[next++] : null);
+      /** Workers that were told to stop (sent null); only those may exit. */
+      const released = new Set<Worker>();
+      let settled = false;
+      const fail = (e: unknown) => {
+        if (settled) return;
+        settled = true;
+        for (const w of pool) void w.terminate();
+        reject(e instanceof Error ? e : new Error(String(e)));
+      };
+      const feed = (w: Worker) => {
+        if (next < jobs.length) w.postMessage(jobs[next++]);
+        else { released.add(w); w.postMessage(null); }
+      };
       for (const w of pool) {
         w.on('message', (m: { i: number; result: MatchResult }) => {
+          if (settled) return;
           results[m.i] = m.result;
           done++;
           if (done % 50 === 0 || done === jobs.length) process.stderr.write(`\r${done}/${jobs.length} matches`);
-          if (done === jobs.length) { process.stderr.write('\n'); resolve(); }
+          if (done === jobs.length) { settled = true; process.stderr.write('\n'); resolve(); }
           feed(w);
         });
-        w.on('error', reject);
+        w.on('error', fail);
+        w.on('messageerror', fail);
+        w.on('exit', (code) => {
+          if (settled) return;
+          if (code !== 0 || !released.has(w)) {
+            fail(new Error(`sweep worker exited (code ${code}) with work unfinished: ${done}/${jobs.length} matches done`));
+          }
+        });
         feed(w);
       }
     });
@@ -494,7 +527,8 @@ async function main(): Promise<void> {
 
 if (isMainThread && process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main().catch((e) => {
-    console.error(e);
+    if (e instanceof UsageError) console.error(`sweep: ${e.message}`);
+    else console.error(e);
     process.exit(1);
   });
 }
