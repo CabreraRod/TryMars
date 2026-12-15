@@ -5,12 +5,13 @@ import type { Game, Robot, Task } from '../engine/game.ts';
 
 export const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
-export const MATERIAL_NAMES: Record<Material, string> = { ice: 'Ice', water: 'Water', o2: 'Oxygen', h2: 'Hydrogen', regolith: 'Regolith', parts: 'Parts', module: 'Weapon modules', J: 'Energy' };
-export const unit = (m: Material) => (m === 'parts' || m === 'module' ? '' : ' kg');
+export const MATERIAL_NAMES: Record<Material, string> = { ice: 'Ice', water: 'Water', o2: 'Oxygen', h2: 'Hydrogen', regolith: 'Regolith', parts: 'Parts', module: 'Weapon modules', specimen: 'Specimens', J: 'Energy' };
+export const unit = (m: Material) => (m === 'parts' || m === 'module' || m === 'specimen' ? '' : ' kg');
 
 export function taskText(g: Game, r: Robot): string {
   if (r.dead) return 'Battery empty, waiting for help';
   if (r.firing) return 'Firing at an alien';
+  if (r.firingNest) return 'Firing at a burrow';
   const t: Task | null = r.task;
   if (!t) return r.armPending ? 'Going to fit a weapon' : 'Idle';
   const name = (id: number) => {
@@ -27,5 +28,7 @@ export function taskText(g: Game, r: Robot): string {
     case 'arm': return 'Fitting a weapon module';
     case 'scout': return 'Scouting unexplored ground';
     case 'return': return 'Returning cargo to the lander';
+    case 'attack': return 'Moving to attack a burrow';
+    case 'collect': return t.phase === 'pickup' ? 'Fetching an alien specimen' : `Taking a specimen to the ${name(t.to)}`;
   }
 }

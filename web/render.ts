@@ -39,6 +39,7 @@ const COLORS: Record<BuildingKind, string> = {
   habitat: '#e0d6c8',
   turret: '#9f3f4f',
   robotbay: '#6f4f8f',
+  lab: '#4f8f8a',
 };
 const LABELS: Record<BuildingKind, string> = {
   lander: 'LANDER',
@@ -51,6 +52,7 @@ const LABELS: Record<BuildingKind, string> = {
   habitat: 'HAB',
   turret: 'LZ',
   robotbay: 'RB',
+  lab: 'LAB',
 };
 const ROBOT_COLORS = { builder: '#ffd23f', miner: '#ff8a3d', hauler: '#3dd6c6' };
 /** Robot kinds also carry a letter, so they never rely on colour alone. */

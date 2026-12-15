@@ -2,13 +2,13 @@
 // Every holding in the game (a battery, a building's inventory, what a robot
 // carries) is an account. Things only move by posting from one account to
 // another, so nothing can appear or vanish. Sources (the Sun, the ground,
-// Earth) go negative; sinks (consumed, curtailed, wrecked) go positive.
+// Earth, and 'alien' for the specimens killed creatures leave) go negative; sinks (consumed, curtailed, wrecked) go positive.
 // Recipes convert materials through the `process` account and must balance
 // by mass.
 
 import { KG_PER_UNIT, MATERIALS, type Material } from './constants.ts';
 
-export const SOURCE_ACCOUNTS = new Set(['sun', 'ground', 'earth']);
+export const SOURCE_ACCOUNTS = new Set(['sun', 'ground', 'earth', 'alien']);
 
 export class Ledger {
   /** `${account}|${material}` → balance. Kept as a plain object so it serialises. */

@@ -44,7 +44,7 @@ function quiet(g: Game): void {
 
 function alienAt(g: Game, n: Nest, over: Partial<Alien> = {}): Alien {
   const c = nestCenter(n);
-  return { id: g.state.nextId++, x: c.x, y: c.y, hp: 10, maxHp: 10, dmg: 1, arrival: false, target: null, role: 'raid', nest: n.id, lvl: 2, timer: 0, wx: c.x, wy: c.y, seen: false, ...over };
+  return { id: g.state.nextId++, kind: 'crawler', x: c.x, y: c.y, hp: 10, maxHp: 10, dmg: 1, arrival: false, target: null, role: 'raid', nest: n.id, lvl: 2, timer: 0, wx: c.x, wy: c.y, seen: false, ...over };
 }
 
 describe('fog of war', () => {
