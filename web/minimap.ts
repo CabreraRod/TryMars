@@ -129,7 +129,7 @@ export class Minimap {
     this.root.classList.toggle('collapsed', !this.open);
     this.toggleBtn.textContent = this.open ? 'Map ▾' : 'Map ▸';
     this.toggleBtn.setAttribute('aria-expanded', String(this.open));
-    this.toggleBtn.setAttribute('aria-label', this.open ? 'Hide the minimap (M)' : 'Show the minimap (M)');
+    this.toggleBtn.setAttribute('aria-label', this.open ? 'Map: hide the minimap (M)' : 'Map: show the minimap (M)');
   }
 
   /** Called every frame; redraws the dots at most every DYNAMIC_MS and the static layer only when it changed. */

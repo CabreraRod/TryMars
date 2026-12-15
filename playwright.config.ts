@@ -42,7 +42,9 @@ export default defineConfig({
     { name: 'narrow', use: { ...devices['Desktop Chrome'], channel, viewport: { width: 390, height: 844 } } },
   ],
   webServer: {
-    command: `npm run dev -- --port ${PORT} --strictPort`,
+    // --bypass-lock: Vite refuses a second dev server for the same project, and a developer
+    // usually has `npm run dev` open while running the suite.
+    command: `npm run dev -- --port ${PORT} --strictPort --bypass-lock`,
     url: `http://localhost:${PORT}`,
     reuseExistingServer: !CI,
     timeout: 60_000,

@@ -8,15 +8,10 @@ import { openGame } from './helpers.ts';
  * fails on anything else, and it also fails once a listed one is fixed so the
  * entry gets removed. Fix them in web/ and delete the entry.
  *
- * - color-contrast on locked operations (`.op.locked { opacity: 0.5 }` in
- *   web/style.css): text drops to 2.5–4.3:1 against the panel (AA needs 4.5:1).
- * - label-content-name-mismatch on the minimap toggle (web/minimap.ts): visible
- *   text "Map ▾" is not part of its aria-label "Hide the minimap (M)" (WCAG 2.5.3).
+ * None at the moment: the locked-operation contrast and the minimap toggle's
+ * label (both found when this suite was added) are fixed.
  */
-const KNOWN: { rule: string; selector: RegExp }[] = [
-  { rule: 'color-contrast', selector: /^\.locked\.op/ },
-  { rule: 'label-content-name-mismatch', selector: /^\.mm-toggle$/ },
-];
+const KNOWN: { rule: string; selector: RegExp }[] = [];
 
 test('main page has no new serious or critical axe violations', async ({ page }, info) => {
   await openGame(page, 1);

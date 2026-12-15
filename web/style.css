@@ -51,7 +51,8 @@ canvas#map { width: min(100%, calc(100vh - 70px)); height: auto; image-rendering
 .op-status { margin-left: auto; font-weight: 400; font-size: 0.85em; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
 .op.active .op-status { color: var(--warn); }
 .op.done .op-head, .op.done .op-status { color: var(--good); }
-.op.locked { opacity: 0.5; }
+.op.locked { color: #a8988f; } /* dimmed by colour, not opacity: keeps 4.5:1 contrast (WCAG AA) */
+.op.locked .op-num, .op.locked .op-status, .op.locked .op-lock { color: #a8988f; }
 .op.locked .op-head { font-weight: 400; }
 .op-lock { font-size: 0.85em; color: var(--muted); padding-left: 2.1em; }
 .op.active .obj { padding-left: 1.6em; }
