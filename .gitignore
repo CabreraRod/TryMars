@@ -3,3 +3,5 @@ dist/
 replays/
 .claude/worktrees/
 reports/balance-*.json
+playwright-report/
+test-results/
