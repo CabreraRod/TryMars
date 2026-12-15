@@ -76,7 +76,8 @@ describe('save round trip', () => {
   }, 30_000);
 
   it('can save a finished match and load it back', () => {
-    const { g, save } = savedAt(1, MATCH_END);
+    // Seed 2's scripted colony is lost before the crew lands (the lander falls on sol 9).
+    const { g, save } = savedAt(2, MATCH_END);
     expect(g.state.outcome).not.toBeNull();
     const loaded = loadGame(save);
     expect(loaded.state.outcome).toBe(g.state.outcome);

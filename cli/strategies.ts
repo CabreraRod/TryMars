@@ -6,12 +6,15 @@
 // shed load before the storm). Everything is a pure function of the game
 // state, so a match is fully determined by (seed, strategy).
 
-import { DUST_END, DUST_START, MAP_H, MAP_W, type BuildingKind, type Upgrade } from '../engine/constants.ts';
+import { DUST_END, DUST_START, MAP_H, MAP_W, type BuildingKind, type RobotKind, type Upgrade } from '../engine/constants.ts';
 import type { Game, Order } from '../engine/game.ts';
 import { LANDER_TX, LANDER_TY } from '../engine/world.ts';
 
 export type Controller = (g: Game) => Order[];
 export type Strategy = (g: Game) => Controller;
+
+/** Tick budget for a whole campaign (Act 1 and Act 2; the second assault ends around sol 21). */
+export const MATCH_TICKS = 24_000;
 
 // ---------------------------------------------------------------- layout
 
@@ -373,18 +376,108 @@ export function researchPlan(wanted: Upgrade[]): Controller {
 /**
  * Burrow assault: once at least `minArmed` armed robots are working, sends
  * every armed robot with a battery of 60% or more that is not already on it
- * to attack the nearest discovered burrow (checked every 50 ticks).
+ * to attack the nearest discovered burrow (checked every 50 ticks). In Act 2
+ * only armed robots of `act2Kinds` go (the haulers keep food and fuel moving),
+ * and the first `act2KeepHome` of those stay home.
  */
-export function attackPlan(minArmed: number): Controller {
+export function attackPlan(minArmed: number, act2Kinds: RobotKind[] = ['builder'], act2KeepHome = 2): Controller {
   return (g) => {
     if (g.state.tick % 50 !== 0) return [];
-    const armed = g.state.robots.filter((r) => r.armed && !r.dead);
+    let armed = g.state.robots.filter((r) => r.armed && !r.dead && (g.state.act < 2 || act2Kinds.includes(r.kind)));
+    // Act 2: the first `act2KeepHome` of them (lowest ids) stay to build and repair.
+    if (g.state.act >= 2) armed = armed.slice(act2KeepHome);
     if (armed.length < minArmed) return [];
     const n = g.nearestKnownNest();
     if (!n) return [];
     return armed
       .filter((r) => !(r.task?.type === 'attack' && r.task.nest === n.id) && g.batteryPct(r) >= 60)
       .map((r) => ({ type: 'attack', robotId: r.id, nestId: n.id }) as Order);
+  };
+}
+
+// ---------------------------------------------------------------- Act 2
+
+/**
+ * The Act 2 colony, as steps relative to the tick Act 2 began: food first
+ * (greenhouse and CO2 capture: the crew's food lasts about three sols), then
+ * the fuel chain (Sabatier reactor next to the electrolyzer, two depots), the
+ * second habitat, more power, an armory, a second greenhouse and a robot bay.
+ */
+export const ACT2: Timetable = [
+  { at: 0, kind: 'greenhouse', dx: 5, dy: 3 },
+  { at: 0, kind: 'co2capture', dx: 5, dy: 4 },
+  { at: 0, kind: 'solar', dx: -4, dy: 0 },
+  { at: 0, kind: 'solar', dx: -4, dy: 1 },
+  { at: 200, kind: 'sabatier', dx: 4, dy: 2 },
+  { at: 200, kind: 'fueldepot', dx: 6, dy: 2 },
+  { at: 400, kind: 'solar', dx: -4, dy: 2 },
+  { at: 400, kind: 'solar', dx: -4, dy: 3 },
+  { at: 400, kind: 'robotbay', dx: 6, dy: 0 },
+  { at: 600, kind: 'habitat', dx: 2, dy: 5 },
+  { at: 1200, kind: 'fueldepot', dx: 6, dy: 3 },
+  { at: 1200, kind: 'battery', dx: -4, dy: -1 },
+  { at: 1800, kind: 'armory', dx: 5, dy: -1 },
+  { at: 1800, kind: 'greenhouse', dx: 5, dy: 5 },
+  { at: 2400, kind: 'solar', dx: -4, dy: 4 },
+  { at: 2400, kind: 'solar', dx: -5, dy: 0 },
+];
+
+/** Robots the Act 2 robot bay assembles, in order. */
+export const ACT2_ROBOTS: RobotKind[] = ['hauler', 'miner', 'hauler'];
+/** Haul priority in Act 2: food, water and the fuel chain all move by robot. */
+export const ACT2_HAUL_PRIORITY = 4;
+
+/**
+ * Act 2 keeps these running: if none stands (not even a site), one is placed
+ * again at its usual spot (the water plant at the water site). The crew
+ * assault often wrecks part of the Act 1 colony, and Act 2 needs all of them.
+ */
+export const ACT2_ENSURE: { kind: BuildingKind; dx: number; dy: number }[] = [
+  { kind: 'waterplant', dx: 0, dy: 0 },
+  { kind: 'electrolyzer', dx: 3, dy: 3 },
+  { kind: 'printer', dx: 3, dy: -1 },
+  { kind: 'pad', dx: 3, dy: 1 },
+  { kind: 'robotbay', dx: 6, dy: 0 },
+];
+
+/**
+ * Act 2 play: once Act 2 begins, follows `table` (ticks relative to the start
+ * of Act 2) with the same fog-aware placement as Act 1, re-places what the
+ * aliens destroy (every 100 ticks, on the same tile, and ACT2_ENSURE every
+ * 200 from 1,000 ticks in), and has the robot bay assemble `robots` one after another.
+ */
+export function act2Plan(table: Timetable = ACT2, robots: RobotKind[] = ACT2_ROBOTS, opts: TimetableOptions = { avoid: true }): Controller {
+  let inner: Controller | null = null;
+  let queued = 0;
+  return (g) => {
+    if (g.state.act < 2) return [];
+    const out: Order[] = [];
+    if (!inner) {
+      inner = timetable(g, table.map((s) => ({ ...s, at: s.at + g.state.act2Tick })), { rebuild: 100, ...opts });
+      out.push({ type: 'priority', category: 'haul', value: ACT2_HAUL_PRIORITY });
+    }
+    out.push(...inner(g));
+    // From 1,000 ticks into Act 2 (the timetable places its own robot bay first).
+    if (g.state.tick % 200 === 100 && g.state.tick >= g.state.act2Tick + 1000) {
+      const taken = new Set<number>();
+      for (const e of ACT2_ENSURE) {
+        if (g.state.buildings.some((b) => b.kind === e.kind)) continue;
+        let want: { tx: number; ty: number } | null = { tx: LANDER_TX + e.dx, ty: LANDER_TY + e.dy };
+        if (e.kind === 'waterplant') {
+          const site = findWaterSite(g, !!opts.avoid);
+          want = site ? { tx: site.wx, ty: site.wy } : null;
+        }
+        const tile = want && freeTileNear(g, want.tx, want.ty, taken, opts.avoid);
+        if (!tile) continue;
+        taken.add(tile.ty * MAP_W + tile.tx);
+        out.push({ type: 'place', kind: e.kind, tx: tile.tx, ty: tile.ty });
+      }
+    }
+    if (queued < robots.length && g.state.tick % 50 === 0) {
+      const bay = g.state.buildings.find((b) => b.kind === 'robotbay' && b.built && b.queue === 0);
+      if (bay) out.push({ type: 'queueRobot', id: bay.id, kind: robots[queued++] });
+    }
+    return out;
   };
 }
 
@@ -422,32 +515,49 @@ export const CAREFUL_RESEARCH: Upgrade[] = ['weak-points', 'weapons-1'];
  * never attacks a burrow.
  */
 export const careful: Strategy = (g) =>
-  compose(scoutPlan(3, 1), timetable(g, CAREFUL_LAB, { avoid: true }), legacyStormToggle, armRobots, researchPlan(CAREFUL_RESEARCH));
+  compose(scoutPlan(3, 1), timetable(g, CAREFUL_LAB, { avoid: true }), legacyStormToggle, armRobots, researchPlan(CAREFUL_RESEARCH), act2Plan());
 /** The careful colony without its storm battery (the one due at tick 4600, just before the storm). */
 export const CAREFUL_LAB_NO_STORM_BATTERY: Timetable = CAREFUL_LAB.filter((s) => !(s.kind === 'battery' && s.at === 4600));
 
 /** 'careful' without any storm preparation: no storm battery, factories left on. */
 export const noStormPrep: Strategy = (g) =>
-  compose(scoutPlan(3, 1), timetable(g, CAREFUL_LAB_NO_STORM_BATTERY, { avoid: true }), armRobots, researchPlan(CAREFUL_RESEARCH));
+  compose(scoutPlan(3, 1), timetable(g, CAREFUL_LAB_NO_STORM_BATTERY, { avoid: true }), armRobots, researchPlan(CAREFUL_RESEARCH), act2Plan());
 /** 'careful' that, once two robots are armed, sends them to destroy the nearest burrow. */
+/** Act 2 robots for 'aggressive': the careful ones plus two builders, who become the attack group. */
+export const AGGRESSIVE_ACT2_ROBOTS: RobotKind[] = [...ACT2_ROBOTS, 'builder', 'builder'];
 export const aggressive: Strategy = (g) =>
-  compose(scoutPlan(3, 1), timetable(g, CAREFUL_LAB, { avoid: true }), legacyStormToggle, armRobots, researchPlan(CAREFUL_RESEARCH), attackPlan(2));
+  compose(scoutPlan(3, 1), timetable(g, CAREFUL_LAB, { avoid: true }), legacyStormToggle, armRobots, researchPlan(CAREFUL_RESEARCH), attackPlan(2), act2Plan(ACT2, AGGRESSIVE_ACT2_ROBOTS));
 /** Builds wherever is nearest, territory or not; default scouting. */
-export const greedyEco: Strategy = (g) => compose(timetable(g, GREEDY_ECO), shedFactoriesForStorm, armRobots);
-export const turtle: Strategy = (g) => compose(timetable(g, TURTLE, { avoid: true }), shedFactoriesForStorm, armRobots);
-export const rushHabitat: Strategy = (g) => compose(timetable(g, RUSH_HABITAT, { avoid: true }), shedFactoriesForStorm, armRobots);
+export const greedyEco: Strategy = (g) => compose(timetable(g, GREEDY_ECO), shedFactoriesForStorm, armRobots, act2Plan(ACT2, ACT2_ROBOTS, {}));
+export const turtle: Strategy = (g) => compose(timetable(g, TURTLE, { avoid: true }), shedFactoriesForStorm, armRobots, act2Plan());
+export const rushHabitat: Strategy = (g) => compose(timetable(g, RUSH_HABITAT, { avoid: true }), shedFactoriesForStorm, armRobots, act2Plan());
 export const idle: Strategy = () => () => [];
+
+/**
+ * Diagnostic: 'careful' through Act 1 (never attacks), then in Act 2 the robot
+ * bay adds two builders and every armed builder beyond the first two attacks
+ * the nearest burrow. Isolates whether attacking pays off once the armory
+ * makes modules.
+ */
+export const carefulAttack2: Strategy = (g) => {
+  const attack = attackPlan(2);
+  return compose(scoutPlan(3, 1), timetable(g, CAREFUL_LAB, { avoid: true }), legacyStormToggle, armRobots, researchPlan(CAREFUL_RESEARCH),
+    act2Plan(ACT2, AGGRESSIVE_ACT2_ROBOTS), (gg) => (gg.state.act >= 2 ? attack(gg) : []));
+};
 
 /** Diagnostic variants, not in the default 'all' set. */
 export const carefulRebuild: Strategy = (g) =>
-  compose(scoutPlan(3, 1), timetable(g, CAREFUL, { avoid: true, rebuild: 50 }), legacyStormToggle, armRobots);
-export const greedyNoEarlyTurret: Strategy = (g) => compose(timetable(g, GREEDY_NO_EARLY_TURRET), shedFactoriesForStorm, armRobots);
+  compose(scoutPlan(3, 1), timetable(g, CAREFUL, { avoid: true, rebuild: 50 }), legacyStormToggle, armRobots, act2Plan());
+export const greedyNoEarlyTurret: Strategy = (g) =>
+  compose(timetable(g, GREEDY_NO_EARLY_TURRET), shedFactoriesForStorm, armRobots, act2Plan(ACT2, ACT2_ROBOTS, {}));
 /** Diagnostic: 'careful' that keeps its storm battery but never sheds factories. */
 export const noStormShed: Strategy = (g) =>
-  compose(scoutPlan(3, 1), timetable(g, CAREFUL_LAB, { avoid: true }), armRobots, researchPlan(CAREFUL_RESEARCH));
+  compose(scoutPlan(3, 1), timetable(g, CAREFUL_LAB, { avoid: true }), armRobots, researchPlan(CAREFUL_RESEARCH), act2Plan());
 /** Diagnostic: 'careful' without the lab and research (the 0.2 careful colony). */
-export const carefulNoLab: Strategy = (g) => compose(scoutPlan(3, 1), timetable(g, CAREFUL, { avoid: true }), legacyStormToggle, armRobots);
-export const rushHabitatNaive: Strategy = (g) => compose(timetable(g, RUSH_HABITAT_NAIVE, { avoid: true }), shedFactoriesForStorm, armRobots);
+export const carefulNoLab: Strategy = (g) =>
+  compose(scoutPlan(3, 1), timetable(g, CAREFUL, { avoid: true }), legacyStormToggle, armRobots, act2Plan());
+export const rushHabitatNaive: Strategy = (g) =>
+  compose(timetable(g, RUSH_HABITAT_NAIVE, { avoid: true }), shedFactoriesForStorm, armRobots, act2Plan());
 
 export const STRATEGIES: Record<string, Strategy> = {
   careful,
@@ -463,6 +573,7 @@ export const STRATEGIES: Record<string, Strategy> = {
 export const STRATEGY_NAMES = Object.keys(STRATEGIES);
 
 export const VARIANTS: Record<string, Strategy> = {
+  'careful-attack2': carefulAttack2,
   'careful-rebuild': carefulRebuild,
   'greedy-no-early-turret': greedyNoEarlyTurret,
   'rush-habitat-naive': rushHabitatNaive,
@@ -474,7 +585,7 @@ export const VARIANTS: Record<string, Strategy> = {
  * Plays `strategy` until the match ends or `maxTicks`. `afterStep` is called
  * after every tick (metrics collection).
  */
-export function runStrategy(g: Game, strategy: Strategy, maxTicks = 12_000, afterStep?: (g: Game) => void): void {
+export function runStrategy(g: Game, strategy: Strategy, maxTicks = MATCH_TICKS, afterStep?: (g: Game) => void): void {
   const ctl = strategy(g);
   while (!g.state.outcome && g.state.tick < maxTicks) {
     for (const o of ctl(g)) g.order(o);

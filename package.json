@@ -12,9 +12,13 @@
     "sim": "tsx cli/run.ts",
     "check:engine": "tsx cli/check-engine.ts",
     "check:balance": "tsx cli/check-balance.ts 1 20 14",
+    "e2e": "playwright test",
+    "e2e:ui": "playwright test --ui",
     "ci": "npm run typecheck && npm run check:engine && npm test && npm run build && npm run check:balance"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.66.0",
     "@types/node": "^26.6.12",
     "tsx": "^4.23.16",
     "typescript": "^7.0.2",

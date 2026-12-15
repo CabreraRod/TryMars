@@ -19,6 +19,69 @@ export const CREW_LANDING_TICK = CREW_LANDING_SOL * TICKS_PER_SOL;
 export const HABITAT_WATER_KG = 500;
 export const HABITAT_O2_KG = 400;
 
+// ---------- Act 2: arrival and growth ----------
+// Beating the crew assault completes Act 1 and starts Act 2. A second ship
+// lands at CREW2_TICK; it needs room for everyone and a propellant reserve in
+// the fuel depots for its return flight, and its landing brings another assault.
+
+/** Colonists on the first crew ship, and on the second. */
+export const CREW_COLONISTS = 4;
+export const CREW2_COLONISTS = 4;
+/** Colonists one habitat holds. */
+export const HABITAT_CAPACITY = 4;
+/** Food the first crew brings, delivered to the habitat at the landing (kg). */
+export const CREW_FOOD_KG = 120;
+/** Parts unpacked from the crew ship's cargo hold when Act 2 begins. */
+export const ACT2_PARTS = 40;
+/** The second ship lands at the start of this sol. */
+export const CREW2_SOL = 20;
+export const CREW2_TICK = CREW2_SOL * TICKS_PER_SOL;
+/** Propellant the second ship needs in the depots for its return flight, kg (methalox, O2:CH4 = 3:1). */
+export const RESERVE_CH4_KG = 120;
+export const RESERVE_O2_KG = 360;
+/** Supplies the second ship brings. */
+export const CREW2_FOOD_KG = 100;
+export const CREW2_PARTS = 40;
+export const CREW2_MODULES = 2;
+
+/**
+ * Life support. Every LIFE_PERIOD ticks each colonist uses CREW_O2 kg oxygen,
+ * CREW_WATER kg water and CREW_FOOD kg food from the habitats (8 kg of each a
+ * sol: game-scaled, about ten times real rates, so stocks matter within a
+ * match). A period with any shortfall (or no powered habitat, or more
+ * colonists than habitat room) costs CREW_HEALTH_LOSS health; at 0 a
+ * colonist dies and the others' health resets to CREW_HEALTH_AFTER_DEATH.
+ * A good period restores CREW_HEALTH_GAIN. Health is a percentage.
+ */
+export const LIFE_PERIOD = 250;
+export const CREW_O2 = 2;
+export const CREW_WATER = 2;
+export const CREW_FOOD = 2;
+export const CREW_HEALTH_LOSS = 25;
+export const CREW_HEALTH_GAIN = 10;
+export const CREW_HEALTH_AFTER_DEATH = 50;
+/**
+ * Act 2 stocks the haulers keep in the habitat, kg. Water and oxygen above
+ * HABITAT_KEEP_KG go to electrolysis and the depots instead (in Act 1 the
+ * habitat is filled to the landing requirement).
+ */
+export const HABITAT_FOOD_TARGET = 150;
+export const HABITAT_KEEP_KG = 200;
+
+/** CO2 capture: kg drawn from the atmosphere per cycle, cycle length, and its output buffer (kg). */
+export const CO2_CAPTURE_KG = 5;
+export const CO2_CAPTURE_TICKS = 25;
+export const CO2_CAPTURE_CAP = 60;
+/** Methane plus oxygen one fuel depot holds, kg. */
+export const DEPOT_CAPACITY_KG = 250;
+/**
+ * The armory only gets parts while the lander holds at least ARMORY_PARTS_KEEP
+ * of them (building and repairs come first) and fewer than ARMORY_MODULE_STOCK
+ * weapon modules wait there to be fitted.
+ */
+export const ARMORY_PARTS_KEEP = 15;
+export const ARMORY_MODULE_STOCK = 4;
+
 /** Scripted dust storm (ticks). Solar output falls to DUST_FACTOR / 1000. */
 export const DUST_START = 6 * TICKS_PER_SOL;
 export const DUST_END = 7 * TICKS_PER_SOL + 600;
@@ -37,8 +100,8 @@ export function joulesPerTick(watts: number): number {
 
 export const MJ = 1_000_000;
 
-export type Material = 'ice' | 'water' | 'o2' | 'h2' | 'regolith' | 'parts' | 'module' | 'specimen' | 'J';
-export const MATERIALS: Material[] = ['ice', 'water', 'o2', 'h2', 'regolith', 'parts', 'module', 'specimen', 'J'];
+export type Material = 'ice' | 'water' | 'o2' | 'h2' | 'regolith' | 'parts' | 'module' | 'specimen' | 'co2' | 'ch4' | 'food' | 'J';
+export const MATERIALS: Material[] = ['ice', 'water', 'o2', 'h2', 'regolith', 'parts', 'module', 'specimen', 'co2', 'ch4', 'food', 'J'];
 /** Mass of one unit of each material, kg. Energy has no mass. */
 export const KG_PER_UNIT: Record<Material, number> = {
   ice: 1,
@@ -50,6 +113,12 @@ export const KG_PER_UNIT: Record<Material, number> = {
   module: 10,
   /** Remains of a killed alien, carried to a research lab. */
   specimen: 2,
+  /** Carbon dioxide drawn from the atmosphere (Act 2). */
+  co2: 1,
+  /** Methane, the propellant made by the Sabatier reactor (Act 2). */
+  ch4: 1,
+  /** Crew food, counted as dry carbohydrate from the greenhouse (Act 2). */
+  food: 1,
   J: 0,
 };
 
@@ -64,7 +133,12 @@ export type BuildingKind =
   | 'turret'
   | 'habitat'
   | 'robotbay'
-  | 'lab';
+  | 'lab'
+  | 'co2capture'
+  | 'greenhouse'
+  | 'sabatier'
+  | 'fueldepot'
+  | 'armory';
 
 export interface BuildingSpec {
   name: string;
@@ -85,6 +159,8 @@ export interface BuildingSpec {
   recipe?: { inputs: Partial<Record<Material, number>>; outputs: Partial<Record<Material, number>>; ticks: number };
   /** Output buffer limit, kg; the factory stops when its outputs reach it. */
   outputCap?: number;
+  /** First act in which the player may place it (default 1). */
+  act?: 1 | 2;
   key: string;
   help: string;
 }
@@ -158,9 +234,75 @@ export const BUILDINGS: Record<BuildingKind, BuildingSpec> = {
     key: '0',
     help: 'Analyses alien specimens (haulers bring them from where aliens fall) into research points for upgrades.',
   },
+  // ---- Act 2: fuel, food and arms. Every recipe balances by mass (KG_PER_UNIT is 1 for
+  // co2, h2, ch4, water, o2 and food, 5 for parts, 10 for a weapon module).
+  co2capture: {
+    name: 'CO2 capture',
+    parts: 10,
+    buildTicks: 70,
+    hp: 120,
+    power: 1500,
+    outputCap: CO2_CAPTURE_CAP,
+    act: 2,
+    key: 'c',
+    help: `Compresses carbon dioxide out of the thin atmosphere: ${CO2_CAPTURE_KG} kg every ${CO2_CAPTURE_TICKS} ticks. Feeds greenhouses and the Sabatier reactor.`,
+  },
+  greenhouse: {
+    name: 'Greenhouse',
+    parts: 12,
+    buildTicks: 90,
+    hp: 120,
+    power: 1500,
+    // Photosynthesis, 6 CO2 + 6 H2O -> C6H12O6 + 6 O2 (264 + 108 -> 180 + 192 g), scaled by 1/12 and
+    // rounded to whole kg so it still balances: 22 + 9 -> 15 + 16 kg. Food is counted as dry carbohydrate.
+    recipe: { inputs: { co2: 22, water: 9 }, outputs: { food: 15, o2: 16 }, ticks: 400 },
+    outputCap: 62,
+    act: 2,
+    key: 'g',
+    help: 'Grows food under lights from CO2 and water (22 + 9 kg -> 15 kg food + 16 kg oxygen per 0.4 sol). One feeds about four colonists.',
+  },
+  sabatier: {
+    name: 'Sabatier reactor',
+    parts: 12,
+    buildTicks: 80,
+    hp: 120,
+    power: 1000,
+    // CO2 + 4 H2 -> CH4 + 2 H2O (44 + 8 -> 16 + 36 g), divided by 4: 11 + 2 -> 4 + 9 kg. Exact.
+    recipe: { inputs: { co2: 11, h2: 2 }, outputs: { ch4: 4, water: 9 }, ticks: 30 },
+    outputCap: 52,
+    act: 2,
+    key: 'r',
+    help: 'Makes methane propellant from CO2 and hydrogen (11 + 2 kg -> 4 kg CH4 + 9 kg water). Hydrogen comes from the electrolyzer.',
+  },
+  fueldepot: {
+    name: 'Fuel depot',
+    parts: 8,
+    buildTicks: 50,
+    hp: 150,
+    power: 0,
+    act: 2,
+    key: 'p',
+    help: `Cryogenic tanks for the propellant reserve: holds ${DEPOT_CAPACITY_KG} kg of methane and oxygen together. Haulers fill it.`,
+  },
+  armory: {
+    name: 'Armory',
+    parts: 12,
+    buildTicks: 80,
+    hp: 150,
+    power: 2000,
+    // Two parts (10 kg) become one weapon module (10 kg).
+    recipe: { inputs: { parts: 2 }, outputs: { module: 1 }, ticks: 200 },
+    outputCap: 20,
+    act: 2,
+    key: 'k',
+    help: 'Machines weapon modules from parts (2 parts each, 0.2 sol). Haulers bring them to the lander, where robots are fitted.',
+  },
 };
 
-export const BUILDABLE: BuildingKind[] = ['solar', 'battery', 'pad', 'waterplant', 'printer', 'electrolyzer', 'habitat', 'turret', 'robotbay', 'lab'];
+export const BUILDABLE: BuildingKind[] = [
+  'solar', 'battery', 'pad', 'waterplant', 'printer', 'electrolyzer', 'habitat', 'turret', 'robotbay', 'lab',
+  'co2capture', 'greenhouse', 'sabatier', 'fueldepot', 'armory',
+];
 
 export const TURRET_FIRE_W = 2500;
 export const TURRET_RANGE = 7 * TILE;
@@ -218,6 +360,13 @@ export const WAVES: WaveSpec[] = [
   { tick: 10200, count: 13, hp: 100, dmg: 3, arrival: true },
   { tick: 10600, count: 11, hp: 120, dmg: 4, arrival: true },
 ];
+/** The second arrival's assault (Act 2), after the second ship lands at CREW2_TICK. Same scaling as WAVES. */
+export const WAVES2: WaveSpec[] = [
+  { tick: CREW2_TICK + 200, count: 15, hp: 120, dmg: 4, arrival: true },
+  { tick: CREW2_TICK + 600, count: 13, hp: 140, dmg: 5, arrival: true },
+];
+/** Every scripted assault wave in tick order; state.waveIndex counts through it. */
+export const ALL_WAVES: WaveSpec[] = [...WAVES, ...WAVES2];
 
 // ---------- exploration ----------
 
@@ -276,6 +425,15 @@ export const HOST_DECAY = 5;
 /** Crew landing: every burrow gains this, and hostility never falls below the floor again. */
 export const HOST_CREW = 300;
 export const HOST_CREW_FLOOR = 500;
+/**
+ * Act 2. When Act 1 ends the burrows regroup: every burrow's hostility drops
+ * to its floor. From then on the floor grows with the colony: HOST_EXPANSION
+ * per built building beyond the first HOST_EXPANSION_FREE (the lander
+ * included), on top of HOST_CREW_FLOOR. Kills and building or digging near a
+ * burrow still push it up from there, toward level 4.
+ */
+export const HOST_EXPANSION = 6;
+export const HOST_EXPANSION_FREE = 24;
 
 /** Observers (levels 1 and 2): one every OBSERVER_EVERY + jitter ticks per burrow, watching for OBSERVER_WATCH ticks. */
 export const OBSERVER_EVERY = 700;
@@ -349,10 +507,12 @@ export const RAID_MIX: AlienKind[][] = [
   ['crawler', 'runner', 'crawler', 'spitter'],
   ['crawler', 'runner', 'brute', 'crawler', 'spitter'],
 ];
-/** Composition of the two crew-arrival waves. */
+/** Composition of the assault waves, by index into ALL_WAVES (two crew-arrival waves, then the second arrival's two). */
 export const WAVE_MIX: AlienKind[][] = [
   ['crawler', 'runner', 'crawler', 'spitter'],
   ['crawler', 'brute', 'runner', 'crawler', 'spitter'],
+  ['crawler', 'runner', 'brute', 'spitter'],
+  ['brute', 'crawler', 'spitter', 'runner', 'crawler'],
 ];
 
 // ---------- attacking burrows ----------

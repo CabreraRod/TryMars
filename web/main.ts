@@ -5,7 +5,13 @@
 import {
   BUILDABLE,
   BUILDINGS,
+  CO2_CAPTURE_TICKS,
+  CREW2_TICK,
   CREW_LANDING_TICK,
+  DEPOT_CAPACITY_KG,
+  HABITAT_CAPACITY,
+  RESERVE_CH4_KG,
+  RESERVE_O2_KG,
   HABITAT_O2_KG,
   HABITAT_WATER_KG,
   HOSTILITY_MAX,
@@ -225,9 +231,18 @@ function renderTop() {
   const badge = inDustStorm(s.tick)
     ? '<span class="badge storm">Dust storm</span>'
     : sun > 0 ? '<span class="badge day">Day</span>' : '<span class="badge night">Night</span>';
-  const crew = s.crewLanded
-    ? '<span class="stat countdown"><b>Crew on Mars</b></span>'
-    : `<span class="stat countdown">Crew lands in <b>${(left / TICKS_PER_SOL).toFixed(2)} sols</b></span>`;
+  const left2 = CREW2_TICK - s.tick;
+  const crew = !s.crewLanded
+    ? `<span class="stat countdown">Crew lands in <b>${(left / TICKS_PER_SOL).toFixed(2)} sols</b></span>`
+    : s.act === 2 && !s.ship2Landed && left2 > 0
+      ? `<span class="stat countdown">Second ship in <b>${(left2 / TICKS_PER_SOL).toFixed(2)} sols</b></span>`
+      : `<span class="stat countdown"><b>${s.ship2Landed ? 'Second crew on Mars' : 'Crew on Mars'}</b></span>`;
+  // Colonists: count, and their shared health, once the crew has landed.
+  const c = s.crew;
+  const colonists = s.crewLanded
+    ? `<span class="stat colonists${c.health < 100 ? ' hurt' : ''}" id="colonists" title="Colonists alive, and their health. They use oxygen, water and food from the habitats; a shortfall costs health, and at 0% a colonist dies.">` +
+      `Colonists <b>${c.colonists}</b> · health <b>${c.health}%</b>${c.deaths ? ` · ${c.deaths} lost` : ''}</span>`
+    : '';
   const speeds = [0, 1, 2, 4]
     .map((v) => `<button data-act="speed" data-v="${v}" class="${speed === v ? 'on' : ''}">${v === 0 ? '❚❚' : v + '×'}</button>`)
     .join('');
@@ -237,8 +252,8 @@ function renderTop() {
   const threat = `<span class="stat threat" title="Hostility of the angriest burrow: ${host}/${HOSTILITY_MAX}. Building or digging near a burrow, and killing its creatures, raise it; leaving it alone lets it fall.">` +
     `Threat <b>${lvl}</b> · <b>${threatName(lvl)}</b>` +
     `<span class="tbar" aria-hidden="true"><span style="width:${Math.round((host * 100) / HOSTILITY_MAX)}%;background:${LEVEL_COLORS[lvl - 1]}"></span></span></span>`;
-  setHtml($('topinfo'), `<h1>MARS COLONY · ACT 1</h1>
-    <span class="stat">Sol <b>${sol}</b> · <b>${clock(s.tick)}</b></span>${badge}${crew}${threat}
+  setHtml($('topinfo'), `<h1 id="act" data-act-number="${s.act}">MARS COLONY · ACT ${s.act}</h1>
+    <span class="stat">Sol <b>${sol}</b> · <b>${clock(s.tick)}</b></span>${badge}${crew}${colonists}${threat}
     <span class="stat">Seed <b>${s.seed}</b></span>`);
   // Separate container: the clock changes every refresh, the buttons rarely do.
   setHtml($('topspeed'), speeds);
@@ -269,15 +284,19 @@ function renderObjectives() {
 function renderBuild() {
   const l = game.lander();
   const parts = l ? game.stock(l, 'parts') : 0;
+  const act = game.state.act;
   setHtml($('build'), `<h3>Build <span class="muted">· ${parts} parts at the lander · right-click or Esc cancels</span></h3><div class="buildgrid">` +
     BUILDABLE.map((k) => {
       const sp = BUILDINGS[k];
-      return `<button data-act="place" data-k="${k}" class="${view.placing === k ? 'on' : ''}" title="${esc(sp.help)}"><kbd>${sp.key}</kbd> ${esc(sp.name)}<small>${sp.parts} parts${sp.power ? ' · ' + (sp.power / 1000).toFixed(1) + ' kW' : ''}</small></button>`;
+      // Act 2 buildings stay listed (so the player sees what is coming) but cannot be picked yet.
+      const locked = (sp.act ?? 1) > act;
+      const title = locked ? `Act 2: ${sp.help}` : sp.help;
+      return `<button data-act="place" data-k="${k}" class="${view.placing === k ? 'on' : ''}${locked ? ' locked' : ''}" title="${esc(title)}" ${locked ? 'disabled' : ''}><kbd>${sp.key.toUpperCase()}</kbd> ${esc(sp.name)}<small>${locked ? 'Act 2 · ' : ''}${sp.parts} parts${sp.power ? ' · ' + (sp.power / 1000).toFixed(1) + ' kW' : ''}</small></button>`;
     }).join('') + '</div>');
 }
 
 function inventory(acc: (m: Material) => number): string {
-  const rows = (['parts', 'ice', 'water', 'o2', 'h2', 'regolith', 'module', 'specimen'] as Material[])
+  const rows = (['parts', 'ice', 'water', 'o2', 'h2', 'regolith', 'co2', 'ch4', 'food', 'module', 'specimen'] as Material[])
     .filter((m) => acc(m) > 0)
     .map((m) => `<span>${MATERIAL_NAMES[m]}</span><span>${acc(m)}${unit(m)}</span>`);
   return rows.length ? `<div class="kv">${rows.join('')}</div>` : '<div class="muted">Empty</div>';
@@ -287,7 +306,7 @@ function renderSelection() {
   const sel = view.selected;
   const el = $('selection');
   if (!sel) {
-    setHtml(el, `<h3>Selection</h3><div class="muted">Click a building or robot. Keys: <kbd>1</kbd>–<kbd>9</kbd>, <kbd>0</kbd> build, <kbd>Space</kbd> pause, <kbd>Tab</kbd> next robot, <kbd>F</kbd> focus selection, <kbd>Home</kbd> lander.</div>`);
+    setHtml(el, `<h3>Selection</h3><div class="muted">Click a building or robot. Keys: <kbd>1</kbd>–<kbd>9</kbd>, <kbd>0</kbd> build (Act 2 adds <kbd>C</kbd> <kbd>G</kbd> <kbd>R</kbd> <kbd>P</kbd> <kbd>K</kbd>), <kbd>Space</kbd> pause, <kbd>Tab</kbd> next robot, <kbd>F</kbd> focus selection, <kbd>Home</kbd> lander.</div>`);
     return;
   }
   if (sel.k === 'b') {
@@ -304,6 +323,15 @@ function renderSelection() {
       if (sp.power) html += `<div class="row"><span class="label">Power</span><span class="val">${b.enabled ? (b.powered ? 'On' : 'Waiting for power or input') : 'Switched off'}</span></div>`;
       if (sp.storage) html += `<div class="row"><span class="label">Stored</span>${pctBar(game.stock(b, 'J') / sp.storage)}<span class="val">${mj(game.stock(b, 'J'))}</span></div>`;
       if (sp.recipe) html += `<div class="row"><span class="label">Batch</span>${pctBar(b.work / sp.recipe.ticks)}</div>`;
+      if (b.kind === 'co2capture') html += `<div class="row"><span class="label">Cycle</span>${pctBar(b.work / CO2_CAPTURE_TICKS)}</div>`;
+      if (b.kind === 'fueldepot') {
+        const kg = DEPOT_CAPACITY_KG - game.depotRoom(b);
+        html += `<div class="row"><span class="label">Tanks</span>${pctBar(kg / DEPOT_CAPACITY_KG)}<span class="val">${kg}/${DEPOT_CAPACITY_KG} kg</span></div>`;
+      }
+      if (b.kind === 'habitat') {
+        const cr = game.state.crew;
+        html += `<div class="row"><span class="label">Colonists</span><span class="val">${cr.colonists} in ${game.habitats().length} habitat${game.habitats().length === 1 ? '' : 's'} (room for ${game.habitatCapacity()}) · health ${cr.health}%</span></div>`;
+      }
       if (b.kind === 'lab') {
         html += `<div class="row"><span class="label">Analysis</span>${pctBar(b.work / LAB_TICKS)}<span class="val">${LAB_POINTS} pts / specimen</span></div>`;
         html += `<div class="muted">Research points: <b>${game.state.research.points}</b>. Spend them in the Research section of the colony panel.</div>`;
@@ -391,9 +419,20 @@ function renderColony() {
   setHtml($('colony-jobs'), `    <h3 style="margin-top:10px">Job priorities <span class="muted">· 0 = off, 5 = first</span></h3>
     ${JOB_CATEGORIES.map((c) => `<div class="row"><span class="label">${c[0].toUpperCase() + c.slice(1)}</span>${pri(c)}</div>`).join('')}
     <div class="row"><span class="label">Miners dig</span><span class="pri">${modes}</span></div>`);
+  // Act 2: life support for everyone, and the fuel chain against the second ship's reserve.
+  const habB = game.habitat();
+  const act2Rows = s.act >= 2
+    ? `<span>Crew</span><span id="stock-crew">${s.crew.colonists} colonists · room for ${game.habitatCapacity()} (${HABITAT_CAPACITY} per habitat) · health ${s.crew.health}%</span>
+    <span>Food</span><span id="stock-food">${habB ? game.stock(habB, 'food') : 0} kg in the habitat · ${game.stockOf('greenhouse', 'food')} kg in greenhouses</span>
+    <span>CO2</span><span id="stock-co2">${game.stockOf('co2capture', 'co2') + game.stockOf('greenhouse', 'co2') + game.stockOf('sabatier', 'co2')} kg (capture, greenhouses, reactors)</span>
+    <span>Depots</span><span id="stock-depots">methane ${game.stockOf('fueldepot', 'ch4')}/${RESERVE_CH4_KG} kg · oxygen ${game.stockOf('fueldepot', 'o2')}/${RESERVE_O2_KG} kg</span>`
+    : '';
   setHtml($('colony-stocks'), `    <h3 style="margin-top:10px">Stocks</h3>
-    <div class="kv"><span>Lander</span><span>${l ? (['parts', 'ice', 'water', 'o2', 'regolith', 'module'] as Material[]).map((m) => `${MATERIAL_NAMES[m].toLowerCase()} ${game.stock(l, m)}${unit(m)}`).join(' · ') : 'destroyed'}</span>
-    <span>Habitat</span><span>${hab.built ? `water ${hab.water}/${HABITAT_WATER_KG} kg · oxygen ${hab.o2}/${HABITAT_O2_KG} kg · ${hab.powered ? 'powered' : 'no power'}` : 'not built'}</span>
+    <div class="kv"><span>Lander</span><span>${l ? (['parts', 'ice', 'water', 'o2', 'h2', 'regolith', 'module'] as Material[]).filter((m) => m !== 'h2' || s.act >= 2).map((m) => `${MATERIAL_NAMES[m].toLowerCase()} ${game.stock(l, m)}${unit(m)}`).join(' · ') : 'destroyed'}</span>
+    <span>Habitat</span><span>${hab.built ? (s.act >= 2 && habB
+      ? `water ${hab.water} kg · oxygen ${hab.o2} kg · food ${game.stock(habB, 'food')} kg · ${hab.powered ? 'powered' : 'no power'}`
+      : `water ${hab.water}/${HABITAT_WATER_KG} kg · oxygen ${hab.o2}/${HABITAT_O2_KG} kg · ${hab.powered ? 'powered' : 'no power'}`) : 'not built'}</span>
+    ${act2Rows}
     <span>Killed</span><span>${s.stats.aliensKilled} aliens</span></div>`);
   renderResearch();
 }
@@ -417,7 +456,7 @@ function renderOverlay() {
   if (!s.outcome) { o.hidden = true; return; }
   if (!o.hidden) return;
   o.hidden = false;
-  o.innerHTML = `<div class="card"><h2 class="${s.outcome}">${s.outcome === 'won' ? 'Act 1 complete' : 'Mission failed'}</h2>
+  o.innerHTML = `<div class="card"><h2 class="${s.outcome}">${s.outcome === 'won' ? 'Act 2 complete: the colony is established' : 'Mission failed'}</h2>
     <p>${esc(s.outcomeReason)}</p>
     <p>Sol ${(s.tick / TICKS_PER_SOL).toFixed(2)} · ${s.stats.aliensKilled} aliens stopped · ${s.robots.length} robots left</p>
     <div class="actions" style="justify-content:center">${s.outcome === 'lost' && readOpt(AUTOSAVE_SLOT) ? '<button data-act="loadauto">Load autosave</button>' : ''}<button data-act="retry">Retry this seed</button><button data-act="new">New map</button></div></div>`;
@@ -718,8 +757,11 @@ document.addEventListener('keydown', (ev) => {
     clampCamera(view);
     return;
   } else {
-    const k = BUILDABLE.find((b) => BUILDINGS[b].key === ev.key);
-    if (k) view.placing = view.placing === k ? null : k;
+    // Letter hotkeys (Act 2 buildings) work with or without Shift.
+    const key = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
+    const k = BUILDABLE.find((b) => BUILDINGS[b].key === key);
+    if (k && (BUILDINGS[k].act ?? 1) <= game.state.act) view.placing = view.placing === k ? null : k;
+    else if (k) { notice(`${BUILDINGS[k].name}: available in Act 2, once the crew assault is beaten.`); return; }
     else return;
   }
   renderPanels();
@@ -728,6 +770,9 @@ document.addEventListener('keydown', (ev) => {
 // ---------- loop ----------
 
 let panelTimer = 0;
+/** Act shown last frame, to announce the move to Act 2 once (not when a save in Act 2 is loaded). */
+let lastAct = game.state.act;
+let lastActGame = game;
 function frame(now: number) {
   const dt = Math.min(250, now - last);
   last = now;
@@ -736,6 +781,13 @@ function frame(now: number) {
     let n = 0;
     while (acc >= 1 && n < 20) { stepGame(); acc -= 1; n++; }
     if (n === 20) acc = 0;
+  }
+  if (game.state.act !== lastAct) {
+    if (lastAct === 1 && game.state.act === 2 && lastActGame === game) {
+      notice('Act 1 complete! Act 2 · Arrival and growth: prepare for the second ship (see Operation 04).');
+    }
+    lastAct = game.state.act;
+    lastActGame = game;
   }
   const raids = threats.poll(game);
   if (raids.length) {
@@ -758,3 +810,5 @@ history.replaceState(null, '', `?seed=${game.state.seed}`);
 renderPanels();
 requestAnimationFrame(frame);
 (window as unknown as { game: () => Game }).game = () => game;
+// Read-only snapshot of the camera, selection and placing mode (for the e2e tests and debugging).
+(window as unknown as { view: () => View }).view = () => structuredClone(view);

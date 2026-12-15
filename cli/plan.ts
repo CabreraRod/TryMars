@@ -6,7 +6,7 @@
 // keep the original API.
 
 import type { Game, Order } from '../engine/game.ts';
-import { CAREFUL, careful, runStrategy, timetableOrders } from './strategies.ts';
+import { CAREFUL, MATCH_TICKS, careful, runStrategy, timetableOrders } from './strategies.ts';
 
 /**
  * The careful timetable as fixed orders on the omniscient layout. It ignores
@@ -18,6 +18,6 @@ export function scriptedOrders(g: Game): Map<number, Order[]> {
 }
 
 /** Runs the scripted player to the end (or `maxTicks`). */
-export function playScripted(g: Game, maxTicks = 12_000): void {
+export function playScripted(g: Game, maxTicks = MATCH_TICKS): void {
   runStrategy(g, careful, maxTicks);
 }
