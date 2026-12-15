@@ -758,7 +758,8 @@ export class Game {
   }
   /** Colonists the built habitats can hold. */
   habitatCapacity(): number {
-    return this.habitats().length * HABITAT_CAPACITY;
+    // A habitat switched off is not room anyone can live in.
+    return this.habitats().filter((b) => b.enabled).length * HABITAT_CAPACITY;
   }
   /** Total of `m` held by every built building of `kind`. */
   stockOf(kind: BuildingKind, m: Material): number {

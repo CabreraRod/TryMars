@@ -30,6 +30,10 @@ import {
   WAVES,
   type BuildingKind,
   type Material,
+  HOST_EXPANSION,
+  HOST_EXPANSION_FREE,
+  HOSTILITY_MAX,
+  HABITAT_CAPACITY,
 } from '../engine/constants.ts';
 import { Game, bAcc, rAcc, type Building } from '../engine/game.ts';
 import { Ledger } from '../engine/ledger.ts';
@@ -541,4 +545,38 @@ describe('determinism across the Act 1 -> Act 2 transition', () => {
       expect(loaded.hashState()).toBe(g.hashState());
     }
   }, 120_000);
+});
+
+describe('Act 2 expansion hostility (review follow-up)', () => {
+  it('raises the floor by HOST_EXPANSION per built building beyond the free count, capped at the maximum', () => {
+    const g = act2Game();
+    const lander = g.lander()!;
+    const built = () => g.state.buildings.filter((b) => b.built).length;
+    const pad = (n: number) => {
+      for (let i = 0; i < n; i++) g.state.buildings.push({ ...lander, id: g.state.nextId++, kind: 'solar', tx: 0, ty: 0 });
+    };
+    pad(Math.max(0, HOST_EXPANSION_FREE - built()));
+    expect(g.expansionHostility()).toBe(0);
+    pad(10);
+    expect(g.expansionHostility()).toBe(10 * HOST_EXPANSION);
+    const n = g.state.nests.find((x) => x.hp > 0)!;
+    expect(g.hostilityFloorOf(n)).toBeGreaterThanOrEqual(g.state.hostilityFloor + 10 * HOST_EXPANSION);
+    pad(1000);
+    expect(g.hostilityFloorOf(n)).toBe(HOSTILITY_MAX);
+  });
+
+  it('is zero in Act 1, whatever the colony size', () => {
+    const g = new Game(1);
+    const lander = g.lander()!;
+    for (let i = 0; i < 60; i++) g.state.buildings.push({ ...lander, id: g.state.nextId++, kind: 'solar', tx: 0, ty: 0 });
+    expect(g.expansionHostility()).toBe(0);
+  });
+
+  it('a switched-off habitat is no room for the second ship', () => {
+    const g = act2Game();
+    const hab = put(g, 'habitat', 3, 3);
+    expect(g.habitatCapacity()).toBe(HABITAT_CAPACITY);
+    hab.enabled = false;
+    expect(g.habitatCapacity()).toBe(0);
+  });
 });
