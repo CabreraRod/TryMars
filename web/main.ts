@@ -6,6 +6,9 @@ import {
   BUILDABLE,
   BUILDINGS,
   CREW_LANDING_TICK,
+  HABITAT_O2_KG,
+  HABITAT_WATER_KG,
+  HOSTILITY_MAX,
   JOB_CATEGORIES,
   MAP_H,
   MAP_W,
@@ -19,9 +22,14 @@ import {
   type Material,
   type RobotKind,
 } from '../engine/constants.ts';
-import { Game, inDustStorm, sunFactor, timeOfDay, type Building, type Robot, type Task } from '../engine/game.ts';
-import { objectives } from '../engine/objectives.ts';
-import { MAP_PX, PX, clampCamera, render, type View } from './render.ts';
+import { Game, buildingCenter, inDustStorm, sunFactor, threatName, timeOfDay, type Building, type GameEvent, type Robot } from '../engine/game.ts';
+import { currentObjective, operations } from '../engine/objectives.ts';
+import { DesyncError, SaveFormatError, SaveVersionError, loadGameFromText, saveGame, serializeSave } from '../engine/persist.ts';
+import { ThreatWatch, alienCentroid } from './alerts.ts';
+import { MATERIAL_NAMES, esc, taskText, unit } from './format.ts';
+import { Fx } from './fx.ts';
+import { LEVEL_COLORS, MAP_PX, PX, clampCamera, render, type View } from './render.ts';
+import { PICK_R, tooltipHtml } from './tooltip.ts';
 
 const TICKS_PER_SECOND_AT_1X = 10;
 
@@ -29,7 +37,9 @@ let game = new Game(seedFromUrl());
 let speed = 1; // 0 = paused
 let acc = 0;
 let last = performance.now();
-const view: View = { placing: null, hover: null, selected: null, zoom: 2, camX: 0, camY: 0 };
+const view: View = { placing: null, hover: null, selected: null, zoom: 2, camX: 0, camY: 0, objective: null };
+const fx = new Fx();
+const threats = new ThreatWatch();
 
 function centreOnLander() {
   view.zoom = 2;
@@ -38,6 +48,14 @@ function centreOnLander() {
   clampCamera(view);
 }
 centreOnLander();
+
+/** Centre the camera on a point in centi-tiles, keeping the zoom. */
+function centreOn(x: number, y: number) {
+  const span = MAP_PX / view.zoom;
+  view.camX = (x * PX) / 100 - span / 2;
+  view.camY = (y * PX) / 100 - span / 2;
+  clampCamera(view);
+}
 
 const canvas = document.getElementById('map') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
@@ -49,49 +67,124 @@ function seedFromUrl(): number {
 }
 
 function newGame(seed: number) {
-  game = new Game(seed);
+  swapGame(new Game(seed), 1);
+  centreOnLander();
+}
+
+/** Makes `g` the current match. Effects and threat alerts reset themselves when the game object changes. */
+function swapGame(g: Game, newSpeed: number) {
+  game = g;
   view.selected = null;
   view.placing = null;
-  centreOnLander();
-  speed = 1;
-  history.replaceState(null, '', `?seed=${seed}`);
+  speed = newSpeed;
+  lastAutosaveTick = g.state.tick;
+  history.replaceState(null, '', `?seed=${g.state.seed}`);
   $('overlay').hidden = true;
+  hideToast();
   renderPanels();
+}
+
+// ---------- save, load, export, import ----------
+
+const SAVE_SLOT = 'mars.save';
+const AUTOSAVE_SLOT = 'mars.autosave';
+let lastAutosaveTick = 0;
+let noticeTimer = 0;
+
+function notice(text: string, bad = false) {
+  const n = $('notice');
+  n.textContent = text;
+  n.classList.toggle('bad', bad);
+  n.hidden = false;
+  clearTimeout(noticeTimer);
+  noticeTimer = window.setTimeout(() => (n.hidden = true), 3500);
+}
+
+function currentSaveText(): string {
+  return serializeSave(saveGame(game));
+}
+
+function storeSave(slot: string): boolean {
+  try {
+    localStorage.setItem(slot, currentSaveText());
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Loads a save; the match comes back paused. Explains failures in plain words. */
+function loadFromText(text: string | null, what: string) {
+  if (!text) return notice(`No ${what} found.`, true);
+  try {
+    const g = loadGameFromText(text);
+    // Loading replaces the running match: keep it in the autosave slot first so
+    // a stray load is recoverable (finished matches are not worth keeping).
+    const kept = !game.state.outcome && storeSave(AUTOSAVE_SLOT);
+    swapGame(g, 0);
+    const sel = g.state.robots[0];
+    if (sel) centreOn(sel.x, sel.y);
+    notice(`Loaded ${what}: sol ${(g.state.tick / TICKS_PER_SOL).toFixed(2)}. Paused — press Space to continue.` +
+      (kept ? ' Previous match kept in the autosave.' : ''));
+  } catch (e) {
+    if (e instanceof SaveVersionError) notice(`That ${what} was made by a newer version of the game.`, true);
+    else if (e instanceof DesyncError) notice(`That ${what} no longer matches this version of the game's rules.`, true);
+    else if (e instanceof SaveFormatError) notice(`That file is not a valid Mars Colony save.`, true);
+    else notice(`Could not load the ${what}: ${(e as Error).message}`, true);
+  }
+}
+
+function quickSave() {
+  if (storeSave(SAVE_SLOT)) notice(`Saved at sol ${(game.state.tick / TICKS_PER_SOL).toFixed(2)}.`);
+  else notice('Could not save: browser storage is unavailable.', true);
+}
+
+function exportSave() {
+  const blob = new Blob([currentSaveText()], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `mars-colony-seed${game.state.seed}-sol${game.sol()}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+const importInput = $('importfile') as HTMLInputElement;
+const MAX_IMPORT_BYTES = 1024 * 1024;
+importInput.addEventListener('change', async () => {
+  const f = importInput.files?.[0];
+  importInput.value = '';
+  if (!f) return;
+  if (f.size > MAX_IMPORT_BYTES) return notice('That file is too large to be a Mars Colony save (over 1 MB).', true);
+  try {
+    loadFromText(await f.text(), 'file');
+  } catch (e) {
+    notice(`Could not read that file: ${(e as Error).message}`, true);
+  }
+});
+
+/** Autosave at the start of every sol, so a loss can be retried from shortly before. */
+function maybeAutosave() {
+  const t = game.state.tick;
+  if (t !== lastAutosaveTick && t % TICKS_PER_SOL === 0 && !game.state.outcome) {
+    lastAutosaveTick = t;
+    storeSave(AUTOSAVE_SLOT);
+  }
+}
+
+/** Every step the client performs goes through here, so the sol-boundary autosave is never skipped. */
+function stepGame() {
+  game.step();
+  maybeAutosave();
 }
 
 // ---------- formatting ----------
 
-const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 const mj = (j: number) => (j / MJ).toFixed(j < 10 * MJ ? 1 : 0) + ' MJ';
 const kw = (jPerTick: number) => ((jPerTick / 88.775) / 1000).toFixed(1) + ' kW';
-const MATERIAL_NAMES: Record<Material, string> = { ice: 'Ice', water: 'Water', o2: 'Oxygen', h2: 'Hydrogen', regolith: 'Regolith', parts: 'Parts', module: 'Weapon modules', J: 'Energy' };
-const unit = (m: Material) => (m === 'parts' || m === 'module' ? '' : ' kg');
-
 function clock(tick: number): string {
   const t = timeOfDay(tick);
   const mins = Math.floor((t * 24 * 60) / 1000);
   return `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
-}
-
-function taskText(g: Game, r: Robot): string {
-  if (r.dead) return 'Battery empty, waiting for help';
-  if (r.firing) return 'Firing at an alien';
-  const t: Task | null = r.task;
-  if (!t) return r.armPending ? 'Going to fit a weapon' : 'Idle';
-  const name = (id: number) => {
-    const b = g.building(id);
-    return b ? BUILDINGS[b.kind].name.toLowerCase() : 'site';
-  };
-  switch (t.type) {
-    case 'build': return t.phase === 'work' ? `Building ${name(t.site)}` : `Bringing parts to ${name(t.site)}`;
-    case 'repair': return `Repairing ${name(t.target)}`;
-    case 'mine': return t.phase === 'deliver' ? `Delivering ${t.what} to ${name(t.dest)}` : `Mining ${t.what}`;
-    case 'haul': return `Hauling ${MATERIAL_NAMES[t.material].toLowerCase()} to ${name(t.to)}`;
-    case 'rescue': return `Recharging robot #${t.target}`;
-    case 'charge': return r.charging ? 'Charging' : 'Going to charge';
-    case 'arm': return 'Fitting a weapon module';
-    case 'return': return 'Returning cargo to the lander';
-  }
 }
 
 function pctBar(frac: number): string {
@@ -100,6 +193,15 @@ function pctBar(frac: number): string {
 }
 
 // ---------- panels ----------
+
+// Panels refresh every 200 ms. Only touch the DOM when the markup changed, so
+// hover and focus on buttons survive the refresh.
+const lastHtml = new WeakMap<Element, string>();
+function setHtml(el: Element, html: string) {
+  if (lastHtml.get(el) === html) return;
+  lastHtml.set(el, html);
+  el.innerHTML = html;
+}
 
 function renderTop() {
   const s = game.state;
@@ -115,28 +217,49 @@ function renderTop() {
   const speeds = [0, 1, 2, 4]
     .map((v) => `<button data-act="speed" data-v="${v}" class="${speed === v ? 'on' : ''}">${v === 0 ? '❚❚' : v + '×'}</button>`)
     .join('');
-  $('topbar').innerHTML = `<h1>MARS COLONY · ACT 1</h1>
-    <span class="stat">Sol <b>${sol}</b> · <b>${clock(s.tick)}</b></span>${badge}${crew}
-    <span class="stat">Seed <b>${s.seed}</b></span>
-    <div class="speed">${speeds}</div>`;
+  // Threat meter: level number and name in words, plus a bar of the angriest burrow's hostility.
+  const lvl = game.threatLevel();
+  const host = game.maxHostility();
+  const threat = `<span class="stat threat" title="Hostility of the angriest burrow: ${host}/${HOSTILITY_MAX}. Building or digging near a burrow, and killing its creatures, raise it; leaving it alone lets it fall.">` +
+    `Threat <b>${lvl}</b> · <b>${threatName(lvl)}</b>` +
+    `<span class="tbar" aria-hidden="true"><span style="width:${Math.round((host * 100) / HOSTILITY_MAX)}%;background:${LEVEL_COLORS[lvl - 1]}"></span></span></span>`;
+  setHtml($('topinfo'), `<h1>MARS COLONY · ACT 1</h1>
+    <span class="stat">Sol <b>${sol}</b> · <b>${clock(s.tick)}</b></span>${badge}${crew}${threat}
+    <span class="stat">Seed <b>${s.seed}</b></span>`);
+  // Separate container: the clock changes every refresh, the buttons rarely do.
+  setHtml($('topspeed'), speeds);
 }
 
+/** Operations panel: every operation with its number, title and status; active ones list their missions. */
 function renderObjectives() {
-  const list = objectives(game);
-  const cur = list.find((o) => !o.done);
-  $('objectives').innerHTML = `<h3>Objectives</h3>` +
-    list.map((o) => `<div class="obj ${o.done ? 'done' : o === cur ? 'current' : ''}">${o.done ? '✓' : o === cur ? '▸' : '·'} ${esc(o.title)}</div>`).join('') +
-    (cur ? `<div class="hint">${esc(cur.hint)}</div>` : '');
+  const ops = operations(game);
+  const cur = currentObjective(game);
+  view.objective = cur?.mission.id ?? null;
+  const statusWord = { locked: 'locked', active: 'active', done: 'done' } as const;
+  const html = ops.map((op) => {
+    const head = `<div class="op-head"><span class="op-num">${op.id}</span> ${esc(op.title)} <span class="op-status">${op.status === 'done' ? '✓ ' : ''}${statusWord[op.status]}</span></div>`;
+    if (op.status === 'locked') {
+      return `<div class="op locked">${head}${op.lockedHint ? `<div class="op-lock">${esc(op.lockedHint)}</div>` : ''}</div>`;
+    }
+    if (op.status === 'done') return `<div class="op done">${head}</div>`;
+    const missions = op.missions.map((m) => {
+      const isCur = cur?.mission.id === m.id;
+      return `<div class="obj ${m.done ? 'done' : isCur ? 'current' : ''}">${m.done ? '✓' : isCur ? '▸' : '·'} ${esc(m.text)}</div>` +
+        (isCur ? `<div class="hint">${esc(m.hint)}</div>` : '');
+    }).join('');
+    return `<div class="op active">${head}${missions}</div>`;
+  }).join('');
+  setHtml($('objectives'), `<h3>Operations</h3>${html}`);
 }
 
 function renderBuild() {
   const l = game.lander();
   const parts = l ? game.stock(l, 'parts') : 0;
-  $('build').innerHTML = `<h3>Build <span class="muted">· ${parts} parts at the lander · right-click or Esc cancels</span></h3><div class="buildgrid">` +
+  setHtml($('build'), `<h3>Build <span class="muted">· ${parts} parts at the lander · right-click or Esc cancels</span></h3><div class="buildgrid">` +
     BUILDABLE.map((k) => {
       const sp = BUILDINGS[k];
       return `<button data-act="place" data-k="${k}" class="${view.placing === k ? 'on' : ''}" title="${esc(sp.help)}"><kbd>${sp.key}</kbd> ${esc(sp.name)}<small>${sp.parts} parts${sp.power ? ' · ' + (sp.power / 1000).toFixed(1) + ' kW' : ''}</small></button>`;
-    }).join('') + '</div>';
+    }).join('') + '</div>');
 }
 
 function inventory(acc: (m: Material) => number): string {
@@ -150,7 +273,7 @@ function renderSelection() {
   const sel = view.selected;
   const el = $('selection');
   if (!sel) {
-    el.innerHTML = `<h3>Selection</h3><div class="muted">Click a building or robot. Keys: <kbd>1</kbd>–<kbd>9</kbd> build, <kbd>Space</kbd> pause.</div>`;
+    setHtml(el, `<h3>Selection</h3><div class="muted">Click a building or robot. Keys: <kbd>1</kbd>–<kbd>9</kbd> build, <kbd>Space</kbd> pause, <kbd>Tab</kbd> next robot, <kbd>F</kbd> focus selection, <kbd>Home</kbd> lander.</div>`);
     return;
   }
   if (sel.k === 'b') {
@@ -175,7 +298,7 @@ function renderSelection() {
       }
       if (b.kind !== 'lander') html += `<div class="actions"><button data-act="toggle" data-id="${b.id}">${b.enabled ? 'Switch off' : 'Switch on'}</button></div>`;
     }
-    el.innerHTML = html;
+    setHtml(el, html);
     return;
   }
   const r = game.robot(sel.id);
@@ -188,9 +311,9 @@ function renderSelection() {
   html += `<div class="row"><span class="label">Doing</span><span class="val">${esc(taskText(game, r))}</span></div>`;
   const c = game.carrying(r);
   if (c) html += `<div class="row"><span class="label">Carrying</span><span class="val">${c.q}${unit(c.m)} ${MATERIAL_NAMES[c.m].toLowerCase()}</span></div>`;
-  html += `<div class="muted">Specialty: ${r.kind === 'builder' ? 'building and repair (2× faster)' : r.kind === 'miner' ? 'mining (2× yield)' : 'hauling (2× load)'}. Robots help with other jobs by priority.</div>`;
+  html += `<div class="muted">Specialty: ${r.kind === 'builder' ? 'building and repair (2× faster), scouting when idle' : r.kind === 'miner' ? 'mining (2× yield)' : 'hauling (2× load)'}. Robots help with other jobs by priority.</div>`;
   if (!r.armed) html += `<div class="actions"><button data-act="arm" data-id="${r.id}" ${modules < 1 || r.armPending ? 'disabled' : ''}>Fit weapon module (${modules} available)</button></div>`;
-  el.innerHTML = html;
+  setHtml(el, html);
 }
 
 function renderColony() {
@@ -200,29 +323,31 @@ function renderColony() {
   const hab = game.habitatStatus();
   const pri = (c: JobCategory) => `<span class="pri"><button data-act="pri" data-c="${c}" data-v="${s.priorities[c] - 1}">−</button><b style="width:14px;text-align:center">${s.priorities[c]}</b><button data-act="pri" data-c="${c}" data-v="${s.priorities[c] + 1}">+</button></span>`;
   const modes = (['auto', 'ice', 'regolith'] as const).map((m) => `<button data-act="miner" data-v="${m}" class="${s.minerMode === m ? 'on' : ''}">${m}</button>`).join('');
-  $('colony').innerHTML = `<h3>Power</h3>
+  // Three blocks, so the priority buttons are not rebuilt when only power figures change.
+  setHtml($('colony-power'), `<h3>Power</h3>
     <div class="row"><span class="label">Solar</span><span class="val">${kw(p.generatedJ)}</span><span class="label">Demand</span><span class="val">${kw(p.demandJ)}</span></div>
     <div class="row"><span class="label">Batteries</span>${pctBar(p.capacityJ ? p.storedJ / p.capacityJ : 0)}<span class="val">${mj(p.storedJ)} / ${mj(p.capacityJ)}</span></div>
-    ${p.shortfall ? '<div class="row" style="color:var(--bad)">Power shortfall: low-priority loads are shed (factories below 50% battery, chargers below 25%).</div>' : ''}
-    <h3 style="margin-top:10px">Job priorities <span class="muted">· 0 = off, 5 = first</span></h3>
+    ${p.shortfall ? '<div class="row" style="color:var(--bad)">⚠ Power shortfall: low-priority loads are shed (factories below 50% battery, chargers below 25%).</div>' : ''}`);
+  setHtml($('colony-jobs'), `    <h3 style="margin-top:10px">Job priorities <span class="muted">· 0 = off, 5 = first</span></h3>
     ${JOB_CATEGORIES.map((c) => `<div class="row"><span class="label">${c[0].toUpperCase() + c.slice(1)}</span>${pri(c)}</div>`).join('')}
-    <div class="row"><span class="label">Miners dig</span><span class="pri">${modes}</span></div>
-    <h3 style="margin-top:10px">Stocks</h3>
+    <div class="row"><span class="label">Miners dig</span><span class="pri">${modes}</span></div>`);
+  setHtml($('colony-stocks'), `    <h3 style="margin-top:10px">Stocks</h3>
     <div class="kv"><span>Lander</span><span>${l ? (['parts', 'ice', 'water', 'o2', 'regolith', 'module'] as Material[]).map((m) => `${MATERIAL_NAMES[m].toLowerCase()} ${game.stock(l, m)}${unit(m)}`).join(' · ') : 'destroyed'}</span>
-    <span>Habitat</span><span>${hab.built ? `water ${hab.water}/300 kg · oxygen ${hab.o2}/200 kg · ${hab.powered ? 'powered' : 'no power'}` : 'not built'}</span>
-    <span>Killed</span><span>${s.stats.aliensKilled} aliens</span></div>`;
+    <span>Habitat</span><span>${hab.built ? `water ${hab.water}/${HABITAT_WATER_KG} kg · oxygen ${hab.o2}/${HABITAT_O2_KG} kg · ${hab.powered ? 'powered' : 'no power'}` : 'not built'}</span>
+    <span>Killed</span><span>${s.stats.aliensKilled} aliens</span></div>`);
 }
 
 function renderRobots() {
-  $('robots').innerHTML = `<h3>Robots (${game.state.robots.length})</h3>` + game.state.robots.map((r) => {
+  setHtml($('robots'), `<h3>Robots (${game.state.robots.length})</h3>` + game.state.robots.map((r) => {
     const sel = view.selected?.k === 'r' && view.selected.id === r.id;
     return `<div class="robot ${sel ? 'sel' : ''}" data-act="selrobot" data-id="${r.id}"><span>${r.armed ? '⚔ ' : ''}${ROBOT_NAMES[r.kind]} #${r.id}</span>${pctBar(game.battery(r) / ROBOT_BATTERY)}<span class="task">${esc(taskText(game, r))}</span></div>`;
-  }).join('');
+  }).join(''));
 }
 
 function renderLog() {
   const items = game.log.slice(-14).reverse();
-  $('log').innerHTML = '<h3>Event log</h3>' + items.map((e) => `<div class="entry ${e.kind}">[${(e.tick / TICKS_PER_SOL).toFixed(2)}] ${esc(e.text)}</div>`).join('');
+  const icon: Record<GameEvent['kind'], string> = { info: '·', good: '✓', warn: '!', bad: '✖' };
+  setHtml($('log'), '<h3>Event log</h3>' + items.map((e) => `<div class="entry ${e.kind}"><span class="ico">${icon[e.kind]}</span>[${(e.tick / TICKS_PER_SOL).toFixed(2)}] ${esc(e.text)}</div>`).join(''));
 }
 
 function renderOverlay() {
@@ -234,7 +359,7 @@ function renderOverlay() {
   o.innerHTML = `<div class="card"><h2 class="${s.outcome}">${s.outcome === 'won' ? 'Act 1 complete' : 'Mission failed'}</h2>
     <p>${esc(s.outcomeReason)}</p>
     <p>Sol ${(s.tick / TICKS_PER_SOL).toFixed(2)} · ${s.stats.aliensKilled} aliens stopped · ${s.robots.length} robots left</p>
-    <div class="actions" style="justify-content:center"><button data-act="retry">Retry this seed</button><button data-act="new">New map</button></div></div>`;
+    <div class="actions" style="justify-content:center">${s.outcome === 'lost' && readOpt(AUTOSAVE_SLOT) ? '<button data-act="loadauto">Load autosave</button>' : ''}<button data-act="retry">Retry this seed</button><button data-act="new">New map</button></div></div>`;
 }
 
 function renderPanels() {
@@ -246,12 +371,87 @@ function renderPanels() {
   renderRobots();
   renderLog();
   renderOverlay();
+  updateTooltip();
+}
+
+// ---------- threat toast and options ----------
+
+const OPT_AUTOPAUSE = 'mars.autopause';
+const OPT_UISCALE = 'mars.uiscale';
+const autopauseBox = $('opt-autopause') as HTMLInputElement;
+const uiScaleSel = $('opt-uiscale') as HTMLSelectElement;
+
+function readOpt(k: string): string | null {
+  try { return localStorage.getItem(k); } catch { return null; }
+}
+function writeOpt(k: string, v: string) {
+  try { localStorage.setItem(k, v); } catch { /* storage disabled: keep the in-memory value */ }
+}
+
+autopauseBox.checked = readOpt(OPT_AUTOPAUSE) === '1';
+autopauseBox.addEventListener('change', () => {
+  writeOpt(OPT_AUTOPAUSE, autopauseBox.checked ? '1' : '0');
+  autopauseBox.blur(); // give the keyboard back to the game
+});
+
+function applyUiScale(v: string) {
+  const scale = v === 'small' || v === 'large' ? v : 'normal';
+  document.body.dataset.ui = scale;
+  uiScaleSel.value = scale;
+}
+applyUiScale(readOpt(OPT_UISCALE) ?? 'normal');
+uiScaleSel.addEventListener('change', () => {
+  applyUiScale(uiScaleSel.value);
+  writeOpt(OPT_UISCALE, uiScaleSel.value);
+  uiScaleSel.blur();
+});
+
+let toastTimer = 0;
+function showToast(e: GameEvent) {
+  const t = $('toast');
+  t.innerHTML = `<span class="toast-ico" aria-hidden="true">⚠</span><span class="toast-text">${esc(e.text)}</span>
+    <button data-act="jump">Jump to</button><button data-act="toast-close" aria-label="Dismiss">✕</button>`;
+  t.hidden = false;
+  // Restart the slide-in animation.
+  t.classList.remove('pop');
+  void t.offsetWidth;
+  t.classList.add('pop');
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => { if (speed !== 0) hideToast(); }, 12000);
+}
+function hideToast() {
+  clearTimeout(toastTimer);
+  $('toast').hidden = true;
+}
+function jumpToAliens() {
+  const c = alienCentroid(game);
+  if (c) centreOn(c.x, c.y);
+}
+
+// ---------- tooltip ----------
+
+let mouse: { clientX: number; clientY: number } | null = null;
+function updateTooltip() {
+  const tip = $('tooltip');
+  if (!mouse || drag?.moved) { tip.hidden = true; return; }
+  const p = mapPos(mouse);
+  const html = tooltipHtml(game, p.x, p.y);
+  if (!html) { tip.hidden = true; return; }
+  setHtml(tip, html);
+  tip.hidden = false;
+  const wrap = $('mapwrap').getBoundingClientRect();
+  let left = mouse.clientX - wrap.left + 14;
+  let top = mouse.clientY - wrap.top + 16;
+  if (left + tip.offsetWidth > wrap.width - 4) left = mouse.clientX - wrap.left - tip.offsetWidth - 10;
+  if (top + tip.offsetHeight > wrap.height - 4) top = mouse.clientY - wrap.top - tip.offsetHeight - 10;
+  tip.style.left = `${Math.max(4, left)}px`;
+  tip.style.top = `${Math.max(4, top)}px`;
 }
 
 // ---------- input ----------
 
 /** Mouse position in map pixels (16 per tile), through the camera. */
-function mapPos(ev: MouseEvent): { x: number; y: number } {
+function mapPos(ev: { clientX: number; clientY: number }): { x: number; y: number } {
   const r = canvas.getBoundingClientRect();
   const fx = (ev.clientX - r.left) / r.width;
   const fy = (ev.clientY - r.top) / r.height;
@@ -268,7 +468,7 @@ function pickAt(ev: MouseEvent): View['selected'] {
   const x = (p.x * 100) / PX;
   const y = (p.y * 100) / PX;
   let best: Robot | undefined;
-  let bd = 70 * 70;
+  let bd = PICK_R * PICK_R;
   for (const rb of game.state.robots) {
     const d = (rb.x - x) ** 2 + (rb.y - y) ** 2;
     if (d < bd) { bd = d; best = rb; }
@@ -296,10 +496,14 @@ canvas.addEventListener('mousemove', (ev) => {
       clampCamera(view);
     }
   }
+  mouse = { clientX: ev.clientX, clientY: ev.clientY };
+  updateTooltip();
 });
 canvas.addEventListener('mouseleave', () => {
   view.hover = null;
   drag = null;
+  mouse = null;
+  updateTooltip();
 });
 canvas.addEventListener('contextmenu', (ev) => {
   ev.preventDefault();
@@ -336,27 +540,49 @@ canvas.addEventListener('mouseup', (ev) => {
   renderPanels();
 });
 
+// Panel buttons act on `click`, so they also work from the keyboard (Enter and
+// Space on a focused button). Panels re-render every 200 ms; while a pointer is
+// held on a control the periodic refresh waits (see frame()), so the element
+// under the press is still there when the click arrives.
+let pressingControl = false;
 document.addEventListener('pointerdown', (ev) => {
+  pressingControl = !!(ev.target as HTMLElement).closest('[data-act]');
+}, true);
+const endPress = () => { pressingControl = false; };
+window.addEventListener('pointerup', endPress, true);
+window.addEventListener('pointercancel', endPress, true);
+
+document.addEventListener('click', (ev) => {
   const el = (ev.target as HTMLElement).closest<HTMLElement>('[data-act]');
   if (!el || (el as HTMLButtonElement).disabled) return;
+  // A mouse click leaves focus on the button; give the keyboard back to the
+  // game so Space pauses instead of pressing the button again.
+  if (ev.detail > 0 && el instanceof HTMLButtonElement) el.blur();
   const d = el.dataset;
   const id = Number(d.id);
   switch (d.act) {
     case 'speed': speed = Number(d.v); break;
     case 'place': view.placing = view.placing === d.k ? null : (d.k as BuildingKind); break;
-    case 'cancel': game.order({ type: 'cancel', id }); view.selected = null; break;
+    case 'cancel': game.order({ type: 'cancel', id }); fx.markCancelled(id); view.selected = null; break;
     case 'toggle': game.order({ type: 'toggle', id }); break;
     case 'queue': game.order({ type: 'queueRobot', id, kind: d.k as RobotKind }); break;
     case 'arm': game.order({ type: 'arm', robotId: id }); break;
     case 'pri': game.order({ type: 'priority', category: d.c as JobCategory, value: Number(d.v) }); break;
     case 'miner': game.order({ type: 'minerMode', mode: d.v as 'auto' | 'ice' | 'regolith' }); break;
     case 'selrobot': view.selected = { k: 'r', id }; break;
+    case 'jump': jumpToAliens(); return;
+    case 'toast-close': hideToast(); return;
+    case 'save': quickSave(); return;
+    case 'load': loadFromText(readOpt(SAVE_SLOT), 'quick save'); return;
+    case 'loadauto': loadFromText(readOpt(AUTOSAVE_SLOT), 'autosave'); return;
+    case 'export': exportSave(); return;
+    case 'import': importInput.click(); return;
     case 'retry': newGame(game.state.seed); return;
     case 'new': newGame(1 + Math.floor(Math.random() * 1_000_000)); return;
     default: return;
   }
   // Orders apply on the next tick; step once when paused so the change shows.
-  if (speed === 0 && ['toggle', 'queue', 'arm', 'pri', 'miner', 'cancel'].includes(d.act!)) game.step();
+  if (speed === 0 && ['toggle', 'queue', 'arm', 'pri', 'miner', 'cancel'].includes(d.act!)) stepGame();
   renderPanels();
 });
 
@@ -365,8 +591,57 @@ const PAN: Record<string, [number, number]> = {
   a: [-1, 0], d: [1, 0], w: [0, -1], s: [0, 1],
 };
 
+/** Select the next (or previous) robot by id and bring it into view. */
+function cycleRobot(dir: 1 | -1) {
+  const list = [...game.state.robots].sort((a, b) => a.id - b.id);
+  if (!list.length) return;
+  const cur = view.selected?.k === 'r' ? list.findIndex((r) => r.id === view.selected!.id) : -1;
+  const next = cur < 0 ? (dir > 0 ? 0 : list.length - 1) : (cur + dir + list.length) % list.length;
+  view.selected = { k: 'r', id: list[next].id };
+  centreOn(list[next].x, list[next].y);
+}
+
+function focusSelection() {
+  const sel = view.selected;
+  if (!sel) return;
+  if (sel.k === 'r') {
+    const r = game.robot(sel.id);
+    if (r) centreOn(r.x, r.y);
+  } else {
+    const b = game.building(sel.id);
+    if (b) { const c = buildingCenter(b); centreOn(c.x, c.y); }
+  }
+}
+
 document.addEventListener('keydown', (ev) => {
-  if (ev.key === ' ') { speed = speed === 0 ? 1 : 0; ev.preventDefault(); }
+  // Leave typing keys to form controls (the options in the top bar).
+  const tgt = ev.target as HTMLElement;
+  if (tgt.closest('input, select, textarea')) return;
+  // Space and Enter on a focused control activate it; they are not game keys there.
+  const onControl = !!tgt.closest('button, a[href], [data-act]');
+  if (onControl && (ev.key === ' ' || ev.key === 'Enter')) return;
+  if ((ev.ctrlKey || ev.metaKey) && (ev.key === 's' || ev.key === 'l')) {
+    ev.preventDefault();
+    if (ev.repeat) return; // holding the keys must not save or load over and over
+    if (ev.key === 's') quickSave();
+    else loadFromText(readOpt(SAVE_SLOT), 'quick save');
+    return;
+  }
+  if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  if (ev.key === 'Tab') {
+    // Cycle robots only when nothing focusable has focus; otherwise Tab moves focus.
+    if (tgt !== document.body && tgt !== canvas) return;
+    cycleRobot(ev.shiftKey ? -1 : 1);
+    ev.preventDefault();
+  }
+  else if (ev.key === 'f' || ev.key === 'F') { focusSelection(); return; }
+  else if (ev.key === 'Home') {
+    const l = game.lander();
+    if (l) { const c = buildingCenter(l); centreOn(c.x, c.y); }
+    ev.preventDefault();
+    return;
+  }
+  else if (ev.key === ' ') { speed = speed === 0 ? 1 : 0; ev.preventDefault(); }
   else if (ev.key === 'Escape') { view.placing = null; view.selected = null; }
   else if (ev.key === '+' || ev.key === '=') speed = Math.min(4, speed === 0 ? 1 : speed * 2);
   else if (ev.key === '-') speed = speed <= 1 ? 0 : speed / 2;
@@ -393,12 +668,18 @@ function frame(now: number) {
   if (speed > 0 && !game.state.outcome) {
     acc += (dt / 1000) * TICKS_PER_SECOND_AT_1X * speed;
     let n = 0;
-    while (acc >= 1 && n < 20) { game.step(); acc -= 1; n++; }
+    while (acc >= 1 && n < 20) { stepGame(); acc -= 1; n++; }
     if (n === 20) acc = 0;
   }
-  render(ctx, game, view);
+  const raids = threats.poll(game);
+  if (raids.length) {
+    showToast(raids[raids.length - 1]);
+    if (autopauseBox.checked && speed !== 0) { speed = 0; acc = 0; panelTimer = 1000; }
+  }
+  fx.update(game, now);
+  render(ctx, game, view, fx, now);
   panelTimer += dt;
-  if (panelTimer > 200) { panelTimer = 0; renderPanels(); }
+  if (panelTimer > 200 && !pressingControl) { panelTimer = 0; renderPanels(); }
   requestAnimationFrame(frame);
 }
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { playScripted, scriptedOrders } from '../cli/plan.ts';
+import { playScripted } from '../cli/plan.ts';
+import { careful, runStrategy } from '../cli/strategies.ts';
 import { TICKS_PER_SOL } from '../engine/constants.ts';
 import { Game } from '../engine/game.ts';
 import { Ledger } from '../engine/ledger.ts';
@@ -38,14 +39,12 @@ describe('rng', () => {
 describe('simulation', () => {
   it('conserves energy and every material on every tick of a full match', () => {
     const g = new Game(1);
-    const plan = scriptedOrders(g);
-    while (!g.state.outcome && g.state.tick < 11_000) {
-      for (const o of plan.get(g.state.tick) ?? []) g.order(o);
-      g.step();
-      const problems = g.ledger.audit();
-      if (problems.length) throw new Error(`tick ${g.state.tick}: ${problems.join('; ')}`);
-    }
-    expect(g.state.tick).toBeGreaterThan(5 * TICKS_PER_SOL);
+    // The scripted 'careful' player, audited after every single tick.
+    runStrategy(g, careful, 11_000, (gg) => {
+      const problems = gg.ledger.audit();
+      if (problems.length) throw new Error(`tick ${gg.state.tick}: ${problems.join('; ')}`);
+    });
+    expect(g.state.tick).toBeGreaterThan(10 * TICKS_PER_SOL);
   });
 
   it('replays to identical per-sol hashes from the seed and the order log', () => {

@@ -44,6 +44,21 @@ canvas#map { width: min(100%, calc(100vh - 70px)); height: auto; image-rendering
 .obj.done { color: var(--good); }
 .obj.current { color: var(--text); font-weight: 600; }
 .hint { margin: 6px 0 0; padding: 7px 9px; background: #2a1f1a; border-left: 3px solid var(--accent); border-radius: 3px; color: #e7cdbd; }
+/* Operations panel */
+.op { padding: 3px 0 4px; border-bottom: 1px solid rgba(255,255,255,0.05); }
+.op-head { display: flex; align-items: baseline; gap: 6px; color: var(--text); font-weight: 600; }
+.op-num { font-variant-numeric: tabular-nums; color: var(--accent); min-width: 1.6em; }
+.op-status { margin-left: auto; font-weight: 400; font-size: 0.85em; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.op.active .op-status { color: var(--warn); }
+.op.done .op-head, .op.done .op-status { color: var(--good); }
+.op.locked { opacity: 0.5; }
+.op.locked .op-head { font-weight: 400; }
+.op-lock { font-size: 0.85em; color: var(--muted); padding-left: 2.1em; }
+.op.active .obj { padding-left: 1.6em; }
+/* Threat meter in the top bar */
+#topbar .threat { display: inline-flex; align-items: center; gap: 4px; }
+#topbar .tbar { display: inline-block; width: 46px; height: 6px; background: rgba(0,0,0,0.5); border: 1px solid rgba(255,255,255,0.2); border-radius: 2px; overflow: hidden; }
+#topbar .tbar > span { display: block; height: 100%; }
 .buildgrid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 5px; }
 .buildgrid button { text-align: left; padding: 5px 7px; }
 .buildgrid button small { display: block; color: var(--muted); }
@@ -70,3 +85,52 @@ canvas#map { width: min(100%, calc(100vh - 70px)); height: auto; image-rendering
 .muted { color: var(--muted); }
 .actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
 kbd { background: #2b2220; border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; font-size: 11px; }
+
+/* Top bar: #topinfo is re-rendered; #topctl holds static form controls so they keep focus. */
+#topinfo { display: contents; }
+#topctl { display: flex; align-items: center; gap: 12px; color: var(--muted); }
+#topctl label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+#topctl select { background: #2b2220; color: var(--text); border: 1px solid var(--line); border-radius: 5px; padding: 2px 4px; font: inherit; }
+#topctl input:focus-visible, #topctl select:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* Side panel scale. */
+body[data-ui='small'] #side { zoom: 0.85; }
+body[data-ui='large'] #side { zoom: 1.2; }
+
+/* Log entries carry an icon as well as a colour. */
+#log .entry .ico { display: inline-block; width: 1.1em; font-weight: 700; }
+
+/* Threat toast. */
+#toast { position: absolute; top: 16px; left: 50%; transform: translateX(-50%); z-index: 5; display: flex; align-items: center; gap: 10px;
+  max-width: calc(100% - 40px); padding: 8px 10px 8px 12px; background: #3a1414; color: #ffe1dc; border: 2px solid var(--bad); border-radius: 8px;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.55); font-weight: 600; }
+#toast[hidden] { display: none; }
+#toast .toast-ico { font-size: 18px; color: #ffd0c8; }
+#toast button { flex: none; }
+#toast.pop { animation: toast-in 0.35s ease-out, toast-pulse 1.2s ease-in-out 0.35s 3; }
+@keyframes toast-in { from { opacity: 0; transform: translate(-50%, -14px); } to { opacity: 1; transform: translate(-50%, 0); } }
+@keyframes toast-pulse { 50% { box-shadow: 0 0 0 4px rgba(255, 107, 107, 0.45), 0 4px 18px rgba(0, 0, 0, 0.55); } }
+@media (prefers-reduced-motion: reduce) { #toast.pop { animation: none; } }
+
+/* Map tooltip. */
+#tooltip { position: absolute; z-index: 4; pointer-events: none; max-width: 240px; padding: 5px 8px; background: rgba(20, 14, 12, 0.94);
+  border: 1px solid var(--line); border-radius: 5px; font-size: 12px; line-height: 1.35; color: var(--text); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5); }
+#tooltip[hidden] { display: none; }
+#tooltip .tt-muted { color: var(--muted); }
+
+/* Save/load bar and transient notices */
+.savebar { display: inline-flex; gap: 4px; margin-right: 10px; }
+.savebar button { padding: 3px 8px; }
+#notice { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); background: #1f2a1f; border: 1px solid var(--good); color: var(--text); padding: 7px 14px; border-radius: 6px; pointer-events: none; z-index: 5; }
+#notice.bad { background: #2e1a1a; border-color: var(--bad); }
+#notice[hidden] { display: none; }
+
+/* Narrow screens: map on top, panels below, top bar wraps. */
+@media (max-width: 900px) {
+  body { overflow: auto; height: auto; }
+  main { flex-direction: column; }
+  #mapwrap { flex: none; }
+  canvas#map { width: min(100%, 92vh); }
+  #side { width: 100%; border-left: none; border-top: 1px solid var(--line); overflow: visible; }
+  #topbar { gap: 8px; }
+}

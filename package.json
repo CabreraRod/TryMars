@@ -9,7 +9,10 @@
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "sim": "tsx cli/run.ts"
+    "sim": "tsx cli/run.ts",
+    "check:engine": "tsx cli/check-engine.ts",
+    "check:balance": "tsx cli/check-balance.ts 1 20 14",
+    "ci": "npm run typecheck && npm run check:engine && npm test && npm run build && npm run check:balance"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

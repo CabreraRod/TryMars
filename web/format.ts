@@ -1,0 +1,31 @@
+// Text helpers shared by the side panels and the map tooltip.
+
+import { BUILDINGS, type Material } from '../engine/constants.ts';
+import type { Game, Robot, Task } from '../engine/game.ts';
+
+export const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+
+export const MATERIAL_NAMES: Record<Material, string> = { ice: 'Ice', water: 'Water', o2: 'Oxygen', h2: 'Hydrogen', regolith: 'Regolith', parts: 'Parts', module: 'Weapon modules', J: 'Energy' };
+export const unit = (m: Material) => (m === 'parts' || m === 'module' ? '' : ' kg');
+
+export function taskText(g: Game, r: Robot): string {
+  if (r.dead) return 'Battery empty, waiting for help';
+  if (r.firing) return 'Firing at an alien';
+  const t: Task | null = r.task;
+  if (!t) return r.armPending ? 'Going to fit a weapon' : 'Idle';
+  const name = (id: number) => {
+    const b = g.building(id);
+    return b ? BUILDINGS[b.kind].name.toLowerCase() : 'site';
+  };
+  switch (t.type) {
+    case 'build': return t.phase === 'work' ? `Building ${name(t.site)}` : `Bringing parts to ${name(t.site)}`;
+    case 'repair': return `Repairing ${name(t.target)}`;
+    case 'mine': return t.phase === 'deliver' ? `Delivering ${t.what} to ${name(t.dest)}` : `Mining ${t.what}`;
+    case 'haul': return `Hauling ${MATERIAL_NAMES[t.material].toLowerCase()} to ${name(t.to)}`;
+    case 'rescue': return `Recharging robot #${t.target}`;
+    case 'charge': return r.charging ? 'Charging' : 'Going to charge';
+    case 'arm': return 'Fitting a weapon module';
+    case 'scout': return 'Scouting unexplored ground';
+    case 'return': return 'Returning cargo to the lander';
+  }
+}
