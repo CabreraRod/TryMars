@@ -44,8 +44,10 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
 - Energy (`J`) and every material move only via `Ledger.post` (transfer between
   accounts) or `Ledger.convert` (recipe; mass in must equal mass out by `KG_PER_UNIT`).
   Never assign to a stock directly.
-- Sources and sinks are explicit accounts (e.g. `earth` for the starting kit, `alien`
-  for the specimen a killed creature leaves, `analysed` for specimens a lab used up);
+- Sources and sinks are explicit accounts (e.g. `earth` for the starting kit and ship
+  cargo, `alien` for the specimen a killed creature leaves, `atmosphere` for captured CO2,
+  `analysed` for specimens a lab used up, `metabolised` for what colonists eat and
+  breathe, `ship` for the propellant the second ship loads);
   nothing is created or destroyed silently. Research points are a counter in
   `state.research`, not a material: they have no mass and never enter the ledger.
 - `ledger.audit()` must return `[]` after every tick. Overdrafts throw; fix the caller,
@@ -55,16 +57,32 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
 
 - **Building**: add the id to `BuildingKind`, a `BuildingSpec` entry in `BUILDINGS`
   (parts, buildTicks, hp, power W; optional solar W, storage J, chargeW, `recipe`,
-  `outputCap`, hotkey `key`, `help`), and to `BUILDABLE` if the player can place it.
-  Recipes must balance by mass. Then handle any special behaviour in `engine/game.ts`
-  and its drawing in `web/render.ts`.
+  `outputCap`, `act` (first act it can be placed in, default 1), hotkey `key`, `help`),
+  and to `BUILDABLE` if the player can place it. Hotkeys: digits are Act 1, Act 2 uses
+  lowercase letters (`c g r p k`); never `w a s d f m` (pan, focus, minimap). Recipes
+  must balance by mass: write the chemistry and its integer scaling in a comment. Then
+  handle any special behaviour in `engine/game.ts` (power demand in `dispatchPower`,
+  production in `runFactories`, routing in `haulJobs`) and its drawing in `web/render.ts`
+  (colour, label and a glyph). A building without inputs (CO2 capture) posts from a
+  source account (`atmosphere`), never from nothing; new sources go in `SOURCE_ACCOUNTS`
+  (`engine/ledger.ts`).
 - **Robot**: add to `RobotKind` and `ROBOT_NAMES`, give it a `SPECIALTY` entry in
   `engine/game.ts` (job categories it does at double speed), then UI in `web/`.
 - **Material**: add to the `Material` type, `MATERIALS` and `KG_PER_UNIT` (kg per unit;
-  `J` is massless). Any recipe that uses it must still balance.
-- **Waves / timing**: `WAVES` (only the crew-arrival assault; it spawns at the burrows and is
-  scaled by hostility), `DUST_*`, `STORM_RAID_TICK` (the raid the storm brings forward),
-  `CREW_LANDING_SOL`. Watts are converted with `joulesPerTick()`; never hand-compute J per tick.
+  `J` is massless), and its name to `MATERIAL_NAMES` (`web/format.ts`). Any recipe that
+  uses it must still balance.
+- **Waves / timing**: `WAVES` (the crew-arrival assault) and `WAVES2` (the second
+  arrival's); both spawn at the burrows and are scaled by hostility. `ALL_WAVES` is both in
+  tick order (`state.waveIndex` counts through it, `WAVE_MIX` is indexed by it). `DUST_*`,
+  `STORM_RAID_TICK` (the raid the storm brings forward), `CREW_LANDING_SOL`, `CREW2_SOL`.
+  Watts are converted with `joulesPerTick()`; never hand-compute J per tick.
+- **Acts**: `state.act` is 1 until the crew assault is beaten, then 2 (`startAct2` in
+  `engine/game.ts`); only Act 2's end is `outcome: 'won'`. Act 2 numbers: colonists and
+  supplies `CREW_*` / `CREW2_*` / `ACT2_PARTS`, life support `LIFE_PERIOD`, `CREW_O2/WATER/
+  FOOD`, `CREW_HEALTH_*`, `HABITAT_CAPACITY`, the second ship's reserve `RESERVE_*`,
+  depots `DEPOT_CAPACITY_KG`, armory `ARMORY_*`, hostility `HOST_EXPANSION*`. Missions
+  that only exist in Act 2 carry `act2: true` in `engine/objectives.ts`. Gate Act 2 rules
+  on `state.act` so Act 1 stays as it is (the balance check keeps an Act 1 floor).
 - **Creature kind**: add to `AlienKind`, `ALIEN_KINDS` and `ALIEN_KIND_SPECS` (hp, robot and
   building damage as percentages of the raid/wave spec, speed, reach, armour %), put it in
   `RAID_MIX` (per threat level, index 0 = level 2) and/or `WAVE_MIX` (composition is by
@@ -94,19 +112,23 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
 
 ## Tuning workflow
 
-1. Record the baseline: `npm run sim -- 1 20` (prints `won N/M`; currently 15/20).
+1. Record the baseline: `npm run sim -- 1 20`. It prints `act1 N/M` (Act 1 completed:
+   the crew assault beaten) and `won N/M` (the whole campaign: Act 2 complete); currently
+   act1 15/20, won 14/20.
 2. Change constants only (one idea per change).
 3. Re-run the same sweep, and a wider one (`npm run sim -- 1 100`) for anything that
-   moves the result. Compare win rate and loss reasons against the baseline.
-4. Put the before/after win rate in the commit message or PR. CI fails below 14/20
-   (`npm run check:balance`, i.e. `cli/check-balance.ts 1 20 14`). If a deliberate
-   difficulty change needs a new floor, change it in that `package.json` script in the
-   same PR and say why.
+   moves the result. Compare both rates and the loss reasons against the baseline.
+4. Put the before/after rates in the commit message or PR. CI fails below 14/20 Act 1
+   completions or 11/20 campaign wins (`npm run check:balance`, i.e.
+   `cli/check-balance.ts 1 20 14`; the campaign floor is `ACT2_FLOOR` in that file, or a
+   fifth argument). If a deliberate difficulty change needs a new floor, change it there
+   in the same PR and say why.
 
 5. For anything that touches balance, also run `npx tsx cli/sweep.ts --seeds 1-100
    --strategies all` before and after; it regenerates `reports/BALANCE.md` above the
-   hand-written findings (which it keeps). Targets: careful 75-90%, no archetype above
-   95%, idle 0%, no-storm-prep at least 8 points below careful.
+   hand-written findings (which it keeps). Targets: careful Act 1 75-90% and campaign
+   55-80%, no archetype above 95%, idle 0%, no-storm-prep at least 8 points below careful
+   in Act 1.
 
 ## Testing expectations
 
@@ -122,7 +144,7 @@ npm run typecheck
 npx tsx cli/check-engine.ts      # determinism guard
 npm test
 npm run build
-npx tsx cli/check-balance.ts     # balance smoke test (seeds 1-20, floor 14)
+npx tsx cli/check-balance.ts     # balance smoke test (seeds 1-20: Act 1 floor 14, campaign floor 11)
 npm run sim -- <seed> <count>
 ```
 
@@ -142,6 +164,6 @@ npm run sim -- <seed> <count>
 
 - Typecheck, engine guard, tests, build and balance smoke test all pass locally and in CI.
 - New engine behaviour has a test; ledger audit is clean and replay hashes match.
-- Win rate on seeds 1-20 reported if gameplay or constants changed.
+- Act 1 and campaign win rates on seeds 1-20 reported if gameplay or constants changed.
 - UI changes checked in the browser (`npm run dev`).
 - README/CLAUDE.md updated if a command, rule or table changed.

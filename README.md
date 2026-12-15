@@ -1,11 +1,13 @@
-# Mars Colony — Act 1 (playable slice)
+# Mars Colony — Acts 1 and 2 (playable slice)
 
 A deterministic colony and defence strategy game on a realistic Mars. Robots land first,
 explore, and build a colony against a deadline: the habitat must be powered and stocked
-when the crew lands on sol 10. The core is exploration, building, automation and resource
-management, played out as numbered Operations (01 Reconnaissance, 02 Infrastructure &
-energy, 03 Resource extraction, 05 Habitats & life support, 07 Discovery, 08 Defence &
-survival, 06 Colonization; 04 Fuel production comes in Act 2).
+when the crew lands on sol 10 (Act 1). Beating the assault that follows the landing does
+not end the match: Act 2, "Arrival and growth", has the colony feed its colonists, make
+propellant and get ready for a second ship on sol 20. The core is exploration, building,
+automation and resource management, played out as numbered Operations (01 Reconnaissance,
+02 Infrastructure & energy, 03 Resource extraction, 05 Habitats & life support, 07
+Discovery, 08 Defence & survival, 06 Colonization, and in Act 2 04 Fuel production).
 
 Mars is not empty. Two or three alien burrows lie 13–20 tiles from the lander, one of them
 near the closest ice. The aliens are not evil: they defend their home. Each burrow has a
@@ -34,6 +36,34 @@ The dust storm (sol 6.0–7.6) cuts solar power to 20%, and the burrows use its 
 burrow at threat 2+ raids on the storm's last night. Go in prepared: a spare battery,
 factories (and spare turrets) switched off, robots charged.
 
+## Act 2: arrival and growth
+
+When the crew assault is beaten, Act 1 is complete and Act 2 begins (the top bar says
+`ACT 2`). The crew unpacks 40 parts, and the burrows pull back to regroup: their hostility
+drops to its floor (500, threat 3), which now grows with the colony (+6 per building beyond
+24), and kills and building near them push it toward level 4. Raids resume until the second
+ship lands.
+
+- **Colonists.** Four colonists live in the habitat (4 per habitat). Each uses 8 kg of
+  oxygen, water and food a sol (game-scaled), drawn every 250 ticks. The crew brought
+  120 kg of food, about three sols. A shortfall (or no powered habitat, or too little room)
+  costs 25% health per quarter sol; at 0% a colonist dies. If all die, the match is lost.
+- **New buildings** (letter hotkeys, with or without Shift; listed but locked in Act 1):
+  `C` CO2 capture (power → 5 kg CO2 from the atmosphere every 25 ticks),
+  `G` greenhouse (22 kg CO2 + 9 kg water → 15 kg food + 16 kg O2 per 0.4 sol),
+  `R` Sabatier reactor (11 kg CO2 + 2 kg H2 → 4 kg methane + 9 kg water; the hydrogen comes
+  from the electrolyzer), `P` fuel depot (250 kg of methane and oxygen together),
+  `K` armory (2 parts → 1 weapon module per 0.2 sol). Haulers move everything: food to the
+  habitat, CO2 to greenhouses then reactors, hydrogen to reactors, methane and surplus
+  oxygen to the depots, modules to the lander.
+- **The second ship** lands on sol 20 with four more colonists, food, parts and modules, if
+  the habitats have room for everyone (a second habitat) and the depots hold 120 kg methane
+  and 360 kg oxygen, which it loads for its return flight. Otherwise it turns back and the
+  match is lost. Its landing rouses the burrows (+300) and brings a second assault: beat it
+  and the campaign is won.
+- With an armory, armed robots are no longer limited to the crew's four modules, so
+  attacking a burrow becomes a real option in Act 2.
+
 ## Play
 
 ```
@@ -44,6 +74,9 @@ npm run dev
 Open http://localhost:5173. Add `?seed=123` to replay a map.
 
 - `1`–`9` and `0` pick a building, click to place (Shift-click keeps placing), right-click or `Esc` cancels.
+  Act 2 adds `C` `G` `R` `P` `K` (CO2 capture, greenhouse, Sabatier reactor, fuel depot, armory).
+- The top bar shows the act, the countdown to the next ship, and the colonists with their
+  health; the colony panel lists food, CO2 and the depots against the second ship's reserve.
 - Click a robot or building to inspect it. Fit weapon modules on robots after the crew lands;
   an armed robot's panel has Attack (one button per known burrow) and Recall.
 - `0` places a research lab; the colony panel's Research section lists every upgrade with
@@ -64,7 +97,7 @@ Open http://localhost:5173. Add `?seed=123` to replay a map.
 
 ```
 npm test          # conservation, determinism and playthrough tests
-npm run sim -- 1 20   # headless scripted player on seeds 1–20
+npm run sim -- 1 20   # headless scripted player on seeds 1–20 (prints act1 N/M and won N/M)
 npm run typecheck
 ```
 
@@ -80,7 +113,7 @@ npm run typecheck
   (`npx tsx cli/sweep.ts --seeds 1-100 --strategies all`, report in `reports/BALANCE.md`).
 - `tests/` — Vitest suite.
 
-Saves store the seed and the order log and replay them on load. GAME_VERSION 0.3.0 changed
-the rules (creature kinds, specimens, the storm raid, nearest-then-lowest-id targeting), so
-saves written by 0.2.x builds no longer load; the game says so instead of loading a
-different colony.
+Saves store the seed and the order log and replay them on load. GAME_VERSION 0.4.0 (Act 2)
+changed the rules (colonists use life support from the landing on, the match continues after
+the crew assault), so saves written by 0.3.x builds no longer load; the game says so instead
+of loading a different colony. (0.3.0 did the same for 0.2.x saves.)
