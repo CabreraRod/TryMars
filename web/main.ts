@@ -758,3 +758,5 @@ history.replaceState(null, '', `?seed=${game.state.seed}`);
 renderPanels();
 requestAnimationFrame(frame);
 (window as unknown as { game: () => Game }).game = () => game;
+// Read-only snapshot of the camera, selection and placing mode (for the e2e tests and debugging).
+(window as unknown as { view: () => View }).view = () => structuredClone(view);

@@ -114,6 +114,12 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
 - The conservation test (audit clean every tick of a full match) and the replay test
   (identical per-sol hashes) must stay green; never weaken or skip them.
 - Tests are deterministic: fixed seeds, no wall-clock assertions.
+- Browser e2e tests live in `e2e/` (Playwright). Open the page with a fixed `?seed=N`, pause
+  with the pause button, and advance time with `window.game().step()` in `page.evaluate`, never
+  with sleeps. Read the camera/selection through the read-only `window.view()` hook. Prefer
+  ids and `data-act` selectors; avoid exact balance numbers. A new player-facing flow gets an
+  e2e test. Fix accessibility violations; do not add entries to `KNOWN` in `e2e/a11y.spec.ts`
+  (it holds the two issues found when the suite was added).
 
 ## Commands
 
@@ -124,6 +130,7 @@ npm test
 npm run build
 npx tsx cli/check-balance.ts     # balance smoke test (seeds 1-20, floor 14)
 npm run sim -- <seed> <count>
+npm run e2e                      # Playwright browser tests (starts Vite on :5199)
 ```
 
 ## Git workflow
@@ -143,5 +150,6 @@ npm run sim -- <seed> <count>
 - Typecheck, engine guard, tests, build and balance smoke test all pass locally and in CI.
 - New engine behaviour has a test; ledger audit is clean and replay hashes match.
 - Win rate on seeds 1-20 reported if gameplay or constants changed.
-- UI changes checked in the browser (`npm run dev`).
+- UI changes checked in the browser (`npm run dev`) and the e2e suite green (`npm run e2e`,
+  desktop and narrow projects; CI runs it as the `e2e` job).
 - README/CLAUDE.md updated if a command, rule or table changed.
