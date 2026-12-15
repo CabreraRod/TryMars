@@ -43,7 +43,11 @@ import { AlertsPanel } from './alertsPanel.ts';
 import { MATERIAL_NAMES, esc, taskText, unit } from './format.ts';
 import { Fx } from './fx.ts';
 import { Minimap } from './minimap.ts';
-import { LEVEL_COLORS, MAP_PX, PX, clampCamera, render, type View } from './render.ts';
+import '@fontsource/barlow-condensed/500.css';
+import '@fontsource/barlow-condensed/600.css';
+import { Overlay } from './scene/overlay.ts';
+import { Scene3D, thumbnails } from './scene/scene.ts';
+import { LEVEL_COLORS, MAP_PX, PX, clampCamera, type View } from './view.ts';
 import { PICK_R, tooltipHtml } from './tooltip.ts';
 
 const TICKS_PER_SECOND_AT_1X = 10;
@@ -73,11 +77,34 @@ function centreOn(x: number, y: number) {
 }
 
 const canvas = document.getElementById('map') as HTMLCanvasElement;
-const ctx = canvas.getContext('2d')!;
 const $ = (id: string) => document.getElementById(id)!;
 
+/** The 3D board. Without WebGL 2 there is nothing to draw on, so say so instead of showing a blank map. */
+function openScene(): Scene3D {
+  try {
+    return new Scene3D(canvas);
+  } catch (e) {
+    $('overlay').hidden = false;
+    $('overlay').innerHTML = '<div class="card"><h2>This browser cannot draw the map</h2><p>Mars Colony needs WebGL 2. Turn on hardware acceleration in the browser settings, or try another browser.</p></div>';
+    throw e;
+  }
+}
+const scene = openScene();
+const overlay = new Overlay($('marks') as HTMLCanvasElement, scene);
+/** Pictures of the models for the build menu and the robot strip. */
+const thumbs = thumbnails();
+
 // Map overlays (alerts column, minimap): they read the game and move the camera or the selection only.
-const hud = { game: () => game, view, centreOn, select: (sel: View['selected']) => { view.selected = sel; renderPanels(); } };
+/** The four screen corners on the ground, for the minimap's outline. */
+function footprint() {
+  const w = canvas.clientWidth;
+  const h = canvas.clientHeight;
+  return [[0, 0], [w, 0], [w, h], [0, h]]
+    .map(([x, y]) => scene.mapAt(view, x, y))
+    .filter((p) => p !== null)
+    .map((p) => ({ x: (p.x * TILE) / PX, y: (p.y * TILE) / PX }));
+}
+const hud = { game: () => game, view, centreOn, footprint, select: (sel: View['selected']) => { view.selected = sel; renderPanels(); } };
 const alertsPanel = new AlertsPanel($('mapwrap'), canvas, hud);
 const minimap = new Minimap($('mapwrap'), canvas, hud);
 
@@ -252,8 +279,8 @@ function renderTop() {
   const threat = `<span class="stat threat" title="Hostility of the angriest burrow: ${host}/${HOSTILITY_MAX}. Building or digging near a burrow, and killing its creatures, raise it; leaving it alone lets it fall.">` +
     `Threat <b>${lvl}</b> · <b>${threatName(lvl)}</b>` +
     `<span class="tbar" aria-hidden="true"><span style="width:${Math.round((host * 100) / HOSTILITY_MAX)}%;background:${LEVEL_COLORS[lvl - 1]}"></span></span></span>`;
-  setHtml($('topinfo'), `<h1 id="act" data-act-number="${s.act}">MARS COLONY · ACT ${s.act}</h1>
-    <span class="stat">Sol <b>${sol}</b> · <b>${clock(s.tick)}</b></span>${badge}${crew}${colonists}${threat}
+  setHtml($('topinfo'), `<h1 id="act" data-act-number="${s.act}">Act ${s.act}</h1>
+    <span class="stat sol">Sol <b>${sol}</b> <span class="solbar" aria-hidden="true"><span style="width:${Math.round(timeOfDay(s.tick) / 10)}%"></span></span> <b>${clock(s.tick)}</b></span>${badge}${crew}${colonists}${threat}
     <span class="stat">Seed <b>${s.seed}</b></span>`);
   // Separate container: the clock changes every refresh, the buttons rarely do.
   setHtml($('topspeed'), speeds);
@@ -279,6 +306,10 @@ function renderObjectives() {
     return `<div class="op active">${head}${missions}</div>`;
   }).join('');
   setHtml($('objectives'), `<h3>Operations</h3>${html}`);
+  // The current mission, always in sight at the top of the map.
+  const goal = $('goal');
+  goal.hidden = !cur;
+  if (cur) setHtml(goal, `<span class="goal-text">${esc(cur.mission.text)}</span>`);
 }
 
 function renderBuild() {
@@ -291,7 +322,7 @@ function renderBuild() {
       // Act 2 buildings stay listed (so the player sees what is coming) but cannot be picked yet.
       const locked = (sp.act ?? 1) > act;
       const title = locked ? `Act 2: ${sp.help}` : sp.help;
-      return `<button data-act="place" data-k="${k}" class="${view.placing === k ? 'on' : ''}${locked ? ' locked' : ''}" title="${esc(title)}" ${locked ? 'disabled' : ''}><kbd>${sp.key.toUpperCase()}</kbd> ${esc(sp.name)}<small>${locked ? 'Act 2 · ' : ''}${sp.parts} parts${sp.power ? ' · ' + (sp.power / 1000).toFixed(1) + ' kW' : ''}</small></button>`;
+      return `<button data-act="place" data-k="${k}" class="${view.placing === k ? 'on' : ''}${locked ? ' locked' : ''}" title="${esc(title)}" ${locked ? 'disabled' : ''}><img src="${thumbs.buildings[k]}" alt="" draggable="false" /><kbd>${sp.key.toUpperCase()}</kbd> <span class="bname">${esc(sp.name)}</span><small>${locked ? 'Act 2 · ' : ''}${sp.parts} parts${sp.power ? ' · ' + (sp.power / 1000).toFixed(1) + ' kW' : ''}</small></button>`;
     }).join('') + '</div>');
 }
 
@@ -437,11 +468,19 @@ function renderColony() {
   renderResearch();
 }
 
+/** Robots as a strip of hexagons over the map: picture, battery, and a badge when something is off. */
 function renderRobots() {
-  setHtml($('robots'), `<h3>Robots (${game.state.robots.length})</h3>` + game.state.robots.map((r) => {
+  setHtml($('robots'), game.state.robots.map((r) => {
     const sel = view.selected?.k === 'r' && view.selected.id === r.id;
-    return `<div class="robot ${sel ? 'sel' : ''}" data-act="selrobot" data-id="${r.id}"><span>${r.armed ? '⚔ ' : ''}${ROBOT_NAMES[r.kind]} #${r.id}</span>${pctBar(game.battery(r) / ROBOT_BATTERY)}<span class="task">${esc(taskText(game, r))}</span></div>`;
-  }).join(''));
+    const pct = game.batteryPct(r);
+    const level = r.dead || pct < 25 ? 'low' : pct < 50 ? 'mid' : '';
+    const badge = r.dead ? '!' : r.charging ? '⚡' : r.armed ? '⚔' : '';
+    const name = `${ROBOT_NAMES[r.kind]} #${r.id}`;
+    const label = `${name}${r.armed ? ', armed' : ''}: ${taskText(game, r)}. Battery ${pct}%`;
+    return `<button class="hex ${r.kind} ${sel ? 'sel' : ''}" data-act="selrobot" data-id="${r.id}" aria-pressed="${sel}" aria-label="${esc(label)}" title="${esc(label)}">` +
+      `<img src="${thumbs.robots[r.kind]}" alt="" draggable="false" />` +
+      `<span class="hex-val ${level}">${pct}%</span></button>${badge ? `<span class="hex-badge" aria-hidden="true">${badge}</span>` : ''}`;
+  }).map((x) => `<span class="hexcell">${x}</span>`).join(''));
 }
 
 function renderLog() {
@@ -550,12 +589,10 @@ function updateTooltip() {
 
 // ---------- input ----------
 
-/** Mouse position in map pixels (16 per tile), through the camera. */
+/** Mouse position in map pixels (16 per tile), through the camera. Off the ground it is a point outside the map. */
 function mapPos(ev: { clientX: number; clientY: number }): { x: number; y: number } {
   const r = canvas.getBoundingClientRect();
-  const fx = (ev.clientX - r.left) / r.width;
-  const fy = (ev.clientY - r.top) / r.height;
-  return { x: view.camX + (fx * MAP_PX) / view.zoom, y: view.camY + (fy * MAP_PX) / view.zoom };
+  return scene.mapAt(view, ev.clientX - r.left, ev.clientY - r.top) ?? { x: -1, y: -1 };
 }
 
 function tileAt(ev: MouseEvent): { tx: number; ty: number } {
@@ -591,8 +628,15 @@ canvas.addEventListener('mousemove', (ev) => {
     const dy = ev.clientY - drag.y;
     if (Math.abs(dx) + Math.abs(dy) > 5) drag.moved = true;
     if (drag.moved) {
-      view.camX = drag.camX - (dx / r.width) * (MAP_PX / view.zoom);
-      view.camY = drag.camY - (dy / r.height) * (MAP_PX / view.zoom);
+      // Keep the ground that was grabbed under the cursor: compare both points through the camera as it was then.
+      view.camX = drag.camX;
+      view.camY = drag.camY;
+      const from = scene.mapAt(view, drag.x - r.left, drag.y - r.top);
+      const to = scene.mapAt(view, ev.clientX - r.left, ev.clientY - r.top);
+      if (from && to) {
+        view.camX -= to.x - from.x;
+        view.camY -= to.y - from.y;
+      }
       clampCamera(view);
     }
   }
@@ -613,7 +657,7 @@ canvas.addEventListener('contextmenu', (ev) => {
 canvas.addEventListener('wheel', (ev) => {
   ev.preventDefault();
   const before = mapPos(ev);
-  view.zoom *= ev.deltaY < 0 ? 1.25 : 0.8;
+  view.zoom *= ev.deltaY < 0 ? 1.15 : 1 / 1.15;
   clampCamera(view);
   const after = mapPos(ev);
   view.camX += before.x - after.x;
@@ -795,7 +839,7 @@ function frame(now: number) {
     if (autopauseBox.checked && speed !== 0) { speed = 0; acc = 0; panelTimer = 1000; }
   }
   fx.update(game, now);
-  render(ctx, game, view, fx, now);
+  if (scene.render(game, view, fx, now)) overlay.draw(game, view, fx, now);
   alertsPanel.update(now);
   minimap.update(now);
   panelTimer += dt;
@@ -803,12 +847,16 @@ function frame(now: number) {
   requestAnimationFrame(frame);
 }
 
-// 1.5× the map's pixel size, so labels stay sharp when zoomed.
-canvas.width = MAP_PX * 1.5;
-canvas.height = MAP_PX * 1.5;
 history.replaceState(null, '', `?seed=${game.state.seed}`);
 renderPanels();
 requestAnimationFrame(frame);
 (window as unknown as { game: () => Game }).game = () => game;
 // Read-only snapshot of the camera, selection and placing mode (for the e2e tests and debugging).
 (window as unknown as { view: () => View }).view = () => structuredClone(view);
+// Page position of a tile's centre through the 3D camera (for the e2e tests and debugging).
+(window as unknown as { tileOnPage: (tx: number, ty: number) => { x: number; y: number } }).tileOnPage = (tx, ty) => {
+  scene.mapAt(view, 0, 0); // bring the camera up to date with the view
+  const r = canvas.getBoundingClientRect();
+  const p = scene.project((tx + 0.5) * PX, (ty + 0.5) * PX);
+  return { x: r.left + p.x, y: r.top + p.y };
+};

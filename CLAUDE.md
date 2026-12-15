@@ -10,6 +10,12 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
 - `web/` reads `game.state` and helper getters to render, and changes the game **only**
   through `game.order(o)` (the `Order` union in `engine/game.ts`). No UI code mutates
   state, posts to the ledger, or calls `step()` logic out of band.
+- The board is 3D (Three.js), all under `web/scene/`: `terrain.ts` (ground from the seed, fog of war,
+  sector grid), `models.ts` (every model, built from primitives: no asset files), `scene.ts`
+  (renderer, camera, light, one object per entity) and `overlay.ts` (2D marks, bars and labels on
+  top). The relief is decoration: the engine's map is flat. `web/view.ts` holds the camera state and
+  must stay free of Three.js and the DOM (unit tests import it). `?quality=low` / `high` forces the
+  quality level; software renderers get `low`.
 - `cli/` is headless tooling (runner, scripted player, checks). It uses the same public
   engine API as the UI.
 - Any new player action is a new `Order` variant handled in `Game.order()`, so it is
@@ -62,8 +68,8 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
   lowercase letters (`c g r p k`); never `w a s d f m` (pan, focus, minimap). Recipes
   must balance by mass: write the chemistry and its integer scaling in a comment. Then
   handle any special behaviour in `engine/game.ts` (power demand in `dispatchPower`,
-  production in `runFactories`, routing in `haulJobs`) and its drawing in `web/render.ts`
-  (colour, label and a glyph). A building without inputs (CO2 capture) posts from a
+  production in `runFactories`, routing in `haulJobs`) and its model in `web/scene/models.ts`
+  (`building`; its silhouette must be recognisable, the build menu renders it too). A building without inputs (CO2 capture) posts from a
   source account (`atmosphere`), never from nothing; new sources go in `SOURCE_ACCOUNTS`
   (`engine/ledger.ts`).
 - **Robot**: add to `RobotKind` and `ROBOT_NAMES`, give it a `SPECIALTY` entry in
@@ -87,7 +93,7 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
   building damage as percentages of the raid/wave spec, speed, reach, armour %), put it in
   `RAID_MIX` (per threat level, index 0 = level 2) and/or `WAVE_MIX` (composition is by
   index, no RNG), handle special targeting in `Game.retarget`, then give it its own
-  **shape** in `web/render.ts` (`drawAlien`; never colour alone) and a tooltip line.
+  **shape** in `web/scene/models.ts` (`creature`; never colour alone) and a tooltip line.
 - **Upgrade**: add to `Upgrade`, `UPGRADES` (name, cost in research points, optional
   `requires`, help) and `UPGRADE_ORDER` (display order; `engine/persist.ts` validates
   upgrade ids against it). Apply the effect through a `Game` helper (`armedDps`,
@@ -138,7 +144,8 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
 - Tests are deterministic: fixed seeds, no wall-clock assertions.
 - Browser e2e tests live in `e2e/` (Playwright). Open the page with a fixed `?seed=N`, pause
   with the pause button, and advance time with `window.game().step()` in `page.evaluate`, never
-  with sleeps. Read the camera/selection through the read-only `window.view()` hook. Prefer
+  with sleeps. Read the camera/selection through the read-only `window.view()` hook, and get a
+  tile's page position from `window.tileOnPage(tx, ty)` (the camera is in perspective). Prefer
   ids and `data-act` selectors; avoid exact balance numbers. A new player-facing flow gets an
   e2e test. Fix accessibility violations; do not add entries to `KNOWN` in `e2e/a11y.spec.ts`
   (it holds the two issues found when the suite was added).

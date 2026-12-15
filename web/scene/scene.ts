@@ -1,0 +1,690 @@
+// The 3D board: owns the WebGL renderer, the camera and one object per thing
+// in the match. Reads the engine state every frame; never changes it.
+//
+// World units are tiles (x = east, z = south), so engine centi-tiles divide by
+// TILE and camera map pixels by PX.
+
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { BUILDABLE, BUILDINGS, LAB_TICKS, MAP_H, MAP_SURVEY_RADIUS, MAP_W, NEST_TERRITORY, TICKS_PER_SOL, TILE, TURRET_RANGE, type BuildingKind, type RobotKind } from '../../engine/constants.ts';
+import { buildingCenter, inDustStorm, levelOf, nestCenter, sunFactor, timeOfDay, type Building, type Game, type Nest } from '../../engine/game.ts';
+import { LANDER_CX, LANDER_CY } from '../../engine/world.ts';
+import type { Fx } from '../fx.ts';
+import { LEVEL_COLORS, MAP_PX, PX, nearestIceDeposit, type View } from '../view.ts';
+import { Instance, MATERIALS, buildingModel, creatureModel, nestModel, robotModel, ruinModel, specimenModel, type Model } from './models.ts';
+import { Terrain } from './terrain.ts';
+
+const FOV = 34;
+const DEG = Math.PI / 180;
+/** Debris pieces drawn at once. */
+const MAX_DEBRIS = 160;
+const DUST_COUNT = 700;
+/** Milliseconds between frames at low quality, so a software renderer leaves the CPU to the game. */
+const LOW_FRAME_MS = 200;
+
+interface Mover { inst: Instance; x: number; z: number; yaw: number; yawTo: number; seen: number }
+interface Placed { inst: Instance; plan: Instance | null; halo: THREE.Mesh; y: number; seen: number; spin: number }
+
+/** Centre of a building in tiles. */
+const centre = (b: Building) => { const c = buildingCenter(b); return { x: c.x / TILE, z: c.y / TILE }; };
+
+export class Scene3D {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly camera = new THREE.PerspectiveCamera(FOV, 1, 0.5, 400);
+  /** Software rendering (CI, machines without a GPU): fewer triangles, no shadows. */
+  readonly low: boolean;
+  private scene = new THREE.Scene();
+  private terrain: Terrain | null = null;
+  private game: Game | null = null;
+  private things = new THREE.Group();
+  private sun = new THREE.DirectionalLight('#ffffff', 3);
+  private sky = new THREE.HemisphereLight('#ffffff', '#6b3420', 1);
+  private fog = new THREE.Fog('#b06a45', 40, 160);
+  private haloMat: THREE.MeshBasicMaterial;
+  private buildings = new Map<number, Placed>();
+  private robots = new Map<number, Mover>();
+  private aliens = new Map<number, Mover>();
+  private drops = new Map<number, Instance>();
+  private nests = new Map<number, { inst: Instance; ruin: boolean; ring: THREE.Mesh | null; level: number }>();
+  private crates = new Map<number, THREE.Mesh>();
+  private armed = new Map<number, THREE.Mesh>();
+  private armedGeo = new THREE.RingGeometry(0.38, 0.43, 32).rotateX(-Math.PI / 2).translate(0, 0.08, 0);
+  private armedMat = new THREE.MeshBasicMaterial({ color: '#ff5a5a', toneMapped: false });
+  private beams: THREE.Mesh[] = [];
+  private beamGeo = new THREE.CylinderGeometry(1, 1, 1, 6, 1, true).rotateX(Math.PI / 2);
+  private marks = new Map<string, { mesh: THREE.Mesh; key: string }>();
+  private ghost: { kind: BuildingKind; inst: Instance } | null = null;
+  private debris: THREE.InstancedMesh;
+  private dust: THREE.Points;
+  private frameNo = 0;
+  private lastNow = 0;
+  private mood = { dark: 0, storm: 0, ready: false };
+  private ray = new THREE.Raycaster();
+  private tmp = new THREE.Vector3();
+  private slow = 0;
+  private ratio: number;
+  /** Camera distance, tiles. */
+  private dist = 30;
+
+  constructor(readonly canvas: HTMLCanvasElement) {
+    const quality = new URLSearchParams(location.search).get('quality');
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: quality !== 'low', powerPreference: 'high-performance' });
+    const gl = this.renderer.getContext();
+    const info = gl.getExtension('WEBGL_debug_renderer_info');
+    const gpu = String(info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
+    this.low = quality === 'low' || (quality !== 'high' && /swiftshader|llvmpipe|software|basic render/i.test(gpu));
+    this.ratio = this.low ? 0.5 : Math.min(window.devicePixelRatio || 1, 2);
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.shadowMap.enabled = !this.low;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
+
+    if (!this.low) {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+      this.scene.environmentIntensity = 0.28;
+      pmrem.dispose();
+    }
+    this.scene.fog = this.fog;
+    this.scene.background = this.fog.color;
+    this.sun.castShadow = !this.low;
+    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.shadow.bias = -0.0006;
+    this.sun.shadow.normalBias = 0.04;
+    this.scene.add(this.sun, this.sun.target, this.sky, this.things);
+
+    // A soft pool of warm light, for buildings at night.
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const g = c.getContext('2d')!;
+    const grad = g.createRadialGradient(32, 32, 2, 32, 32, 32);
+    grad.addColorStop(0, 'rgba(255,255,255,0.9)');
+    grad.addColorStop(0.4, 'rgba(255,255,255,0.3)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 64, 64);
+    const soft = new THREE.CanvasTexture(c);
+    this.haloMat = new THREE.MeshBasicMaterial({ map: soft, color: '#ffb566', transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
+
+    this.debris = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: '#4a403b', roughness: 1 }), MAX_DEBRIS);
+    this.debris.count = 0;
+    this.debris.frustumCulled = false;
+    const pos = new Float32Array(DUST_COUNT * 3);
+    for (let i = 0; i < pos.length; i++) pos[i] = Math.random();
+    const dustGeo = new THREE.BufferGeometry();
+    dustGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    this.dust = new THREE.Points(dustGeo, new THREE.PointsMaterial({ map: soft, color: '#f0a868', size: 0.5, transparent: true, opacity: 0, depthWrite: false }));
+    this.dust.frustumCulled = false;
+    this.scene.add(this.debris, this.dust);
+  }
+
+  // ---------- camera ----------
+
+  /** Points the camera at the view's centre. Also sizes the canvas to its CSS box. */
+  private aim(view: View): void {
+    const w = Math.max(1, this.canvas.clientWidth);
+    const h = Math.max(1, this.canvas.clientHeight);
+    const size = this.renderer.getSize(new THREE.Vector2());
+    if (size.x !== w || size.y !== h || this.renderer.getPixelRatio() !== this.ratio) {
+      this.renderer.setPixelRatio(this.ratio);
+      this.renderer.setSize(w, h, false);
+    }
+    const span = MAP_PX / view.zoom;
+    const x = (view.camX + span / 2) / PX;
+    const z = (view.camY + span / 2) / PX;
+    // The last steps of zooming out pull back further, until the canyon walls around the map show.
+    this.dist = (span / PX) * (1.15 + 0.42 * Math.max(0, 2 - view.zoom));
+    // Steepest in the middle range; flatter up close and from far away, where the skyline matters.
+    const pitch = (view.zoom < 2 ? 46 + (view.zoom - 1) * 8 : 54 - ((view.zoom - 2) / 4) * 14) * DEG;
+    this.camera.aspect = w / h;
+    this.camera.near = this.dist * 0.15;
+    this.camera.position.set(x, Math.sin(pitch) * this.dist, z + Math.cos(pitch) * this.dist);
+    this.camera.lookAt(x, 0, z);
+    this.camera.updateProjectionMatrix();
+    this.camera.updateMatrixWorld();
+  }
+
+  /** Map pixel under a point of the canvas's CSS box, or null when it misses the ground. */
+  mapAt(view: View, cx: number, cy: number): { x: number; y: number } | null {
+    this.aim(view);
+    this.ray.setFromCamera(new THREE.Vector2((cx / this.canvas.clientWidth) * 2 - 1, 1 - (cy / this.canvas.clientHeight) * 2), this.camera);
+    const o = this.ray.ray.origin;
+    const d = this.ray.ray.direction;
+    if (d.y > -0.05) return null;
+    // The relief on the map is gentle, so a few fixed-point steps settle on it.
+    let y = 0;
+    let x = 0;
+    let z = 0;
+    for (let i = 0; i < 6; i++) {
+      const t = (y - o.y) / d.y;
+      x = o.x + d.x * t;
+      z = o.z + d.z * t;
+      y = this.onMap(x, z) ? this.height(x, z) : 0;
+    }
+    return { x: x * PX, y: z * PX };
+  }
+
+  private onMap(x: number, z: number): boolean {
+    return x >= 0 && z >= 0 && x <= MAP_W && z <= MAP_H;
+  }
+
+  height(x: number, z: number): number {
+    return this.terrain ? this.terrain.height(x, z) : 0;
+  }
+
+  /** CSS-pixel position of a map-pixel point `up` tiles above the ground; `front` is false behind the camera. */
+  project(mx: number, my: number, up = 0): { x: number; y: number; front: boolean } {
+    const v = this.tmp.set(mx / PX, this.height(mx / PX, my / PX) + up, my / PX).project(this.camera);
+    return { x: ((v.x + 1) / 2) * this.canvas.clientWidth, y: ((1 - v.y) / 2) * this.canvas.clientHeight, front: v.z < 1 };
+  }
+
+  /** CSS pixels per tile at the centre of the view: the scale of labels and bars. */
+  tilePx(): number {
+    return this.canvas.clientHeight / (2 * Math.tan((FOV / 2) * DEG) * this.dist);
+  }
+
+  // ---------- ground marks ----------
+
+  /** A ribbon laid on the terrain, from points in tiles; `dash` skips alternate stretches. */
+  private ribbon(pts: [number, number][], width: number, dash: boolean): THREE.BufferGeometry {
+    const pos: number[] = [];
+    for (let i = 0; i + 1 < pts.length; i++) {
+      if (dash && i % 4 >= 2) continue;
+      const [ax, az] = pts[i];
+      const [bx, bz] = pts[i + 1];
+      const l = Math.hypot(bx - ax, bz - az) || 1;
+      const nx = (-(bz - az) / l) * width / 2;
+      const nz = ((bx - ax) / l) * width / 2;
+      const p = (x: number, z: number) => pos.push(x, this.height(x, z) + 0.07, z);
+      p(ax + nx, az + nz); p(bx + nx, bz + nz); p(ax - nx, az - nz);
+      p(ax - nx, az - nz); p(bx + nx, bz + nz); p(bx - nx, bz - nz);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    return g;
+  }
+  private circle(x: number, z: number, r: number): [number, number][] {
+    const n = Math.max(40, Math.ceil(r * 16));
+    return Array.from({ length: n + 1 }, (_, i) => [x + Math.cos((i / n) * Math.PI * 2) * r, z + Math.sin((i / n) * Math.PI * 2) * r] as [number, number]);
+  }
+  private markMesh(pts: [number, number][], width: number, color: string, opacity: number, dash: boolean): THREE.Mesh {
+    const mesh = new THREE.Mesh(this.ribbon(pts, width, dash), new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide, fog: false, toneMapped: false }));
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 2;
+    return mesh;
+  }
+  /** Keeps a named mark (range ring, selection...) as described by `key`, or removes it when `key` is null. */
+  private mark(name: string, key: string | null, make: () => THREE.Mesh): void {
+    const cur = this.marks.get(name);
+    if (cur && cur.key === key) return;
+    if (cur) {
+      this.things.remove(cur.mesh);
+      disposeMesh(cur.mesh);
+      this.marks.delete(name);
+    }
+    if (key === null) return;
+    const mesh = make();
+    this.things.add(mesh);
+    this.marks.set(name, { mesh, key });
+  }
+
+  /** A square that hugs the terrain, for glows and tile highlights. */
+  private decal(x: number, z: number, size: number, mat: THREE.Material): THREE.Mesh {
+    const g = new THREE.PlaneGeometry(size, size, 8, 8).rotateX(-Math.PI / 2).translate(x, 0, z);
+    const p = g.getAttribute('position');
+    for (let i = 0; i < p.count; i++) p.setY(i, this.height(p.getX(i), p.getZ(i)) + 0.05);
+    const m = new THREE.Mesh(g, mat);
+    m.renderOrder = 1;
+    return m;
+  }
+
+  // ---------- sync ----------
+
+  private reset(g: Game): void {
+    this.game = g;
+    if (!this.terrain || this.terrain.seed !== g.state.seed) {
+      if (this.terrain) {
+        this.scene.remove(this.terrain.group);
+        this.terrain.dispose();
+      }
+      this.terrain = new Terrain(g.state.seed, this.low);
+      this.scene.add(this.terrain.group);
+    }
+    for (const b of this.buildings.values()) b.halo.geometry.dispose();
+    for (const n of this.nests.values()) if (n.ring) disposeMesh(n.ring);
+    for (const m of this.marks.values()) disposeMesh(m.mesh);
+    this.things.clear();
+    for (const m of [this.buildings, this.robots, this.aliens, this.drops, this.nests, this.crates, this.armed, this.marks]) m.clear();
+    this.beams = [];
+    this.ghost = null;
+    this.mood.ready = false;
+  }
+
+  private instance(model: Model): Instance {
+    const i = new Instance(model, !this.low);
+    this.things.add(i.root);
+    return i;
+  }
+
+  private syncBuildings(g: Game, fx: Fx, now: number, dt: number): void {
+    for (const b of g.state.buildings) {
+      const spec = BUILDINGS[b.kind];
+      const c = centre(b);
+      let p = this.buildings.get(b.id);
+      if (!p) {
+        const inst = this.instance(buildingModel(b.kind));
+        const r = b.kind === 'lander' ? 0.8 : 0.4;
+        const y = Math.max(...[[0, 0], [-r, -r], [r, -r], [-r, r], [r, r]].map(([dx, dz]) => this.height(c.x + dx, c.z + dz)));
+        inst.root.position.set(c.x, y, c.z);
+        const halo = this.decal(c.x, c.z, b.kind === 'lander' ? 5.5 : 3, this.haloMat);
+        this.things.add(halo);
+        p = { inst, plan: null, halo, y, seen: 0, spin: 0 };
+        this.buildings.set(b.id, p);
+      }
+      p.seen = this.frameNo;
+      const lit = b.built && b.enabled && (spec.power === 0 || b.powered);
+      p.halo.visible = lit && b.kind !== 'solar';
+      p.inst.setLook(fx.flash('b' + b.id, now) > 0.4 ? 'flash' : lit || !b.built ? 'normal' : 'unlit');
+      if (!b.built) {
+        // A site is the building's hologram, filling up from the ground as it is assembled.
+        if (!p.plan) {
+          p.plan = new Instance(buildingModel(b.kind), false);
+          p.plan.setLook('plan');
+          p.plan.root.position.copy(p.inst.root.position);
+          this.things.add(p.plan.root);
+        }
+        const done = b.progress / spec.buildTicks;
+        p.inst.root.visible = done > 0;
+        p.inst.root.scale.y = Math.max(0.02, done);
+      } else if (p.plan) {
+        this.things.remove(p.plan.root);
+        p.plan = null;
+        p.inst.root.visible = true;
+        p.inst.root.scale.y = 1;
+      }
+      if (p.inst.moving) {
+        if (b.kind === 'turret') {
+          const a = b.firing ? g.state.aliens.find((x) => x.id === b.firing) : undefined;
+          if (a) p.inst.moving.rotation.y = Math.atan2(a.x / TILE - c.x, a.y / TILE - c.z);
+        } else if (lit) {
+          p.inst.moving.rotation.y += dt * (b.kind === 'co2capture' ? 7 : 0.4);
+        }
+      }
+    }
+    for (const [id, p] of this.buildings) {
+      if (p.seen === this.frameNo) continue;
+      this.things.remove(p.inst.root, p.halo);
+      if (p.plan) this.things.remove(p.plan.root);
+      p.halo.geometry.dispose();
+      this.buildings.delete(id);
+    }
+  }
+
+  /** Eases a vehicle or creature toward its engine position and turns it the way it moves. */
+  private move(map: Map<number, Mover>, id: number, model: Model, ex: number, ey: number, dt: number, face?: { x: number; z: number }): Mover {
+    const x = ex / TILE;
+    const z = ey / TILE;
+    let m = map.get(id);
+    if (!m) {
+      m = { inst: this.instance(model), x, z, yaw: id % 6, yawTo: id % 6, seen: 0 };
+      map.set(id, m);
+    }
+    const dx = x - m.x;
+    const dz = z - m.z;
+    const d = Math.hypot(dx, dz);
+    if (face) m.yawTo = Math.atan2(face.x - x, face.z - z);
+    else if (d > 0.02) m.yawTo = Math.atan2(dx, dz);
+    const k = d > 3 ? 1 : 1 - Math.exp(-dt * 10);
+    m.x += dx * k;
+    m.z += dz * k;
+    const turn = Math.atan2(Math.sin(m.yawTo - m.yaw), Math.cos(m.yawTo - m.yaw));
+    m.yaw += turn * (1 - Math.exp(-dt * 9));
+    m.inst.root.position.set(m.x, this.height(m.x, m.z), m.z);
+    m.inst.root.rotation.y = m.yaw;
+    m.seen = this.frameNo;
+    return m;
+  }
+  private sweep(map: Map<number, Mover>): void {
+    for (const [id, m] of map) {
+      if (m.seen === this.frameNo) continue;
+      this.things.remove(m.inst.root);
+      map.delete(id);
+    }
+  }
+
+  private beam(n: number, ax: number, ay: number, az: number, bx: number, by: number, bz: number, color: string, r: number): void {
+    let m = this.beams[n];
+    if (!m) {
+      m = new THREE.Mesh(this.beamGeo, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false }));
+      m.frustumCulled = false;
+      this.things.add(m);
+      this.beams[n] = m;
+    }
+    m.visible = true;
+    (m.material as THREE.MeshBasicMaterial).color.set(color);
+    m.position.set((ax + bx) / 2, (ay + by) / 2, (az + bz) / 2);
+    m.scale.set(r, r, Math.hypot(bx - ax, by - ay, bz - az));
+    m.lookAt(bx, by, bz);
+  }
+
+  private syncUnits(g: Game, fx: Fx, now: number, dt: number): void {
+    const s = g.state;
+    let beams = 0;
+    const alienAt = (id: number) => {
+      const a = s.aliens.find((x) => x.id === id);
+      return a ? { x: a.x / TILE, z: a.y / TILE } : undefined;
+    };
+    for (const r of s.robots) {
+      let to = r.firing ? alienAt(r.firing) : undefined;
+      if (!to && r.firingNest) {
+        const n = g.nest(r.firingNest);
+        if (n) { const c = nestCenter(n); to = { x: c.x / TILE, z: c.y / TILE }; }
+      }
+      const m = this.move(this.robots, r.id, robotModel(r.kind), r.x, r.y, dt, to);
+      m.inst.setLook(fx.flash('r' + r.id, now) > 0.4 ? 'flash' : r.dead ? 'unlit' : 'normal');
+      m.inst.root.rotation.z = r.dead ? 0.22 : 0;
+      const p = m.inst.root.position;
+      if (to) this.beam(beams++, p.x, p.y + 0.4, p.z, to.x, this.height(to.x, to.z) + 0.25, to.z, '#5cf4ff', 0.022);
+      // What it carries rides on top.
+      let crate = this.crates.get(r.id);
+      const carrying = !!g.carrying(r);
+      if (carrying && !crate) {
+        crate = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.16, 0.2), new THREE.MeshStandardMaterial({ color: '#f3e6cf', roughness: 0.7 }));
+        crate.position.set(0, r.kind === 'hauler' ? 0.3 : 0.42, -0.1);
+        crate.castShadow = !this.low;
+        m.inst.root.add(crate);
+        this.crates.set(r.id, crate);
+      }
+      if (crate) crate.visible = carrying;
+      // Armed: a red ring that moves with it.
+      let ring = this.armed.get(r.id);
+      if (r.armed && !ring) {
+        ring = new THREE.Mesh(this.armedGeo, this.armedMat);
+        m.inst.root.add(ring);
+        this.armed.set(r.id, ring);
+      }
+    }
+    for (const id of this.armed.keys()) if (!g.robot(id)) this.armed.delete(id);
+    for (const id of this.crates.keys()) if (!g.robot(id)) this.crates.delete(id);
+    this.sweep(this.robots);
+
+    for (const a of s.aliens) {
+      const shape = a.role === 'observer' ? 'observer' : a.kind;
+      const m = this.move(this.aliens, a.id, creatureModel(shape), a.x, a.y, dt);
+      // Nothing in the fog may show.
+      m.inst.root.visible = g.isExplored(Math.floor(a.x / TILE), Math.floor(a.y / TILE));
+      m.inst.root.scale.setScalar(a.arrival ? 1.35 : 1.1);
+      m.inst.root.position.y += Math.abs(Math.sin(now / 110 + a.id)) * (shape === 'observer' ? 0.1 : 0.035);
+      m.inst.setLook(fx.flash('a' + a.id, now) > 0.4 ? 'flash' : 'normal');
+    }
+    this.sweep(this.aliens);
+
+    for (const b of s.buildings) {
+      if (!b.firing || !b.powered) continue;
+      const to = alienAt(b.firing);
+      const p = this.buildings.get(b.id);
+      if (!to || !p) continue;
+      const c = centre(b);
+      this.beam(beams++, c.x, p.y + 0.5, c.z, to.x, this.height(to.x, to.z) + 0.2, to.z, '#ff5ad6', 0.035);
+    }
+    for (let i = beams; i < this.beams.length; i++) this.beams[i].visible = false;
+
+    for (const d of s.drops) {
+      let i = this.drops.get(d.id);
+      if (!i) {
+        i = this.instance(specimenModel());
+        i.root.position.set(d.x / TILE, this.height(d.x / TILE, d.y / TILE), d.y / TILE);
+        this.drops.set(d.id, i);
+      }
+      i.root.rotation.y = now / 900;
+    }
+    for (const [id, i] of this.drops) if (!s.drops.some((d) => d.id === id)) { this.things.remove(i.root); this.drops.delete(id); }
+  }
+
+  private syncNests(g: Game, now: number): void {
+    for (const n of g.state.nests) {
+      if (!n.discovered) continue;
+      const ruin = n.hp <= 0;
+      const level = levelOf(n.hostility);
+      let e = this.nests.get(n.id);
+      if (e && (e.ruin !== ruin || e.level !== level)) {
+        this.things.remove(e.inst.root);
+        if (e.ring) { this.things.remove(e.ring); disposeMesh(e.ring); }
+        e = undefined;
+      }
+      if (!e) e = this.addNest(n, ruin, level);
+      if (!ruin) e.inst.root.scale.setScalar(1 + Math.sin(now / 700 + n.id) * 0.015);
+    }
+  }
+  private addNest(n: Nest, ruin: boolean, level: number) {
+    const x = n.tx + 0.5;
+    const z = n.ty + 0.5;
+    const inst = this.instance(ruin ? ruinModel() : nestModel());
+    inst.root.position.set(x, this.height(x, z), z);
+    // Territory: a dashed ring in the threat level's colour.
+    const ring = ruin ? null : this.markMesh(this.circle(x, z, NEST_TERRITORY + 0.5), 0.09, LEVEL_COLORS[level - 1], 0.75, true);
+    if (ring) this.things.add(ring);
+    const e = { inst, ruin, ring, level };
+    this.nests.set(n.id, e);
+    return e;
+  }
+
+  private syncGuides(g: Game, view: View, now: number): void {
+    const pulse = 0.5 + 0.5 * Math.sin(now / 450);
+    const l = g.lander();
+    const obj = view.objective;
+    const lc = l ? centre(l) : null;
+    const survey = obj === 'map' || obj === 'ice' || obj === 'nest';
+    this.mark('survey', survey ? 'on' : null, () => this.markMesh(this.circle(LANDER_CX, LANDER_CY, MAP_SURVEY_RADIUS), 0.08, '#cfe8ff', 0.5, true));
+    const cover = obj === 'turret' && lc;
+    this.mark('cover', cover ? `${lc.x},${lc.z}` : null, () => this.markMesh(this.circle(lc!.x, lc!.z, TURRET_RANGE / TILE), 0.07, '#ffc878', 0.6, true));
+    const n = cover ? g.nearestKnownNest() : undefined;
+    this.mark('toNest', n ? `${n.id}` : null, () => {
+      const pts = Array.from({ length: 61 }, (_, i) => [lc!.x + ((n!.tx + 0.5 - lc!.x) * i) / 60, lc!.z + ((n!.ty + 0.5 - lc!.z) * i) / 60] as [number, number]);
+      return this.markMesh(pts, 0.1, '#ffc878', 0.8, true);
+    });
+    const ice = obj === 'water' ? nearestIceDeposit(g) : [];
+    const ix = ice.reduce((a, t) => a + t.tx + 0.5, 0) / (ice.length || 1);
+    const iz = ice.reduce((a, t) => a + t.ty + 0.5, 0) / (ice.length || 1);
+    this.mark('ice', ice.length ? `${ix},${iz}` : null, () => this.markMesh(this.circle(ix, iz, 3), 0.1, '#bfefff', 0.9, true));
+    const iceMark = this.marks.get('ice');
+    if (iceMark) (iceMark.mesh.material as THREE.MeshBasicMaterial).opacity = 0.4 + pulse * 0.5;
+    this.terrain!.uniforms.uIce.value = obj === 'water' ? pulse * 0.35 : 0;
+
+    // Selection: a ring under the robot or building.
+    let sx = 0;
+    let sz = 0;
+    let sr = 0;
+    let range = '';
+    if (view.selected?.k === 'r') {
+      const m = this.robots.get(view.selected.id);
+      if (m) { sx = m.x; sz = m.z; sr = 0.52; }
+    } else if (view.selected) {
+      const b = g.building(view.selected.id);
+      if (b) {
+        ({ x: sx, z: sz } = centre(b));
+        sr = b.kind === 'lander' ? 1.35 : 0.74;
+        if (b.kind === 'turret') range = `${sx},${sz}`;
+      }
+    }
+    this.mark('sel', sr ? `${sx.toFixed(2)},${sz.toFixed(2)},${sr}` : null, () => this.markMesh(this.circle(sx, sz, sr), 0.07, '#ffffff', 1, false));
+
+    // Placement: the building's ghost, the tile grid, and the turret's range.
+    const placing = view.placing && view.hover ? view.placing : null;
+    if (this.ghost && this.ghost.kind !== placing) { this.things.remove(this.ghost.inst.root); this.ghost = null; }
+    if (placing) {
+      const { tx, ty } = view.hover!;
+      const x = tx + 0.5;
+      const z = ty + 0.5;
+      if (!this.ghost) this.ghost = { kind: placing, inst: this.instance(buildingModel(placing)) };
+      const ok = g.canPlace(placing, tx, ty) === null;
+      this.ghost.inst.setLook(ok ? 'ok' : 'no');
+      this.ghost.inst.root.position.set(x, this.height(x, z) + 0.08, z);
+      this.mark('tile', `${tx},${ty},${ok}`, () => this.decal(x, z, 1, (ok ? MATERIALS.ok : MATERIALS.no).clone()));
+      if (placing === 'turret') range = `${x},${z}`;
+      this.terrain!.uniforms.uGrid.value.set(x, z, 1);
+    } else {
+      this.mark('tile', null, () => null as never);
+      this.terrain!.uniforms.uGrid.value.z = 0;
+    }
+    this.mark('range', range || null, () => {
+      const [x, z] = range.split(',').map(Number);
+      return this.markMesh(this.circle(x, z, TURRET_RANGE / TILE), 0.08, '#ff8ae0', 0.85, true);
+    });
+  }
+
+  private light(tick: number, view: View, dt: number, now: number): void {
+    const sun = sunFactor(tick);
+    const m = this.mood;
+    const dark = Math.max(0, (330 - sun) / 330);
+    const storm = inDustStorm(tick) ? 1 : 0;
+    const k = m.ready ? 1 - Math.exp(-dt * 2.5) : 1;
+    m.dark += (dark - m.dark) * k;
+    m.storm += (storm - m.storm) * k;
+    m.ready = true;
+
+    const span = MAP_PX / view.zoom / PX;
+    const cx = view.camX / PX + span / 2;
+    const cz = view.camY / PX + span / 2;
+    // The sun crosses from east to west in the northern half of the sky and stays low, so shadows are long and fall toward the camera.
+    const day = sun > 0;
+    const a = day ? ((timeOfDay(tick) - TICKS_PER_SOL / 4) / (TICKS_PER_SOL / 2)) * Math.PI : 2.2;
+    const elev = (day ? 16 + (sun / 1000) * 20 : 48) * DEG;
+    const dir = this.tmp.set(Math.cos(a) * Math.cos(elev), Math.sin(elev), -0.75 * Math.cos(elev)).normalize();
+    this.sun.position.set(cx + dir.x * 70, dir.y * 70, cz + dir.z * 70);
+    this.sun.target.position.set(cx, 0, cz);
+    const reach = Math.min(52, span * 1.05 + 5);
+    const cam = this.sun.shadow.camera;
+    if (cam.right !== reach) {
+      cam.left = cam.bottom = -reach;
+      cam.right = cam.top = reach;
+      cam.near = 1;
+      cam.far = 160;
+      cam.updateProjectionMatrix();
+    }
+    const c = (x: string, y: string, t: number) => new THREE.Color(x).lerp(new THREE.Color(y), t);
+    this.sun.color.copy(c('#ffe6cc', '#8fa9ff', m.dark)).lerp(new THREE.Color('#ff9a50'), m.storm * 0.6);
+    this.sun.intensity = (4.2 + (1.15 - 4.2) * m.dark) * (1 - m.storm * 0.6);
+    this.sky.color.copy(c('#f2d3c0', '#5f7fd8', m.dark)).lerp(new THREE.Color('#e08a4a'), m.storm * 0.7);
+    this.sky.groundColor.copy(c('#7a3a22', '#1c1a38', m.dark));
+    this.sky.intensity = 1.15 - m.dark * 0.15 + m.storm * 0.5;
+    this.fog.color.copy(c('#a85f3d', '#141a38', m.dark)).lerp(c('#b8652f', '#3a2530', m.dark), m.storm);
+    this.fog.near = this.dist * (1.25 - m.storm * 0.75);
+    this.fog.far = this.dist + (95 - m.storm * 62);
+    this.haloMat.opacity = m.dark * 0.5 + m.storm * 0.15;
+
+    // Storm: dust streaming past the camera's focus.
+    const dm = this.dust.material as THREE.PointsMaterial;
+    dm.opacity = m.storm * 0.38;
+    this.dust.visible = m.storm > 0.02;
+    if (this.dust.visible) {
+      const p = this.dust.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const arr = p.array as Float32Array;
+      for (let i = 0; i < arr.length; i += 3) {
+        arr[i] = (arr[i] + dt * (0.22 + (i % 7) * 0.03)) % 1;
+        arr[i + 1] = (arr[i + 1] + dt * 0.02 * Math.sin(now / 600 + i) + 1) % 1;
+      }
+      p.needsUpdate = true;
+      const w = this.dist * 1.6;
+      this.dust.scale.set(w, this.dist * 0.35, w);
+      this.dust.position.set(cx - w / 2, -0.5, cz - w / 2);
+      dm.size = this.dist * 0.022;
+    }
+  }
+
+  private syncDebris(fx: Fx): void {
+    const list = fx.debrisItems();
+    const n = Math.min(MAX_DEBRIS, list.length);
+    this.debris.count = n;
+    this.debris.visible = n > 0;
+    const m = new THREE.Matrix4();
+    for (let i = 0; i < n; i++) {
+      const d = list[list.length - 1 - i];
+      const x = d.x / PX;
+      const z = d.y / PX;
+      m.makeRotationY(d.x + d.y).scale(new THREE.Vector3(d.w / PX, 0.1, d.h / PX)).setPosition(x, this.height(x, z) + 0.04, z);
+      this.debris.setMatrixAt(i, m);
+    }
+    if (n) this.debris.instanceMatrix.needsUpdate = true;
+  }
+
+  /** Draws a frame. Returns false when it skipped one to hold the low-quality frame rate. */
+  render(g: Game, view: View, fx: Fx, now: number): boolean {
+    if (this.low && g === this.game && now - this.lastNow < LOW_FRAME_MS) return false;
+    if (g !== this.game) this.reset(g);
+    const ms = now - this.lastNow;
+    const dt = Math.min(0.15, ms / 1000);
+    this.lastNow = now;
+    this.frameNo++;
+    this.tune(ms);
+    this.aim(view);
+    this.terrain!.updateMask(g);
+    this.syncBuildings(g, fx, now, dt);
+    this.syncUnits(g, fx, now, dt);
+    this.syncNests(g, now);
+    this.syncGuides(g, view, now);
+    this.syncDebris(fx);
+    this.light(g.state.tick, view, dt, now);
+    // Shadows are half the cost of a frame and nothing here moves fast: redraw them every other frame.
+    this.renderer.shadowMap.needsUpdate = this.frameNo % 2 === 0 || this.frameNo < 4;
+    this.renderer.render(this.scene, this.camera);
+    return true;
+  }
+
+  /** Gives up resolution, then shadow detail, when the machine cannot hold about 30 frames a second. */
+  private tune(ms: number): void {
+    if (this.low || document.hidden || ms > 400) return; // a long gap is a background tab, not a slow GPU
+    this.slow = this.slow * 0.97 + ms * 0.03;
+    if (this.slow < 36 || this.frameNo % 90 !== 0) return;
+    if (this.ratio > 1) this.ratio = 1;
+    else if (this.sun.shadow.mapSize.x > 1024) {
+      this.sun.shadow.mapSize.set(1024, 1024);
+      this.sun.shadow.map?.dispose();
+      this.sun.shadow.map = null;
+    } else if (this.ratio > 0.7) this.ratio = 0.7;
+    this.slow = 0;
+  }
+
+  /** Progress (0–1) of what a building is doing, or null when it has nothing to show. */
+  static work(b: Building): number | null {
+    const r = BUILDINGS[b.kind].recipe;
+    if (r && b.work > 0) return b.work / r.ticks;
+    if (b.kind === 'lab' && b.work > 0) return b.work / LAB_TICKS;
+    return null;
+  }
+}
+
+function disposeMesh(m: THREE.Mesh): void {
+  m.geometry.dispose();
+  (m.material as THREE.Material).dispose();
+}
+
+/** Small pictures of the buildings and robots for the HUD, as data URLs. One short-lived renderer draws them all. */
+export function thumbnails(): { buildings: Partial<Record<BuildingKind, string>>; robots: Partial<Record<RobotKind, string>> } {
+  const size = 112;
+  const r = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
+  r.setSize(size, size, false);
+  r.toneMapping = THREE.ACESFilmicToneMapping;
+  const scene = new THREE.Scene();
+  const key = new THREE.DirectionalLight('#fff1dd', 3.2);
+  key.position.set(-2, 4, 3);
+  scene.add(key, new THREE.HemisphereLight('#cfe6ff', '#6b4a3a', 1.9));
+  const cam = new THREE.PerspectiveCamera(26, 1, 0.1, 20);
+  const shot = (m: Model, radius: number, mid: number): string => {
+    const i = new Instance(m, false);
+    i.root.rotation.y = 0.6;
+    scene.add(i.root);
+    const d = radius * 4.6;
+    cam.position.set(0, mid + d * 0.5, d * 0.87);
+    cam.lookAt(0, mid, 0);
+    r.render(scene, cam);
+    scene.remove(i.root);
+    return r.domElement.toDataURL('image/png');
+  };
+  const out: ReturnType<typeof thumbnails> = { buildings: {}, robots: {} };
+  for (const k of BUILDABLE) { const m = buildingModel(k); out.buildings[k] = shot(m, 0.62, m.top * 0.36); }
+  for (const k of ['builder', 'miner', 'hauler'] as const) out.robots[k] = shot(robotModel(k), 0.37, 0.2);
+  r.dispose();
+  r.forceContextLoss();
+  return out;
+}

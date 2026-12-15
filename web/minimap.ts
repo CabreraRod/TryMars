@@ -6,7 +6,7 @@
 import { MAP_H, MAP_W, NEST_TERRITORY, TILE } from '../engine/constants.ts';
 import { levelOf, type Alien, type Game } from '../engine/game.ts';
 import type { HudHooks } from './alertsPanel.ts';
-import { LEVEL_COLORS, MAP_PX, type View } from './render.ts';
+import { LEVEL_COLORS, MAP_PX, type View } from './view.ts';
 
 /** CSS size of the minimap, pixels (before the UI-scale setting). */
 export const MINIMAP_SIZE = 144;
@@ -254,12 +254,20 @@ export class Minimap {
       }
     }
     // The camera's view.
-    const v = viewportRect(this.hooks.view, this.res);
+    const pts = this.hooks.footprint?.().map((p) => centiToMinimap(p.x, p.y, this.res));
+    c.beginPath();
+    if (pts?.length) {
+      for (const p of pts) c.lineTo(p.x, p.y);
+      c.closePath();
+    } else {
+      const v = viewportRect(this.hooks.view, this.res);
+      c.rect(v.x + 1, v.y + 1, v.w - 2, v.h - 2);
+    }
     c.strokeStyle = 'rgba(0,0,0,0.6)';
     c.lineWidth = 4;
-    c.strokeRect(v.x + 1, v.y + 1, v.w - 2, v.h - 2);
+    c.stroke();
     c.strokeStyle = '#fff';
     c.lineWidth = 2;
-    c.strokeRect(v.x + 1, v.y + 1, v.w - 2, v.h - 2);
+    c.stroke();
   }
 }

@@ -22,19 +22,26 @@ function browserChannel(): string {
 }
 const channel = browserChannel();
 
+/**
+ * The map needs WebGL 2. CI runners have no GPU, so Chrome must be allowed to render in
+ * software (the game then picks its light quality level). PW_SOFTWARE_GL=1 does the same locally.
+ */
+const launchOptions = { args: CI || process.env.PW_SOFTWARE_GL ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : [] };
+
 export default defineConfig({
   testDir: './e2e',
   fullyParallel: true,
   forbidOnly: CI,
   retries: CI ? 1 : 0,
   workers: CI ? 2 : undefined,
-  timeout: 30_000,
+  timeout: CI ? 60_000 : 30_000, // software rendering is slow
   expect: { timeout: 5_000 },
   reporter: [['list'], ['html', { open: 'never' }]],
   use: {
     baseURL: `http://localhost:${PORT}`,
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
+    launchOptions,
   },
   projects: [
     { name: 'desktop', use: { ...devices['Desktop Chrome'], channel, viewport: { width: 1440, height: 900 } } },
