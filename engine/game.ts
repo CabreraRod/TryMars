@@ -1,15 +1,16 @@
-﻿// The deterministic simulation. Pure TypeScript: no DOM, no Math.random, no
+// The deterministic simulation. Pure TypeScript: no DOM, no Math.random, no
 // floating-point state. The same seed and the same order log always produce
 // the same per-sol hashes.
 
 import {
   CHARGE_RESERVE,
   FACTORY_RESERVE,
-  ALIEN_RANGE,
-  ALIEN_SPEED,
+  ALIEN_KIND_SPECS,
   ARMED_DPS,
   ARMED_RANGE,
   BUILDINGS,
+  CAPACITOR_PCT,
+  COLLECT_KEEP_OUT,
   CREW_LANDING_TICK,
   CREW_MODULES,
   DUST_END,
@@ -27,27 +28,41 @@ import {
   HOST_KILL,
   HOST_MINE,
   HOST_NEAR,
+  HOST_NEST_DESTROYED,
+  HOST_NEST_HIT,
   JOB_CATEGORIES,
   KG_PER_UNIT,
   KIT_LANDER_J,
   KIT_PARTS,
   KIT_ROBOT_CHARGE,
+  LAB_POINTS,
+  LAB_SPECIMEN_CAP,
+  LAB_TICKS,
   MAP_H,
   MAP_W,
   MATERIALS,
   MINE_KG,
   MINE_TICKS,
+  NEST_ALERT_TICKS,
+  NEST_DEFENDERS,
+  NEST_DEFENDER_DMG,
+  NEST_DEFENDER_HP,
+  NEST_DEFEND_EVERY,
+  NEST_DEFEND_REACH,
   NEST_DETECT,
+  NEST_HIT_STEP,
   NEST_HP,
   NEST_TERRITORY,
   OBSERVER_EVERY,
   OBSERVER_JITTER,
   OBSERVER_WATCH,
   RAIDS,
+  RAID_MIX,
   RAID_FIRST_DELAY,
   RAID_REACH,
   RAID_STEP,
   RAID_WARNING,
+  RUNNER_HUNT,
   REPAIR_HP,
   REPAIR_TICKS,
   RESCUE_J,
@@ -67,19 +82,29 @@ import {
   ROBOT_NAMES,
   ROBOT_SPEED,
   SCOUT_RADIUS,
+  STORM_RAID_TICK,
   THREAT_LEVELS,
   THREAT_NAMES,
   TICKS_PER_SOL,
   TILE,
+  TRACKING_WARNING,
   TURRET_DPS,
   TURRET_FIRE_W,
   TURRET_RANGE,
+  UPGRADES,
   WAVES,
+  WAVE_MIX,
+  WEAK_POINTS_PCT,
+  WEAPONS_1_PCT,
+  WEAPONS_2_PCT,
+  WEAPONS_2_RANGE,
   joulesPerTick,
+  type AlienKind,
   type BuildingKind,
   type JobCategory,
   type Material,
   type RobotKind,
+  type Upgrade,
 } from './constants.ts';
 import { fnv1a } from './hash.ts';
 import { Ledger } from './ledger.ts';
@@ -117,7 +142,11 @@ export type Task =
   | { type: 'charge'; at: number }
   | { type: 'arm' }
   | { type: 'scout'; tx: number; ty: number }
-  | { type: 'return' };
+  | { type: 'return' }
+  /** Ordered: walk to a burrow and fire at it from ARMED_RANGE. */
+  | { type: 'attack'; nest: number }
+  /** Pick up a specimen lying on the ground and take it to a lab. */
+  | { type: 'collect'; drop: number; to: number; phase: 'pickup' | 'deliver' };
 
 export interface Robot {
   id: number;
@@ -133,6 +162,8 @@ export interface Robot {
   /** At a charger and drawing power this tick. */
   charging: boolean;
   firing: number;
+  /** Burrow being fired at (attack order), 0 = none. */
+  firingNest: number;
   /** Did something (moved, worked) this tick: draws active power. */
   active: boolean;
 }
@@ -142,10 +173,12 @@ export interface Robot {
  * from the territory edge and goes home; never attacks and is never shot at.
  * 'assault': the crew-arrival waves.
  */
-export type AlienRole = 'raid' | 'observer' | 'assault';
+export type AlienRole = 'raid' | 'observer' | 'assault' | 'defender';
 
 export interface Alien {
   id: number;
+  /** Creature kind (ALIEN_KIND_SPECS): speed, reach, armour, what it hunts. */
+  kind: AlienKind;
   x: number;
   y: number;
   hp: number;
@@ -165,6 +198,8 @@ export interface Alien {
   wy: number;
   /** Observer: seen by the colony (stood on an explored tile). */
   seen: boolean;
+  /** Hundredths of hp of damage carried over between hits (see damageTo). */
+  chip?: number;
 }
 
 /** An alien burrow. Hostility is 0..HOSTILITY_MAX; see updateHostility. */
@@ -181,6 +216,19 @@ export interface Nest {
   nextObserver: number;
   /** Hostility added by mining and kills since the last hostility update (blocks decay). */
   pressure: number;
+  /** Tick the burrow was last hit by the colony (0 = never). */
+  lastHit: number;
+  /** Earliest tick of its next group of defenders. */
+  nextDefence: number;
+  /** Damage taken not yet turned into hostility (see NEST_HIT_STEP). */
+  hitDamage: number;
+}
+
+/** A specimen lying where an alien fell; its ledger account is dropAcc(drop). */
+export interface Drop {
+  id: number;
+  x: number;
+  y: number;
 }
 
 export type MinerMode = 'auto' | 'ice' | 'regolith';
@@ -209,6 +257,9 @@ export interface State {
     repairs: number;
     observersSeen: number;
     raids: number;
+    /** Specimens analysed by labs. */
+    specimens: number;
+    nestsDestroyed: number;
   };
   /** Fog of war: 1 = explored, one entry per tile (ty * MAP_W + tx). */
   explored: number[];
@@ -219,6 +270,10 @@ export interface State {
   hostilityFloor: number;
   /** Indices into world.iceClusters of the deposits found so far. */
   iceFound: number[];
+  /** Specimens on the ground. */
+  drops: Drop[];
+  /** Research points not yet spent, and the upgrades researched (in order). */
+  research: { points: number; done: Upgrade[] };
   objectivesDone: string[];
   /** State hash at the end of each sol. */
   hashes: string[];
@@ -231,7 +286,13 @@ export type Order =
   | { type: 'priority'; category: JobCategory; value: number }
   | { type: 'minerMode'; mode: MinerMode }
   | { type: 'arm'; robotId: number }
-  | { type: 'queueRobot'; id: number; kind: RobotKind };
+  | { type: 'queueRobot'; id: number; kind: RobotKind }
+  /** An armed robot walks to a discovered burrow and fires at it until it collapses. */
+  | { type: 'attack'; robotId: number; nestId: number }
+  /** Cancels a robot's current job (an attack included) and sends it back to the lander. */
+  | { type: 'recall'; robotId: number }
+  /** Spends research points on an upgrade (needs a built lab). */
+  | { type: 'research'; upgrade: Upgrade };
 
 export interface LoggedOrder {
   tick: number;
@@ -280,6 +341,9 @@ export function bAcc(b: { id: number }): string {
 }
 export function rAcc(r: { id: number }): string {
   return 'r' + r.id;
+}
+export function dropAcc(d: { id: number }): string {
+  return 'd' + d.id;
 }
 
 export function buildingCenter(b: Building): { x: number; y: number } {
@@ -354,7 +418,7 @@ const SPECIALTY: Record<RobotKind, JobCategory[]> = {
  * Version of the simulation rules. Bump it whenever a change can alter the
  * outcome of an existing order log (balance, rules, RNG use); saves record it.
  */
-export const GAME_VERSION = '0.2.1';
+export const GAME_VERSION = '0.3.1';
 
 export class Game {
   state: State;
@@ -389,7 +453,7 @@ export class Game {
       outcome: null,
       outcomeReason: '',
       waveIndex: 0,
-      stats: { waterMade: 0, o2Made: 0, partsPrinted: 0, aliensKilled: 0, robotsBuilt: 0, repairs: 0, observersSeen: 0, raids: 0 },
+      stats: { waterMade: 0, o2Made: 0, partsPrinted: 0, aliensKilled: 0, robotsBuilt: 0, repairs: 0, observersSeen: 0, raids: 0, specimens: 0, nestsDestroyed: 0 },
       objectivesDone: [],
       hashes: [],
       explored: new Array<number>(MAP_W * MAP_H).fill(0),
@@ -397,6 +461,8 @@ export class Game {
       threat: 1,
       hostilityFloor: 0,
       iceFound: [],
+      drops: [],
+      research: { points: 0, done: [] },
     };
     this.setup();
   }
@@ -425,6 +491,9 @@ export class Game {
         nextRaid: 0,
         nextObserver: Math.floor(OBSERVER_EVERY / 2) + this.rng.int(OBSERVER_JITTER),
         pressure: 0,
+        lastHit: 0,
+        nextDefence: 0,
+        hitDamage: 0,
       });
     }
     this.reveal(c.x, c.y, REVEAL_LANDER);
@@ -456,7 +525,7 @@ export class Game {
   }
 
   private addRobot(kind: RobotKind, x: number, y: number): Robot {
-    const r: Robot = { id: this.state.nextId++, kind, x, y, hp: ROBOT_HP, armed: false, armPending: false, task: null, dead: false, charging: false, firing: 0, active: false };
+    const r: Robot = { id: this.state.nextId++, kind, x, y, hp: ROBOT_HP, armed: false, armPending: false, task: null, dead: false, charging: false, firing: 0, firingNest: 0, active: false };
     this.state.robots.push(r);
     return r;
   }
@@ -536,8 +605,55 @@ export class Game {
   }
   maxHostility(): number {
     let h = 0;
-    for (const n of this.state.nests) h = Math.max(h, n.hostility);
+    for (const n of this.state.nests) if (n.hp > 0) h = Math.max(h, n.hostility);
     return h;
+  }
+  /** Burrows still standing. */
+  liveNests(): Nest[] {
+    return this.state.nests.filter((n) => n.hp > 0);
+  }
+  /** True while the burrow has been hit within NEST_ALERT_TICKS. */
+  nestUnderAttack(n: Nest): boolean {
+    return n.hp > 0 && n.lastHit > 0 && this.state.tick - n.lastHit < NEST_ALERT_TICKS;
+  }
+  hasUpgrade(u: Upgrade): boolean {
+    return this.state.research.done.includes(u);
+  }
+  /** Why `u` cannot be researched now, or null if it can. */
+  canResearch(u: Upgrade): string | null {
+    const spec = UPGRADES[u];
+    if (!spec) return 'Unknown upgrade';
+    if (this.hasUpgrade(u)) return 'Already researched';
+    if (spec.requires && !this.hasUpgrade(spec.requires)) return `Needs ${UPGRADES[spec.requires].name} first`;
+    if (!this.state.buildings.some((b) => b.kind === 'lab' && b.built)) return 'Needs a research lab';
+    if (this.state.research.points < spec.cost) return `Needs ${spec.cost} research points`;
+    return null;
+  }
+  /** Damage per tick of one armed robot, after upgrades (before weak points). */
+  armedDps(): number {
+    const pct = this.hasUpgrade('weapons-2') ? WEAPONS_2_PCT : this.hasUpgrade('weapons-1') ? WEAPONS_1_PCT : 100;
+    return Math.floor((ARMED_DPS * pct) / 100);
+  }
+  /** Firing reach of armed robots, centi-tiles. */
+  armedRange(): number {
+    return ARMED_RANGE + (this.hasUpgrade('weapons-2') ? WEAPONS_2_RANGE : 0);
+  }
+  /** Extra draw of a turret while firing, W. */
+  turretFireW(): number {
+    return this.hasUpgrade('turret-capacitor') ? Math.floor((TURRET_FIRE_W * CAPACITOR_PCT) / 100) : TURRET_FIRE_W;
+  }
+  /** Ticks of warning before a raid leaves its burrow. */
+  raidWarning(): number {
+    return RAID_WARNING + (this.hasUpgrade('tracking') ? TRACKING_WARNING : 0);
+  }
+  /** Damage an alien actually takes from a hit of `base` hp: weak points, else its armour. */
+  damageTo(a: Alien, base: number): number {
+    // Percent modifiers on small integer hits would round away (3 x 125% = 3), so the
+    // hundredths left over from each hit are kept on the alien and paid out later.
+    const pct = this.hasUpgrade('weak-points') ? WEAK_POINTS_PCT : ALIEN_KIND_SPECS[a.kind].armour;
+    const total = base * pct + (a.chip ?? 0);
+    a.chip = total % 100;
+    return Math.floor(total / 100);
   }
   /**
    * The discovered burrow whose territory (or its margin of HOST_NEAR tiles)
@@ -548,7 +664,7 @@ export class Game {
     let best: { nest: Nest; inside: boolean } | null = null;
     let bd = Infinity;
     for (const n of this.state.nests) {
-      if (!n.discovered) continue;
+      if (!n.discovered || n.hp <= 0) continue; // a ruin has no territory
       const d = tileDist(tx, ty, n.tx, n.ty);
       if (d <= NEST_TERRITORY + HOST_NEAR && d < bd) {
         bd = d;
@@ -557,12 +673,12 @@ export class Game {
     }
     return best;
   }
-  /** Nearest discovered burrow to the lander, or undefined. */
+  /** Nearest discovered, standing burrow to the lander, or undefined. */
   nearestKnownNest(): Nest | undefined {
     let best: Nest | undefined;
     let bd = Infinity;
     for (const n of this.state.nests) {
-      if (!n.discovered) continue;
+      if (!n.discovered || n.hp <= 0) continue;
       const c = nestCenter(n);
       const d = dist2(c.x, c.y, LANDER_CX * TILE, LANDER_CY * TILE);
       if (d < bd) { bd = d; best = n; }
@@ -651,6 +767,35 @@ export class Game {
         if (b.queueKind === o.kind && b.queue < 5) b.queue++;
         return;
       }
+      case 'attack': {
+        const r = this.robot(o.robotId);
+        const n = this.nest(o.nestId);
+        if (!r) return;
+        if (!r.armed) return this.event('warn', 'Only a robot with a weapon module can attack a burrow.');
+        if (!n || !n.discovered || n.hp <= 0) return this.event('warn', 'No standing burrow there to attack.');
+        this.dropTask(r);
+        r.task = { type: 'attack', nest: n.id };
+        const c = nestCenter(n);
+        this.event('warn', `${ROBOT_NAMES[r.kind]} #${r.id} is moving to attack the ${compassDir(c.x, c.y)} burrow.`);
+        return;
+      }
+      case 'recall': {
+        const r = this.robot(o.robotId);
+        if (!r) return;
+        this.dropTask(r);
+        r.firingNest = 0;
+        r.task = { type: 'return' };
+        return;
+      }
+      case 'research': {
+        const why = this.canResearch(o.upgrade);
+        if (why) return this.event('warn', `${UPGRADES[o.upgrade]?.name ?? 'Research'}: ${why.toLowerCase()}.`);
+        const spec = UPGRADES[o.upgrade];
+        s.research.points -= spec.cost;
+        s.research.done.push(o.upgrade);
+        this.event('good', `Research complete: ${spec.name}. ${spec.help}`);
+        return;
+      }
     }
   }
 
@@ -733,6 +878,13 @@ export class Game {
       a.seen = true;
       s.stats.observersSeen++;
       this.event('warn', `Something is watching the colony from the ${compassDir(a.x, a.y)}.`);
+      // Tracking: the watcher's trail gives its burrow away.
+      const n = this.nest(a.nest);
+      if (n && !n.discovered && this.hasUpgrade('tracking')) {
+        n.discovered = true;
+        const c = nestCenter(n);
+        this.event('warn', `Tracking: the watcher's trail leads to a burrow to the ${compassDir(c.x, c.y)}.`);
+      }
     }
   }
 
@@ -804,6 +956,7 @@ export class Game {
     let best: Nest | undefined;
     let bd = Infinity;
     for (const n of this.state.nests) {
+      if (n.hp <= 0) continue;
       const c = nestCenter(n);
       const d = dist2(c.x, c.y, LANDER_CX * TILE, LANDER_CY * TILE);
       if (d < bd) { bd = d; best = n; }
@@ -845,6 +998,11 @@ export class Game {
   private updateHostility(): void {
     const s = this.state;
     for (const n of s.nests) {
+      if (n.hp <= 0) {
+        n.hostility = 0; // a ruin: no hostility, no pressure
+        n.pressure = 0;
+        continue;
+      }
       const p = this.buildingPressure(n);
       if (p > 0) n.hostility += p;
       else if (n.pressure === 0) n.hostility -= HOST_DECAY;
@@ -870,6 +1028,13 @@ export class Game {
     for (const n of s.nests) {
       if (n.hp <= 0) continue;
       const lvl = levelOf(n.hostility);
+      // A burrow under attack fights back, before and after the landing.
+      if (this.nestUnderAttack(n) && s.tick >= n.nextDefence) {
+        for (let i = 0; i < NEST_DEFENDERS; i++) this.spawnAlien(n, 'defender', lvl, NEST_DEFENDER_HP, NEST_DEFENDER_DMG, i % 2 === 0 ? 'crawler' : 'runner');
+        n.nextDefence = s.tick + NEST_DEFEND_EVERY;
+        const c = nestCenter(n);
+        this.event('bad', `The ${compassDir(c.x, c.y)} burrow is sending out ${NEST_DEFENDERS} defenders.`);
+      }
       if (s.crewLanded) {
         n.nextRaid = 0; // the arrival assault replaces the raids
         continue;
@@ -883,27 +1048,33 @@ export class Game {
         continue;
       }
       if (n.nextRaid === 0) n.nextRaid = s.tick + RAID_FIRST_DELAY + this.rng.int(RAIDS[0].jitter);
+      // The burrows use the storm's cover: a raid due after STORM_RAID_TICK is brought forward to it.
+      if (s.tick === STORM_RAID_TICK - this.raidWarning() - 1 && n.nextRaid > STORM_RAID_TICK) n.nextRaid = STORM_RAID_TICK;
       const c = nestCenter(n);
-      if (s.tick === n.nextRaid - RAID_WARNING) this.event('warn', `Movement detected near the ${compassDir(c.x, c.y)} burrow.`);
+      if (s.tick === n.nextRaid - this.raidWarning()) this.event('warn', `Movement detected near the ${compassDir(c.x, c.y)} burrow.`);
       if (s.tick < n.nextRaid) continue;
       const spec = RAIDS[lvl - 2];
+      const mix = RAID_MIX[lvl - 2];
       const lo = THREAT_LEVELS[lvl - 2];
       const count = spec.count + Math.floor((n.hostility - lo) / RAID_STEP);
-      for (let i = 0; i < count; i++) this.spawnAlien(n, 'raid', lvl, spec.hp, spec.dmg);
+      for (let i = 0; i < count; i++) this.spawnAlien(n, 'raid', lvl, spec.hp, spec.dmg, mix[i % mix.length]);
       s.stats.raids++;
       this.event('bad', `Alien raid: ${count} creatures leaving the ${compassDir(c.x, c.y)} burrow.`);
       n.nextRaid = s.tick + spec.cooldown + this.rng.int(spec.jitter);
     }
   }
 
-  private spawnAlien(n: Nest, role: Alien['role'], lvl: number, hp: number, dmg: number): Alien {
+  private spawnAlien(n: Nest, role: Alien['role'], lvl: number, hp: number, dmg: number, kind: AlienKind = 'crawler'): Alien {
     const c = nestCenter(n);
+    const k = ALIEN_KIND_SPECS[kind];
+    const life = Math.max(1, Math.floor((hp * k.hpPct) / 100));
     const a: Alien = {
       id: this.state.nextId++,
+      kind,
       x: c.x + this.rng.int(200) - 100,
       y: c.y + this.rng.int(200) - 100,
-      hp,
-      maxHp: hp,
+      hp: life,
+      maxHp: life,
       dmg,
       arrival: role === 'assault',
       target: null,
@@ -942,7 +1113,8 @@ export class Game {
       const nests = s.nests.filter((n) => n.hp > 0).sort((a, b) => b.hostility - a.hostility || a.id - b.id);
       if (!nests.length) continue;
       const total = Math.max(1, Math.floor((w.count * this.maxHostility()) / HOSTILITY_MAX));
-      for (let i = 0; i < total; i++) this.spawnAlien(nests[i % nests.length], 'assault', 4, w.hp, w.dmg);
+      const mix = WAVE_MIX[Math.min(s.waveIndex - 1, WAVE_MIX.length - 1)];
+      for (let i = 0; i < total; i++) this.spawnAlien(nests[i % nests.length], 'assault', 4, w.hp, w.dmg, mix[i % mix.length]);
       const dirs = nests.slice(0, Math.min(total, nests.length)).map((n) => compassDir(nestCenter(n).x, nestCenter(n).y));
       this.event('bad', `A large alien wave (${total}) is coming from the ${dirs.join(' and ')} burrow${dirs.length > 1 ? 's' : ''}!`);
     }
@@ -952,6 +1124,7 @@ export class Game {
     const s = this.state;
     if (a.hp <= 0) return; // killed this tick: cleanup counts it
     if (a.role === 'observer') return this.observerStep(a);
+    const k = ALIEN_KIND_SPECS[a.kind];
     let pos = this.targetPos(a);
     if (!pos || (s.tick + a.id) % 25 === 0) {
       this.retarget(a);
@@ -959,28 +1132,28 @@ export class Game {
     }
     if (!pos) {
       // Nothing worth attacking within reach: go home.
-      if (moveToward(a, a.wx, a.wy, ALIEN_SPEED)) {
+      if (moveToward(a, a.wx, a.wy, k.speed)) {
         a.hp = 0;
         a.timer = -1; // went home (not a kill)
       }
       return;
     }
     const d2 = dist2(a.x, a.y, pos.x, pos.y);
-    if (d2 > ALIEN_RANGE * ALIEN_RANGE) {
-      moveToward(a, pos.x, pos.y, ALIEN_SPEED);
+    if (d2 > k.range * k.range) {
+      moveToward(a, pos.x, pos.y, k.speed);
       return;
     }
     if (a.target!.k === 'b') {
       const b = this.building(a.target!.id);
-      if (b) b.hp -= a.dmg;
+      if (b) b.hp -= Math.max(1, Math.floor((a.dmg * k.bldPct) / 100));
     } else {
       const r = this.robot(a.target!.id);
-      if (r) r.hp -= a.dmg;
+      if (r) r.hp -= Math.max(1, Math.floor((a.dmg * k.dmgPct) / 100));
     }
   }
 
   private observerStep(a: Alien): void {
-    if (!moveToward(a, a.wx, a.wy, ALIEN_SPEED)) return;
+    if (!moveToward(a, a.wx, a.wy, ALIEN_KIND_SPECS[a.kind].speed)) return;
     if (a.timer > 0) {
       a.timer--;
       if (a.timer === 0) {
@@ -1015,7 +1188,8 @@ export class Game {
   private retarget(a: Alien): void {
     const n = this.nest(a.nest);
     const home = n ? nestCenter(n) : { x: a.x, y: a.y };
-    const leash = a.role === 'raid' && a.lvl <= 2 ? (NEST_TERRITORY + RAID_REACH) * TILE : 0;
+    const leash =
+      a.role === 'defender' ? NEST_DEFEND_REACH * TILE : a.role === 'raid' && a.lvl <= 2 ? (NEST_TERRITORY + RAID_REACH) * TILE : 0;
     const inReach = (x: number, y: number) => !leash || dist2(x, y, home.x, home.y) <= leash * leash;
     let best: Alien['target'] = null;
     let bestScore = Infinity;
@@ -1038,23 +1212,30 @@ export class Game {
       if (score < bestScore) { bestScore = score; best = { k: 'b', id: b.id }; }
     }
     for (const r of this.state.robots) {
+      if (a.kind === 'spitter') break; // spitters only attack buildings
       if (!inReach(r.x, r.y)) continue;
       let d = dist2(a.x, a.y, r.x, r.y);
-      // Level-2 raids hunt the miners digging in their ground.
-      if (leash && r.kind === 'miner') d = Math.floor((d * 3) / 10);
+      // Defenders go for the robots attacking their burrow; runners hunt robots
+      // within RUNNER_HUNT; level-2 raids hunt the miners digging in their ground.
+      if (a.role === 'defender') d = Math.floor((d * 2) / 10);
+      else if (a.kind === 'runner' && d < RUNNER_HUNT * RUNNER_HUNT) d = Math.floor((d * 2) / 10);
+      else if (leash && r.kind === 'miner') d = Math.floor((d * 3) / 10);
       else if (d >= 300 * 300) continue;
       if (d < bestScore) { bestScore = d; best = { k: 'r', id: r.id }; }
     }
     a.target = best;
   }
 
+  /** Target priority for turrets and armed robots: the nearest alien in range, ties to the lowest id. */
   private nearestAlien(x: number, y: number, range: number): Alien | undefined {
     let best: Alien | undefined;
     let bd = range * range;
     for (const a of this.state.aliens) {
-      if (a.role === 'observer') continue; // watchers are left alone
+      if (a.role === 'observer' || a.hp <= 0) continue; // watchers are left alone
       const d = dist2(x, y, a.x, a.y);
-      if (d <= bd) { bd = d; best = a; }
+      if (d > bd || (best && d === bd && a.id > best.id)) continue;
+      bd = d;
+      best = a;
     }
     return best;
   }
@@ -1067,11 +1248,21 @@ export class Game {
       const a = this.nearestAlien(c.x, c.y, TURRET_RANGE);
       if (a) b.firing = a.id;
     }
+    const range = this.armedRange();
     for (const r of this.state.robots) {
       r.firing = 0;
+      r.firingNest = 0;
       if (!r.armed || r.dead) continue;
-      const a = this.nearestAlien(r.x, r.y, ARMED_RANGE);
-      if (a) r.firing = a.id;
+      const a = this.nearestAlien(r.x, r.y, range);
+      if (a) {
+        r.firing = a.id; // creatures first, also on the way to a burrow
+        continue;
+      }
+      if (r.task?.type !== 'attack') continue;
+      const n = this.nest(r.task.nest);
+      if (!n || n.hp <= 0) continue;
+      const c = nestCenter(n);
+      if (dist2(r.x, r.y, c.x, c.y) <= range * range) r.firingNest = n.id;
     }
   }
 
@@ -1080,13 +1271,44 @@ export class Game {
     for (const b of s.buildings) {
       if (!b.firing || !b.powered) continue;
       const a = s.aliens.find((x) => x.id === b.firing);
-      if (a) a.hp -= TURRET_DPS;
+      if (a) a.hp -= this.damageTo(a, TURRET_DPS);
     }
+    const dps = this.armedDps();
     for (const r of s.robots) {
-      if (!r.firing || r.dead) continue;
-      const a = s.aliens.find((x) => x.id === r.firing);
-      if (a) a.hp -= ARMED_DPS;
+      if (r.dead) continue;
+      if (r.firing) {
+        const a = s.aliens.find((x) => x.id === r.firing);
+        if (a) a.hp -= this.damageTo(a, dps);
+      } else if (r.firingNest) {
+        const n = this.nest(r.firingNest);
+        if (n && n.hp > 0) this.hitNest(n, dps);
+      }
     }
+  }
+
+  /** The colony damages a burrow: it grows angrier, sends defenders (nestActivity), and may collapse. */
+  private hitNest(n: Nest, dmg: number): void {
+    const s = this.state;
+    n.hp = Math.max(0, n.hp - dmg);
+    n.lastHit = s.tick;
+    n.hitDamage += dmg;
+    while (n.hitDamage >= NEST_HIT_STEP) {
+      n.hitDamage -= NEST_HIT_STEP;
+      this.addHostility(n, HOST_NEST_HIT);
+    }
+    if (n.hp > 0) return;
+    // Destroyed: a ruin. No more raids, watchers or territory; every other burrow is enraged.
+    n.hostility = 0;
+    n.pressure = 0;
+    n.nextRaid = 0;
+    n.hitDamage = 0;
+    s.stats.nestsDestroyed++;
+    const c = nestCenter(n);
+    this.event('good', `The ${compassDir(c.x, c.y)} burrow has collapsed. Nothing more will come out of it.`);
+    const others = s.nests.filter((o) => o.hp > 0);
+    for (const o of others) this.addHostility(o, HOST_NEST_DESTROYED);
+    // Neutral wording: the count would give away burrows the colony has not found.
+    if (others.length) this.event('bad', `The ground trembles: the aliens felt the loss. Hostility surges by ${HOST_NEST_DESTROYED}.`);
   }
 
   private cleanup(): void {
@@ -1095,7 +1317,11 @@ export class Game {
       if (a.hp > 0 || a.timer === -1) continue;
       s.stats.aliensKilled++;
       const n = this.nest(a.nest);
-      if (n) this.addHostility(n, HOST_KILL);
+      if (n && n.hp > 0) this.addHostility(n, HOST_KILL);
+      // It leaves a specimen where it fell (from the 'alien' source account).
+      const d: Drop = { id: s.nextId++, x: a.x, y: a.y };
+      s.drops.push(d);
+      this.ledger.post('specimen', 'alien', dropAcc(d), 1);
     }
     s.aliens = s.aliens.filter((a) => a.hp > 0);
 
@@ -1184,7 +1410,7 @@ export class Game {
     }
     for (const b of s.buildings) {
       if (b.kind === 'turret' && b.built && b.enabled)
-        demands.push({ amount: joulesPerTick(BUILDINGS.turret.power + (b.firing ? TURRET_FIRE_W : 0)), to: 'used', reserve: 0, b });
+        demands.push({ amount: joulesPerTick(BUILDINGS.turret.power + (b.firing ? this.turretFireW() : 0)), to: 'used', reserve: 0, b });
     }
     for (const r of s.robots) {
       if (!r.charging || r.task?.type !== 'charge') continue;
@@ -1200,6 +1426,8 @@ export class Game {
     for (const b of s.buildings) {
       if (BUILDINGS[b.kind].recipe && b.built && b.enabled && this.canWork(b))
         demands.push({ amount: joulesPerTick(BUILDINGS[b.kind].power), to: 'used', reserve: FACTORY_RESERVE, b });
+      else if (b.kind === 'lab' && b.built && b.enabled && (b.work > 0 || this.stock(b, 'specimen') >= 1))
+        demands.push({ amount: joulesPerTick(BUILDINGS.lab.power), to: 'used', reserve: FACTORY_RESERVE, b });
     }
 
     let demandJ = 0;
@@ -1274,6 +1502,16 @@ export class Game {
           s.stats.o2Made += rec.outputs.o2 ?? 0;
           s.stats.partsPrinted += rec.outputs.parts ?? 0;
         }
+      } else if (b.kind === 'lab') {
+        // Analysis: the specimen's mass goes to the 'analysed' sink; the result is research points (state, not a material).
+        b.work++;
+        if (b.work >= LAB_TICKS) {
+          b.work = 0;
+          this.ledger.post('specimen', bAcc(b), 'analysed', 1);
+          s.research.points += LAB_POINTS;
+          s.stats.specimens++;
+          if (s.stats.specimens === 1) this.event('good', `First alien specimen analysed: +${LAB_POINTS} research points. Spend them in the colony panel.`);
+        }
       } else if (b.kind === 'robotbay') {
         b.work++;
         if (b.work >= ROBOT_BAY_TICKS) {
@@ -1297,7 +1535,7 @@ export class Game {
     for (const r of this.state.robots) {
       if (r.dead) continue;
       let w = r.active ? ROBOT_ACTIVE_W : ROBOT_IDLE_W;
-      if (r.firing) w += ROBOT_ARMED_FIRE_W;
+      if (r.firing || r.firingNest) w += ROBOT_ARMED_FIRE_W;
       const need = joulesPerTick(w);
       const has = this.battery(r);
       if (has >= need) {
@@ -1308,6 +1546,7 @@ export class Game {
       r.dead = true;
       r.charging = false;
       r.firing = 0;
+      r.firingNest = 0;
       this.event('warn', `${ROBOT_NAMES[r.kind]} #${r.id} ran out of battery and stopped. Another robot must bring it a charge.`);
     }
   }
@@ -1320,11 +1559,19 @@ export class Game {
   private robotStep(r: Robot): void {
     r.active = false;
     if (r.dead) return;
-    if (r.firing) {
+    // Critically low while besieging a burrow: break off and go charge, or the robot
+    // drains to zero in front of the burrow and every rescue walks into the defenders.
+    if (r.firingNest && r.task?.type === 'attack' && this.batteryPct(r) < ROBOT_LOW / 2) {
+      r.firingNest = 0;
+      this.event('warn', `${ROBOT_NAMES[r.kind]} #${r.id} broke off its attack to recharge.`);
+      this.dropTask(r);
+    }
+    if (r.firing || r.firingNest) {
       r.active = true;
       return; // stand and fight
     }
     if (r.task && r.task.type !== 'charge' && r.task.type !== 'rescue' && this.batteryPct(r) < ROBOT_LOW / 2 && !this.carrying(r)) {
+      if (r.task.type === 'attack') this.event('warn', `${ROBOT_NAMES[r.kind]} #${r.id} broke off its attack to recharge.`);
       this.dropTask(r); // critically low: drop the job and go charge
     }
     if (!r.task) r.task = this.chooseTask(r);
@@ -1399,6 +1646,11 @@ export class Game {
     if (c === 'mine') return this.mineJob(r);
     if (c === 'scout') return this.scoutJob(r);
     if (c === 'haul') {
+      // Specimens first, but one collector at a time so life-support hauling goes on.
+      if (!this.reservedBy((t) => t.type === 'collect')) {
+        const t = this.collectJob(r);
+        if (t) return t;
+      }
       const jobs = this.haulJobs().filter(
         (j) => !this.reservedBy((t) => t.type === 'haul' && t.from === j.from && t.material === j.material),
       );
@@ -1406,6 +1658,35 @@ export class Game {
       if (j) return { type: 'haul', from: j.from, to: j.to, material: j.material, phase: 'pickup' };
     }
     return null;
+  }
+
+  /** A lab that still wants specimens (counting those on their way), or undefined. */
+  private labWanting(): Building | undefined {
+    for (const b of this.state.buildings) {
+      if (b.kind !== 'lab' || !b.built) continue;
+      let coming = 0;
+      for (const x of this.state.robots) if (x.task?.type === 'collect' && x.task.to === b.id) coming++;
+      if (this.stock(b, 'specimen') + coming < LAB_SPECIMEN_CAP) return b;
+    }
+    return undefined;
+  }
+
+  /** Fetch the nearest specimen on the ground (not right next to a standing burrow) for a lab. */
+  private collectJob(r: Robot): Task | null {
+    const s = this.state;
+    if (!s.drops.length) return null;
+    const lab = this.labWanting();
+    if (!lab) return null;
+    const keepOut = COLLECT_KEEP_OUT * TILE;
+    const free = s.drops.filter((d) => {
+      for (const n of s.nests) {
+        const c = nestCenter(n);
+        if (n.hp > 0 && dist2(d.x, d.y, c.x, c.y) < keepOut * keepOut) return false;
+      }
+      return !this.reservedBy((t) => t.type === 'collect' && t.drop === d.id);
+    });
+    const d = this.nearest(r, free, (x) => x);
+    return d ? { type: 'collect', drop: d.id, to: lab.id, phase: 'pickup' } : null;
   }
 
   private mineJob(r: Robot): Task | null {
@@ -1484,6 +1765,8 @@ export class Game {
       if (d !== l) jobs.push({ from: l.id, to: d.id, material: 'water' });
     }
     if (this.stock(l, 'o2') >= 8 && hab && habO2 < HABITAT_O2_KG + 20) jobs.push({ from: l.id, to: hab.id, material: 'o2' });
+    const lab = built.find((b) => b.kind === 'lab' && this.stock(b, 'specimen') < LAB_SPECIMEN_CAP);
+    if (this.stock(l, 'specimen') >= 1 && lab) jobs.push({ from: l.id, to: lab.id, material: 'specimen' });
     return jobs;
   }
 
@@ -1624,6 +1907,36 @@ export class Game {
         r.active = true;
         if (!moveToward(r, t.tx * TILE + TILE / 2, t.ty * TILE + TILE / 2, ROBOT_SPEED)) return;
         if (this.reveal(r.x, r.y, REVEAL_ROBOT) > 0) this.checkDiscoveries();
+        return this.dropTask(r);
+      }
+      case 'attack': {
+        const n = this.nest(t.nest);
+        if (!n || n.hp <= 0) return this.dropTask(r);
+        const c = nestCenter(n);
+        const reach = this.armedRange() - 40;
+        if (dist2(r.x, r.y, c.x, c.y) <= reach * reach) return; // in range: chooseTargets opens fire
+        r.active = true;
+        moveToward(r, c.x, c.y, ROBOT_SPEED);
+        return;
+      }
+      case 'collect': {
+        if (t.phase === 'pickup') {
+          const d = this.state.drops.find((x) => x.id === t.drop);
+          if (!d) return this.dropTask(r);
+          r.active = true;
+          if (!moveToward(r, d.x, d.y, ROBOT_SPEED)) return;
+          L.post('specimen', dropAcc(d), rAcc(r), L.get(dropAcc(d), 'specimen'));
+          this.state.drops = this.state.drops.filter((x) => x !== d);
+          t.phase = 'deliver';
+          return;
+        }
+        const lab = this.building(t.to);
+        if (!lab) {
+          r.task = { type: 'return' };
+          return;
+        }
+        if (!this.goTo(r, lab)) return;
+        L.post('specimen', rAcc(r), bAcc(lab), L.get(rAcc(r), 'specimen'));
         return this.dropTask(r);
       }
       case 'haul': {

@@ -23,6 +23,12 @@ export const HABITAT_O2_KG = 400;
 export const DUST_START = 6 * TICKS_PER_SOL;
 export const DUST_END = 7 * TICKS_PER_SOL + 600;
 export const DUST_FACTOR = 200;
+/**
+ * The burrows use the storm's cover: every burrow at threat level 2 or more
+ * whose next raid is due later raids at this tick instead (the storm's last
+ * night, when an unprepared colony's batteries are flat).
+ */
+export const STORM_RAID_TICK = DUST_END - 100;
 
 /** Energy delivered in one tick by a load or source of `watts`. */
 export function joulesPerTick(watts: number): number {
@@ -31,8 +37,8 @@ export function joulesPerTick(watts: number): number {
 
 export const MJ = 1_000_000;
 
-export type Material = 'ice' | 'water' | 'o2' | 'h2' | 'regolith' | 'parts' | 'module' | 'J';
-export const MATERIALS: Material[] = ['ice', 'water', 'o2', 'h2', 'regolith', 'parts', 'module', 'J'];
+export type Material = 'ice' | 'water' | 'o2' | 'h2' | 'regolith' | 'parts' | 'module' | 'specimen' | 'J';
+export const MATERIALS: Material[] = ['ice', 'water', 'o2', 'h2', 'regolith', 'parts', 'module', 'specimen', 'J'];
 /** Mass of one unit of each material, kg. Energy has no mass. */
 export const KG_PER_UNIT: Record<Material, number> = {
   ice: 1,
@@ -42,6 +48,8 @@ export const KG_PER_UNIT: Record<Material, number> = {
   regolith: 1,
   parts: 5,
   module: 10,
+  /** Remains of a killed alien, carried to a research lab. */
+  specimen: 2,
   J: 0,
 };
 
@@ -55,7 +63,8 @@ export type BuildingKind =
   | 'printer'
   | 'turret'
   | 'habitat'
-  | 'robotbay';
+  | 'robotbay'
+  | 'lab';
 
 export interface BuildingSpec {
   name: string;
@@ -140,9 +149,18 @@ export const BUILDINGS: Record<BuildingKind, BuildingSpec> = {
   },
   turret: { name: 'Laser turret', parts: 8, buildTicks: 50, hp: 200, power: 300, key: '8', help: 'Steady beam, 7-tile range. 0.3 kW idle, 2.5 kW firing.' },
   robotbay: { name: 'Robot bay', parts: 12, buildTicks: 80, hp: 150, power: 3000, key: '9', help: 'Assembles a new robot from 15 parts.' },
+  lab: {
+    name: 'Research lab',
+    parts: 12,
+    buildTicks: 80,
+    hp: 120,
+    power: 2000,
+    key: '0',
+    help: 'Analyses alien specimens (haulers bring them from where aliens fall) into research points for upgrades.',
+  },
 };
 
-export const BUILDABLE: BuildingKind[] = ['solar', 'battery', 'pad', 'waterplant', 'printer', 'electrolyzer', 'habitat', 'turret', 'robotbay'];
+export const BUILDABLE: BuildingKind[] = ['solar', 'battery', 'pad', 'waterplant', 'printer', 'electrolyzer', 'habitat', 'turret', 'robotbay', 'lab'];
 
 export const TURRET_FIRE_W = 2500;
 export const TURRET_RANGE = 7 * TILE;
@@ -287,3 +305,104 @@ export const RAID_REACH = 3;
 
 export type JobCategory = 'build' | 'repair' | 'mine' | 'haul' | 'scout';
 export const JOB_CATEGORIES: JobCategory[] = ['build', 'repair', 'mine', 'haul', 'scout'];
+
+// ---------- creatures ----------
+
+/**
+ * Alien kinds. Percentages scale the hp and damage of the raid or wave spec
+ * that sent the creature (integers, floored, at least 1).
+ * - crawler: the baseline.
+ * - runner: fast and frail; hunts robots.
+ * - brute: slow, tough, smashes buildings; armoured (takes `armour`% damage) unless 'weak-points' is researched.
+ * - spitter: attacks buildings from `range` (2.5 tiles), out of reach of melee.
+ */
+export type AlienKind = 'crawler' | 'runner' | 'brute' | 'spitter';
+export const ALIEN_KINDS: AlienKind[] = ['crawler', 'runner', 'brute', 'spitter'];
+export interface AlienKindSpec {
+  name: string;
+  hpPct: number;
+  /** Damage per tick to robots, % of the spec. */
+  dmgPct: number;
+  /** Damage per tick to buildings, % of the spec. */
+  bldPct: number;
+  /** Centi-tiles per tick. */
+  speed: number;
+  /** Attack reach, centi-tiles. */
+  range: number;
+  /** Share (%) of incoming damage it takes. */
+  armour: number;
+}
+export const ALIEN_KIND_SPECS: Record<AlienKind, AlienKindSpec> = {
+  crawler: { name: 'Crawler', hpPct: 100, dmgPct: 100, bldPct: 100, speed: ALIEN_SPEED, range: ALIEN_RANGE, armour: 100 },
+  runner: { name: 'Runner', hpPct: 60, dmgPct: 100, bldPct: 50, speed: 50, range: 110, armour: 100 },
+  brute: { name: 'Brute', hpPct: 250, dmgPct: 150, bldPct: 250, speed: 18, range: 120, armour: 50 },
+  spitter: { name: 'Spitter', hpPct: 70, dmgPct: 100, bldPct: 100, speed: 26, range: 250, armour: 100 },
+};
+/** Runners prefer robots within this distance, centi-tiles. */
+export const RUNNER_HUNT = 8 * TILE;
+/**
+ * Composition of a group by threat level (index 0 = level 2): creature i of a
+ * group is MIX[i % MIX.length]. Deterministic, no RNG.
+ */
+export const RAID_MIX: AlienKind[][] = [
+  ['crawler'],
+  ['crawler', 'runner', 'crawler', 'spitter'],
+  ['crawler', 'runner', 'brute', 'crawler', 'spitter'],
+];
+/** Composition of the two crew-arrival waves. */
+export const WAVE_MIX: AlienKind[][] = [
+  ['crawler', 'runner', 'crawler', 'spitter'],
+  ['crawler', 'brute', 'runner', 'crawler', 'spitter'],
+];
+
+// ---------- attacking burrows ----------
+
+/** A burrow that took damage within this many ticks counts as under attack. */
+export const NEST_ALERT_TICKS = 60;
+/** While under attack, a burrow sends this many defenders every NEST_DEFEND_EVERY ticks. */
+export const NEST_DEFENDERS = 2;
+export const NEST_DEFEND_EVERY = 150;
+export const NEST_DEFENDER_HP = 50;
+export const NEST_DEFENDER_DMG = 3;
+/** Defenders do not chase further than this from their burrow, tiles. */
+export const NEST_DEFEND_REACH = NEST_TERRITORY + 2;
+/** Each NEST_HIT_STEP hp of damage raises the burrow's own hostility by HOST_NEST_HIT. */
+export const NEST_HIT_STEP = 50;
+export const HOST_NEST_HIT = 20;
+/** Destroying a burrow raises every other burrow's hostility by this. */
+export const HOST_NEST_DESTROYED = 250;
+
+// ---------- research ----------
+
+/** Research points from one analysed specimen, and lab ticks per specimen. */
+export const LAB_POINTS = 10;
+export const LAB_TICKS = 60;
+/** Robots do not fetch specimens lying within this many tiles of a standing burrow. */
+export const COLLECT_KEEP_OUT = 4;
+/** The lab stops asking for specimens above this many. */
+export const LAB_SPECIMEN_CAP = 6;
+
+export type Upgrade = 'weapons-1' | 'weapons-2' | 'turret-capacitor' | 'weak-points' | 'tracking';
+export interface UpgradeSpec {
+  name: string;
+  cost: number;
+  /** Must be researched first. */
+  requires?: Upgrade;
+  help: string;
+}
+export const UPGRADES: Record<Upgrade, UpgradeSpec> = {
+  'weapons-1': { name: 'Weapons I', cost: 30, help: 'Armed robots deal 50% more damage.' },
+  'weapons-2': { name: 'Weapons II', cost: 60, requires: 'weapons-1', help: 'Armed robots deal double damage and reach one tile further.' },
+  'turret-capacitor': { name: 'Turret capacitors', cost: 40, help: 'Turrets draw 30% less power while firing.' },
+  'weak-points': { name: 'Weak points', cost: 40, help: 'All damage to aliens +25%; brutes lose their armour.' },
+  tracking: { name: 'Tracking', cost: 20, help: 'Raid warnings come 300 ticks earlier, and a watcher you see gives away its burrow.' },
+};
+/** Display and validation order. */
+export const UPGRADE_ORDER: Upgrade[] = ['weapons-1', 'weapons-2', 'turret-capacitor', 'weak-points', 'tracking'];
+/** Upgrade effects, all integer percentages. */
+export const WEAPONS_1_PCT = 150;
+export const WEAPONS_2_PCT = 200;
+export const WEAPONS_2_RANGE = TILE;
+export const CAPACITOR_PCT = 70;
+export const WEAK_POINTS_PCT = 125;
+export const TRACKING_WARNING = 300;

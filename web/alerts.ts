@@ -1,3 +1,4 @@
+import { TILE } from '../engine/constants.ts';
 // Threat alerts: watches the event log for raids and waves.
 
 import { nestCenter, type Game, type GameEvent } from '../engine/game.ts';
@@ -39,9 +40,10 @@ export class ThreatWatch {
  * detected" warning names), or null.
  */
 export function alienCentroid(g: Game): { x: number; y: number } | null {
-  const a = g.state.aliens.filter((e) => e.role !== 'observer');
+  // Only what the colony can see: aliens on explored ground, burrows already discovered.
+  const a = g.state.aliens.filter((e) => e.role !== 'observer' && g.isExplored(Math.floor(e.x / TILE), Math.floor(e.y / TILE)));
   if (!a.length) {
-    const next = g.state.nests.filter((n) => n.nextRaid > 0).sort((p, q) => p.nextRaid - q.nextRaid || p.id - q.id)[0];
+    const next = g.state.nests.filter((n) => n.nextRaid > 0 && n.discovered).sort((p, q) => p.nextRaid - q.nextRaid || p.id - q.id)[0];
     return next ? nestCenter(next) : null;
   }
   let x = 0;

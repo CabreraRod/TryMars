@@ -10,24 +10,33 @@ import {
   HABITAT_WATER_KG,
   HOSTILITY_MAX,
   JOB_CATEGORIES,
+  LAB_POINTS,
+  LAB_TICKS,
   MAP_H,
   MAP_W,
   MJ,
+  NEST_HP,
   ROBOT_BATTERY,
   ROBOT_BAY_PARTS,
   ROBOT_NAMES,
   TICKS_PER_SOL,
+  TILE,
+  UPGRADES,
+  UPGRADE_ORDER,
   type BuildingKind,
   type JobCategory,
   type Material,
   type RobotKind,
+  type Upgrade,
 } from '../engine/constants.ts';
-import { Game, buildingCenter, inDustStorm, sunFactor, threatName, timeOfDay, type Building, type GameEvent, type Robot } from '../engine/game.ts';
+import { Game, buildingCenter, compassDir, inDustStorm, nestCenter, sunFactor, threatName, timeOfDay, type Building, type GameEvent, type Robot } from '../engine/game.ts';
 import { currentObjective, operations } from '../engine/objectives.ts';
 import { DesyncError, SaveFormatError, SaveVersionError, loadGameFromText, saveGame, serializeSave } from '../engine/persist.ts';
 import { ThreatWatch, alienCentroid } from './alerts.ts';
+import { AlertsPanel } from './alertsPanel.ts';
 import { MATERIAL_NAMES, esc, taskText, unit } from './format.ts';
 import { Fx } from './fx.ts';
+import { Minimap } from './minimap.ts';
 import { LEVEL_COLORS, MAP_PX, PX, clampCamera, render, type View } from './render.ts';
 import { PICK_R, tooltipHtml } from './tooltip.ts';
 
@@ -60,6 +69,11 @@ function centreOn(x: number, y: number) {
 const canvas = document.getElementById('map') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
 const $ = (id: string) => document.getElementById(id)!;
+
+// Map overlays (alerts column, minimap): they read the game and move the camera or the selection only.
+const hud = { game: () => game, view, centreOn, select: (sel: View['selected']) => { view.selected = sel; renderPanels(); } };
+const alertsPanel = new AlertsPanel($('mapwrap'), canvas, hud);
+const minimap = new Minimap($('mapwrap'), canvas, hud);
 
 function seedFromUrl(): number {
   const p = new URLSearchParams(location.search).get('seed');
@@ -263,7 +277,7 @@ function renderBuild() {
 }
 
 function inventory(acc: (m: Material) => number): string {
-  const rows = (['parts', 'ice', 'water', 'o2', 'h2', 'regolith', 'module'] as Material[])
+  const rows = (['parts', 'ice', 'water', 'o2', 'h2', 'regolith', 'module', 'specimen'] as Material[])
     .filter((m) => acc(m) > 0)
     .map((m) => `<span>${MATERIAL_NAMES[m]}</span><span>${acc(m)}${unit(m)}</span>`);
   return rows.length ? `<div class="kv">${rows.join('')}</div>` : '<div class="muted">Empty</div>';
@@ -273,7 +287,7 @@ function renderSelection() {
   const sel = view.selected;
   const el = $('selection');
   if (!sel) {
-    setHtml(el, `<h3>Selection</h3><div class="muted">Click a building or robot. Keys: <kbd>1</kbd>–<kbd>9</kbd> build, <kbd>Space</kbd> pause, <kbd>Tab</kbd> next robot, <kbd>F</kbd> focus selection, <kbd>Home</kbd> lander.</div>`);
+    setHtml(el, `<h3>Selection</h3><div class="muted">Click a building or robot. Keys: <kbd>1</kbd>–<kbd>9</kbd>, <kbd>0</kbd> build, <kbd>Space</kbd> pause, <kbd>Tab</kbd> next robot, <kbd>F</kbd> focus selection, <kbd>Home</kbd> lander.</div>`);
     return;
   }
   if (sel.k === 'b') {
@@ -290,6 +304,10 @@ function renderSelection() {
       if (sp.power) html += `<div class="row"><span class="label">Power</span><span class="val">${b.enabled ? (b.powered ? 'On' : 'Waiting for power or input') : 'Switched off'}</span></div>`;
       if (sp.storage) html += `<div class="row"><span class="label">Stored</span>${pctBar(game.stock(b, 'J') / sp.storage)}<span class="val">${mj(game.stock(b, 'J'))}</span></div>`;
       if (sp.recipe) html += `<div class="row"><span class="label">Batch</span>${pctBar(b.work / sp.recipe.ticks)}</div>`;
+      if (b.kind === 'lab') {
+        html += `<div class="row"><span class="label">Analysis</span>${pctBar(b.work / LAB_TICKS)}<span class="val">${LAB_POINTS} pts / specimen</span></div>`;
+        html += `<div class="muted">Research points: <b>${game.state.research.points}</b>. Spend them in the Research section of the colony panel.</div>`;
+      }
       html += inventory((m) => (m === 'J' ? 0 : game.stock(b, m)));
       if (b.kind === 'robotbay') {
         html += `<div class="row"><span class="label">Queue</span><span class="val">${b.queue} × ${ROBOT_NAMES[b.queueKind]} · parts ${game.stock(b, 'parts')}/${ROBOT_BAY_PARTS}</span></div>`;
@@ -313,7 +331,49 @@ function renderSelection() {
   if (c) html += `<div class="row"><span class="label">Carrying</span><span class="val">${c.q}${unit(c.m)} ${MATERIAL_NAMES[c.m].toLowerCase()}</span></div>`;
   html += `<div class="muted">Specialty: ${r.kind === 'builder' ? 'building and repair (2× faster), scouting when idle' : r.kind === 'miner' ? 'mining (2× yield)' : 'hauling (2× load)'}. Robots help with other jobs by priority.</div>`;
   if (!r.armed) html += `<div class="actions"><button data-act="arm" data-id="${r.id}" ${modules < 1 || r.armPending ? 'disabled' : ''}>Fit weapon module (${modules} available)</button></div>`;
+  else html += attackControls(r);
   setHtml(el, html);
+}
+
+/** Attack / Recall for an armed robot: one button per discovered, standing burrow, nearest first. */
+function attackControls(r: Robot): string {
+  const nests = game.state.nests
+    .filter((n) => n.discovered && n.hp > 0)
+    .map((n) => ({ n, c: nestCenter(n) }))
+    .map((o) => ({ ...o, d: Math.round(Math.hypot(o.c.x - r.x, o.c.y - r.y) / TILE) }))
+    .sort((a, b) => a.d - b.d || a.n.id - b.n.id);
+  const attacking = r.task?.type === 'attack' ? r.task.nest : 0;
+  let html = '<h3 style="margin-top:10px">Attack a burrow</h3>';
+  if (!nests.length) html += '<div class="muted">No standing burrow known. Scouts find them.</div>';
+  else {
+    html += '<div class="muted">The robot walks to the burrow and fires from 4 tiles. The burrow sends defenders, its hostility climbs, and destroying it enrages every other burrow.</div><div class="actions">';
+    html += nests.map(({ n, c, d }) => {
+      const on = attacking === n.id;
+      return `<button data-act="attack" data-id="${r.id}" data-n="${n.id}" class="${on ? 'on' : ''}" ${on ? 'disabled' : ''}>${on ? 'Attacking' : 'Attack'} ${compassDir(c.x, c.y)} burrow · ${d} tiles · ${n.hp}/${NEST_HP} HP</button>`;
+    }).join('');
+    html += '</div>';
+  }
+  html += `<div class="actions"><button data-act="recall" data-id="${r.id}" ${r.task?.type === 'return' ? 'disabled' : ''}>Recall to the lander</button></div>`;
+  return html;
+}
+
+/** Research section of the colony panel: points, and each upgrade with cost and status. */
+function renderResearch() {
+  let el = document.getElementById('colony-research');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'colony-research';
+    $('colony').appendChild(el);
+  }
+  const s = game.state;
+  const rows = UPGRADE_ORDER.map((u: Upgrade) => {
+    const sp = UPGRADES[u];
+    const done = game.hasUpgrade(u);
+    const why = game.canResearch(u);
+    const status = done ? '✓ done' : why ?? 'ready';
+    return `<div class="row research"><button data-act="research" data-u="${u}" ${done || why ? 'disabled' : ''} title="${esc(sp.help)}">${done ? '✓ ' : ''}${esc(sp.name)} · ${sp.cost}</button><span class="val muted">${esc(done ? sp.help : status)}</span></div>`;
+  }).join('');
+  setHtml(el, `<h3 style="margin-top:10px">Research <span class="muted">· ${s.research.points} points · ${s.stats.specimens} specimens analysed · ${s.drops.length} on the ground</span></h3>${rows}`);
 }
 
 function renderColony() {
@@ -335,6 +395,7 @@ function renderColony() {
     <div class="kv"><span>Lander</span><span>${l ? (['parts', 'ice', 'water', 'o2', 'regolith', 'module'] as Material[]).map((m) => `${MATERIAL_NAMES[m].toLowerCase()} ${game.stock(l, m)}${unit(m)}`).join(' · ') : 'destroyed'}</span>
     <span>Habitat</span><span>${hab.built ? `water ${hab.water}/${HABITAT_WATER_KG} kg · oxygen ${hab.o2}/${HABITAT_O2_KG} kg · ${hab.powered ? 'powered' : 'no power'}` : 'not built'}</span>
     <span>Killed</span><span>${s.stats.aliensKilled} aliens</span></div>`);
+  renderResearch();
 }
 
 function renderRobots() {
@@ -567,6 +628,9 @@ document.addEventListener('click', (ev) => {
     case 'toggle': game.order({ type: 'toggle', id }); break;
     case 'queue': game.order({ type: 'queueRobot', id, kind: d.k as RobotKind }); break;
     case 'arm': game.order({ type: 'arm', robotId: id }); break;
+    case 'attack': game.order({ type: 'attack', robotId: id, nestId: Number(d.n) }); break;
+    case 'recall': game.order({ type: 'recall', robotId: id }); break;
+    case 'research': game.order({ type: 'research', upgrade: d.u as Upgrade }); break;
     case 'pri': game.order({ type: 'priority', category: d.c as JobCategory, value: Number(d.v) }); break;
     case 'miner': game.order({ type: 'minerMode', mode: d.v as 'auto' | 'ice' | 'regolith' }); break;
     case 'selrobot': view.selected = { k: 'r', id }; break;
@@ -582,7 +646,7 @@ document.addEventListener('click', (ev) => {
     default: return;
   }
   // Orders apply on the next tick; step once when paused so the change shows.
-  if (speed === 0 && ['toggle', 'queue', 'arm', 'pri', 'miner', 'cancel'].includes(d.act!)) stepGame();
+  if (speed === 0 && ['toggle', 'queue', 'arm', 'attack', 'recall', 'research', 'pri', 'miner', 'cancel'].includes(d.act!)) stepGame();
   renderPanels();
 });
 
@@ -642,6 +706,8 @@ document.addEventListener('keydown', (ev) => {
     return;
   }
   else if (ev.key === ' ') { speed = speed === 0 ? 1 : 0; ev.preventDefault(); }
+  else if (ev.key === 'm' || ev.key === 'M') { minimap.toggle(); return; }
+  else if (ev.key === '.') { alertsPanel.jumpToMostSevere(); return; }
   else if (ev.key === 'Escape') { view.placing = null; view.selected = null; }
   else if (ev.key === '+' || ev.key === '=') speed = Math.min(4, speed === 0 ? 1 : speed * 2);
   else if (ev.key === '-') speed = speed <= 1 ? 0 : speed / 2;
@@ -678,6 +744,8 @@ function frame(now: number) {
   }
   fx.update(game, now);
   render(ctx, game, view, fx, now);
+  alertsPanel.update(now);
+  minimap.update(now);
   panelTimer += dt;
   if (panelTimer > 200 && !pressingControl) { panelTimer = 0; renderPanels(); }
   requestAnimationFrame(frame);
