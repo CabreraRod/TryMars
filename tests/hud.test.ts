@@ -108,7 +108,7 @@ describe('alert derivation', () => {
     const l = g.lander()!;
     const alien: Alien = {
       id: 9999, x: l.tx * TILE + 150, y: l.ty * TILE + 150, hp: 10, maxHp: 10, dmg: 1, arrival: false, target: null,
-      role: 'raid', nest: g.state.nests[0].id, lvl: 2, timer: 0, wx: 0, wy: 0, seen: false,
+      kind: 'crawler', role: 'raid', nest: g.state.nests[0].id, lvl: 2, timer: 0, wx: 0, wy: 0, seen: false,
     };
     g.state.aliens.push(alien);
     expect(find(g, 'aliensInside')?.title).toBe('Aliens in the colony: 1');
@@ -176,7 +176,7 @@ describe('minimap mapping', () => {
     for (let i = 0; i < MAP_W * MAP_H && !hidden; i++) if (!g.state.explored[i]) hidden = { tx: i % MAP_W, ty: Math.floor(i / MAP_W) };
     const l = g.lander()!;
     const mk = (id: number, x: number, y: number): Alien => ({
-      id, x, y, hp: 10, maxHp: 10, dmg: 1, arrival: false, target: null, role: 'raid', nest: 0, lvl: 2, timer: 0, wx: 0, wy: 0, seen: false,
+      id, x, y, hp: 10, maxHp: 10, dmg: 1, arrival: false, target: null, kind: 'crawler', role: 'raid', nest: 0, lvl: 2, timer: 0, wx: 0, wy: 0, seen: false,
     });
     g.state.aliens.push(mk(1, hidden!.tx * TILE + 50, hidden!.ty * TILE + 50), mk(2, l.tx * TILE + 50, l.ty * TILE + 50));
     expect(visibleAliens(g).map((a) => a.id)).toEqual([2]);
