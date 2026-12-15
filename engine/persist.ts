@@ -10,7 +10,7 @@
 //
 // Pure engine code: no DOM, no Date, no Math.random.
 
-import { BUILDINGS, JOB_CATEGORIES, TICKS_PER_SOL, type BuildingKind, type JobCategory, type RobotKind } from './constants.ts';
+import { BUILDINGS, JOB_CATEGORIES, TICKS_PER_SOL, UPGRADE_ORDER, type BuildingKind, type JobCategory, type RobotKind, type Upgrade } from './constants.ts';
 import { GAME_VERSION, Game, type LoggedOrder, type MinerMode, type Order } from './game.ts';
 
 export const SAVE_FORMAT = 'mars-colony-save';
@@ -288,6 +288,7 @@ const BUILDING_KINDS = new Set(Object.keys(BUILDINGS));
 const ROBOT_KINDS = new Set<RobotKind>(['builder', 'miner', 'hauler']);
 const MINER_MODES = new Set<MinerMode>(['auto', 'ice', 'regolith']);
 const JOBS = new Set<JobCategory>(JOB_CATEGORIES);
+const UPGRADE_IDS = new Set<Upgrade>(UPGRADE_ORDER);
 
 function isObject(x: unknown): x is Record<string, unknown> {
   return typeof x === 'object' && x !== null && !Array.isArray(x);
@@ -335,6 +336,16 @@ function validateOrder(o: unknown, where: string): Order {
       int('id');
       if (!ROBOT_KINDS.has(o.kind as RobotKind)) fail(`${where}.kind ${JSON.stringify(o.kind)} is not a robot kind.`);
       return { type: 'queueRobot', id: o.id as number, kind: o.kind as RobotKind };
+    case 'attack':
+      int('robotId');
+      int('nestId');
+      return { type: 'attack', robotId: o.robotId as number, nestId: o.nestId as number };
+    case 'recall':
+      int('robotId');
+      return { type: 'recall', robotId: o.robotId as number };
+    case 'research':
+      if (!UPGRADE_IDS.has(o.upgrade as Upgrade)) fail(`${where}.upgrade ${JSON.stringify(o.upgrade)} is not an upgrade.`);
+      return { type: 'research', upgrade: o.upgrade as Upgrade };
     default:
       return fail(`${where}.type ${JSON.stringify(o.type)} is not an order type.`);
   }
