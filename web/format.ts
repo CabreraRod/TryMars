@@ -5,7 +5,7 @@ import type { Game, Robot, Task } from '../engine/game.ts';
 
 export const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
-export const MATERIAL_NAMES: Record<Material, string> = { ice: 'Ice', water: 'Water', o2: 'Oxygen', h2: 'Hydrogen', regolith: 'Regolith', parts: 'Parts', module: 'Weapon modules', specimen: 'Specimens', J: 'Energy' };
+export const MATERIAL_NAMES: Record<Material, string> = { ice: 'Ice', water: 'Water', o2: 'Oxygen', h2: 'Hydrogen', regolith: 'Regolith', parts: 'Parts', module: 'Weapon modules', specimen: 'Specimens', co2: 'CO2', ch4: 'Methane', food: 'Food', J: 'Energy' };
 export const unit = (m: Material) => (m === 'parts' || m === 'module' || m === 'specimen' ? '' : ' kg');
 
 export function taskText(g: Game, r: Robot): string {
