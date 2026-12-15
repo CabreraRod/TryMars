@@ -62,11 +62,16 @@ describe('simulation', () => {
     expect(a.state.hashes[0]).not.toBe(b.state.hashes[0]);
   });
 
-  it('can be won by a careful scripted player', () => {
+  it('a careful scripted player completes Act 1 (seed 1) and can win the whole campaign (seed 3)', () => {
     const g = new Game(1);
-    playScripted(g);
-    expect(g.state.outcome).toBe('won');
+    playScripted(g, 12_000);
     expect(g.state.crewLanded).toBe(true);
+    expect(g.state.act).toBe(2);
+    expect(g.state.outcome).toBeNull();
+    const w = new Game(3);
+    playScripted(w);
+    expect(w.state.outcome).toBe('won');
+    expect(w.state.ship2Landed).toBe(true);
   });
 
   it('is lost when nothing is built before the crew lands', () => {

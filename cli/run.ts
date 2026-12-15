@@ -1,6 +1,10 @@
-// Headless runner: plays the scripted colony for one or more seeds and prints
-// the outcome, key stocks and the per-sol hashes.
+// Headless runner: plays the scripted colony (Act 1 and Act 2) for one or more
+// seeds and prints the outcome, key stocks and the per-sol hashes.
 // Usage: npm run sim -- [seed] [count]
+//
+// Two summary lines, both parsed by cli/check-balance.ts:
+//   act1 N/M  matches that completed Act 1 (beat the crew assault)
+//   won N/M   matches won outright (Act 2 complete)
 
 import { TICKS_PER_SOL } from '../engine/constants.ts';
 import { Game } from '../engine/game.ts';
@@ -10,6 +14,7 @@ import { playScripted } from './plan.ts';
 const seed = Number(process.argv[2] ?? 1);
 const count = Number(process.argv[3] ?? 1);
 let wins = 0;
+let act1 = 0;
 for (let s = seed; s < seed + count; s++) {
   const g = new Game(s);
   const t0 = Date.now();
@@ -18,9 +23,13 @@ for (let s = seed; s < seed + count; s++) {
   const audit = g.ledger.audit();
   const h = g.habitatStatus();
   if (g.state.outcome === 'won') wins++;
+  if (g.state.act >= 2) act1++;
+  const st = g.state;
   console.log(
-    `seed ${s}: ${g.state.outcome ?? 'running'} at sol ${(g.state.tick / TICKS_PER_SOL).toFixed(2)} ` +
-      `| habitat water ${h.water} o2 ${h.o2} | robots ${g.state.robots.length} | killed ${g.state.stats.aliensKilled} ` +
+    `seed ${s}: ${st.outcome ?? 'running'} at sol ${(st.tick / TICKS_PER_SOL).toFixed(2)} ` +
+      `| act 1 ${st.act >= 2 ? `done sol ${(st.act2Tick / TICKS_PER_SOL).toFixed(2)}` : 'failed'} ` +
+      `| colonists ${st.crew.colonists} (${st.crew.deaths} died) | depots ch4 ${g.stockOf('fueldepot', 'ch4')} o2 ${g.stockOf('fueldepot', 'o2')} ` +
+      `| habitat water ${h.water} o2 ${h.o2} | robots ${st.robots.length} | killed ${st.stats.aliensKilled} ` +
       `| ledger ${audit.length === 0 ? 'closed' : audit.join('; ')} | ${ms} ms`,
   );
   if (count === 1) {
@@ -30,5 +39,6 @@ for (let s = seed; s < seed + count; s++) {
     for (const e of g.log.filter((e) => e.kind !== 'info').slice(-25)) console.log(`  [${(e.tick / TICKS_PER_SOL).toFixed(2)}] ${e.text}`);
   }
 }
-// Always printed (also for count 1): cli/check-balance.ts parses it.
+// Always printed (also for count 1): cli/check-balance.ts parses them.
+console.log(`act1 ${act1}/${count}`);
 console.log(`won ${wins}/${count}`);

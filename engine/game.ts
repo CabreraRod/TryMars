@@ -3,7 +3,34 @@
 // the same per-sol hashes.
 
 import {
+  ACT2_PARTS,
+  ALL_WAVES,
+  ARMORY_MODULE_STOCK,
+  ARMORY_PARTS_KEEP,
   CHARGE_RESERVE,
+  CO2_CAPTURE_CAP,
+  CO2_CAPTURE_KG,
+  CO2_CAPTURE_TICKS,
+  CREW2_COLONISTS,
+  CREW2_FOOD_KG,
+  CREW2_MODULES,
+  CREW2_PARTS,
+  CREW2_TICK,
+  CREW_COLONISTS,
+  CREW_FOOD,
+  CREW_FOOD_KG,
+  CREW_HEALTH_AFTER_DEATH,
+  CREW_HEALTH_GAIN,
+  CREW_HEALTH_LOSS,
+  CREW_O2,
+  CREW_WATER,
+  DEPOT_CAPACITY_KG,
+  HABITAT_CAPACITY,
+  HABITAT_FOOD_TARGET,
+  HABITAT_KEEP_KG,
+  LIFE_PERIOD,
+  RESERVE_CH4_KG,
+  RESERVE_O2_KG,
   FACTORY_RESERVE,
   ALIEN_KIND_SPECS,
   ARMED_DPS,
@@ -25,6 +52,8 @@ import {
   HOST_CREW,
   HOST_CREW_FLOOR,
   HOST_DECAY,
+  HOST_EXPANSION,
+  HOST_EXPANSION_FREE,
   HOST_KILL,
   HOST_MINE,
   HOST_NEAR,
@@ -245,6 +274,14 @@ export interface State {
   priorities: Record<JobCategory, number>;
   minerMode: MinerMode;
   crewLanded: boolean;
+  /** Act 1: build the colony and survive the crew assault. Act 2: arrival and growth (second ship). */
+  act: 1 | 2;
+  /** Tick Act 2 began (0 while in Act 1). */
+  act2Tick: number;
+  /** The colonists (counted, not simulated one by one); health is a percentage shared by all. */
+  crew: { colonists: number; health: number; deaths: number };
+  /** The second ship has landed (Act 2). */
+  ship2Landed: boolean;
   outcome: 'won' | 'lost' | null;
   outcomeReason: string;
   waveIndex: number;
@@ -260,6 +297,11 @@ export interface State {
     /** Specimens analysed by labs. */
     specimens: number;
     nestsDestroyed: number;
+    /** Act 2 production, kg (modules: count). */
+    co2Captured: number;
+    ch4Made: number;
+    foodMade: number;
+    modulesMade: number;
   };
   /** Fog of war: 1 = explored, one entry per tile (ty * MAP_W + tx). */
   explored: number[];
@@ -418,7 +460,7 @@ const SPECIALTY: Record<RobotKind, JobCategory[]> = {
  * Version of the simulation rules. Bump it whenever a change can alter the
  * outcome of an existing order log (balance, rules, RNG use); saves record it.
  */
-export const GAME_VERSION = '0.3.1';
+export const GAME_VERSION = '0.4.0';
 
 export class Game {
   state: State;
@@ -450,10 +492,14 @@ export class Game {
       priorities: { build: 3, repair: 4, mine: 3, haul: 3, scout: 2 },
       minerMode: 'auto',
       crewLanded: false,
+      act: 1,
+      act2Tick: 0,
+      crew: { colonists: 0, health: 100, deaths: 0 },
+      ship2Landed: false,
       outcome: null,
       outcomeReason: '',
       waveIndex: 0,
-      stats: { waterMade: 0, o2Made: 0, partsPrinted: 0, aliensKilled: 0, robotsBuilt: 0, repairs: 0, observersSeen: 0, raids: 0, specimens: 0, nestsDestroyed: 0 },
+      stats: { waterMade: 0, o2Made: 0, partsPrinted: 0, aliensKilled: 0, robotsBuilt: 0, repairs: 0, observersSeen: 0, raids: 0, specimens: 0, nestsDestroyed: 0, co2Captured: 0, ch4Made: 0, foodMade: 0, modulesMade: 0 },
       objectivesDone: [],
       hashes: [],
       explored: new Array<number>(MAP_W * MAP_H).fill(0),
@@ -560,11 +606,16 @@ export class Game {
   }
   carrying(r: Robot): { m: Material; q: number } | null {
     for (const m of MATERIALS) {
-      if (m === 'J' || m === 'module') continue;
-      const q = this.ledger.get(rAcc(r), m);
+      if (m === 'J') continue;
+      const q = this.cargo(r, m);
       if (q > 0) return { m, q };
     }
     return null;
+  }
+  /** What a robot carries of `m`: everything it holds, less the weapon module fitted to an armed robot. */
+  cargo(r: Robot, m: Material): number {
+    const q = this.ledger.get(rAcc(r), m);
+    return m === 'module' && r.armed ? Math.max(0, q - 1) : q;
   }
   isIce(tx: number, ty: number): boolean {
     return this.world.ice[ty * MAP_W + tx] === 1;
@@ -691,6 +742,7 @@ export class Game {
     if (this.occupied(tx, ty)) return 'Tile already in use';
     if (this.state.nests.some((n) => Math.abs(n.tx - tx) <= 1 && Math.abs(n.ty - ty) <= 1)) return 'Too close to an alien burrow';
     if (kind === 'lander') return 'Cannot build a lander';
+    if ((BUILDINGS[kind].act ?? 1) > this.state.act) return 'Available in Act 2, once the crew assault is beaten';
     return null;
   }
   habitatStatus(): { built: boolean; powered: boolean; water: number; o2: number; ok: boolean } {
@@ -699,6 +751,59 @@ export class Game {
     const water = this.stock(h, 'water');
     const o2 = this.stock(h, 'o2');
     return { built: true, powered: h.powered, water, o2, ok: h.powered && water >= HABITAT_WATER_KG && o2 >= HABITAT_O2_KG };
+  }
+  /** Every built habitat, in id order (the first one is where haulers deliver life support). */
+  habitats(): Building[] {
+    return this.state.buildings.filter((b) => b.kind === 'habitat' && b.built);
+  }
+  /** Colonists the built habitats can hold. */
+  habitatCapacity(): number {
+    return this.habitats().length * HABITAT_CAPACITY;
+  }
+  /** Total of `m` held by every built building of `kind`. */
+  stockOf(kind: BuildingKind, m: Material): number {
+    let q = 0;
+    for (const b of this.state.buildings) if (b.kind === kind && b.built) q += this.stock(b, m);
+    return q;
+  }
+  /** Room left in a fuel depot, kg (methane and oxygen share the tanks). */
+  depotRoom(b: Building): number {
+    return Math.max(0, DEPOT_CAPACITY_KG - this.stock(b, 'ch4') * KG_PER_UNIT.ch4 - this.stock(b, 'o2') * KG_PER_UNIT.o2);
+  }
+  /**
+   * Kilograms of `m` (methane or oxygen) depot `b` takes now: its free room,
+   * less the room the depots keep for the other propellant until its reserve
+   * is met. With too little capacity for both reserves, each propellant is
+   * guaranteed its share of the tanks (in proportion to the reserves), so
+   * oxygen cannot crowd out methane or the reverse.
+   */
+  depotAccepts(b: Building, m: Material): number {
+    if (m !== 'ch4' && m !== 'o2') return 0;
+    const other: Material = m === 'ch4' ? 'o2' : 'ch4';
+    const reserve = other === 'ch4' ? RESERVE_CH4_KG : RESERVE_O2_KG;
+    let cap = 0;
+    let room = 0;
+    for (const d of this.state.buildings) {
+      if (d.kind !== 'fueldepot' || !d.built) continue;
+      cap += DEPOT_CAPACITY_KG;
+      room += this.depotRoom(d);
+    }
+    const share = Math.floor((cap * reserve) / (RESERVE_CH4_KG + RESERVE_O2_KG));
+    const keep = Math.max(0, Math.min(reserve, share) - this.stockOf('fueldepot', other) * KG_PER_UNIT[other]);
+    return Math.max(0, Math.min(this.depotRoom(b), room - keep));
+  }
+  /** What the second ship needs when it lands, and what the colony has. */
+  ship2Status(): { room: number; need: number; ch4: number; o2: number; ok: boolean } {
+    const need = this.state.crew.colonists + CREW2_COLONISTS;
+    const room = this.habitatCapacity();
+    const ch4 = this.stockOf('fueldepot', 'ch4');
+    const o2 = this.stockOf('fueldepot', 'o2');
+    return { room, need, ch4, o2, ok: room >= need && ch4 >= RESERVE_CH4_KG && o2 >= RESERVE_O2_KG };
+  }
+  /** Food, water and oxygen the colonists use per LIFE_PERIOD right now. */
+  crewNeeds(): { o2: number; water: number; food: number } {
+    const n = this.state.crew.colonists;
+    return { o2: n * CREW_O2, water: n * CREW_WATER, food: n * CREW_FOOD };
   }
   sol(): number {
     return Math.floor(this.state.tick / TICKS_PER_SOL);
@@ -820,11 +925,13 @@ export class Game {
     for (const r of s.robots) this.robotStep(r);
     this.dispatchPower();
     this.runFactories();
+    this.lifeSupport();
     this.combat();
     this.drainRobots();
     for (const a of s.aliens) this.alienStep(a);
     this.cleanup();
     this.checkCrew();
+    this.checkShip2();
     this.checkOutcome();
     latchObjectives(this);
 
@@ -964,11 +1071,18 @@ export class Game {
     return best;
   }
 
-  /** Hostility floor for a burrow now: slow baseline growth over time, or the crew-landing floor. */
+  /** Hostility floor for a burrow now: slow baseline growth over time, or the crew-landing floor (raised by expansion in Act 2). */
   hostilityFloorOf(n: Nest): number {
     const base = Math.floor((this.state.tick * HOST_BASE_PER_SOL) / TICKS_PER_SOL);
     const time = n === this.primaryNest() ? base : Math.floor(base / 2);
-    return Math.min(HOSTILITY_MAX, Math.max(time, this.state.hostilityFloor));
+    return Math.min(HOSTILITY_MAX, Math.max(time, this.state.hostilityFloor + this.expansionHostility()));
+  }
+  /** Act 2: extra hostility floor from the colony's size (HOST_EXPANSION per built building beyond HOST_EXPANSION_FREE). */
+  expansionHostility(): number {
+    if (this.state.act < 2) return 0;
+    let built = 0;
+    for (const b of this.state.buildings) if (b.built) built++;
+    return Math.max(0, built - HOST_EXPANSION_FREE) * HOST_EXPANSION;
   }
 
   /** Hostility pressure per period from the colony's built buildings near burrow `n`. */
@@ -1035,8 +1149,8 @@ export class Game {
         const c = nestCenter(n);
         this.event('bad', `The ${compassDir(c.x, c.y)} burrow is sending out ${NEST_DEFENDERS} defenders.`);
       }
-      if (s.crewLanded) {
-        n.nextRaid = 0; // the arrival assault replaces the raids
+      if (s.crewLanded && (s.act === 1 || s.tick >= CREW2_TICK)) {
+        n.nextRaid = 0; // the arrival assaults replace the raids; between them (Act 2) the raids resume
         continue;
       }
       if (lvl <= 2 && s.tick >= n.nextObserver) {
@@ -1108,8 +1222,11 @@ export class Game {
   /** The crew-arrival assault: spawned at the burrows, scaled by the angriest burrow's hostility. */
   private spawnWaves(): void {
     const s = this.state;
-    while (s.waveIndex < WAVES.length && WAVES[s.waveIndex].tick === s.tick) {
-      const w = WAVES[s.waveIndex++];
+    // `<=` rather than `===`: a wave whose tick has passed (a late second landing) still comes.
+    while (s.waveIndex < ALL_WAVES.length && ALL_WAVES[s.waveIndex].tick <= s.tick) {
+      // The second arrival's waves only come if the second ship has landed.
+      if (s.waveIndex >= WAVES.length && !s.ship2Landed) return;
+      const w = ALL_WAVES[s.waveIndex++];
       const nests = s.nests.filter((n) => n.hp > 0).sort((a, b) => b.hostility - a.hostility || a.id - b.id);
       if (!nests.length) continue;
       const total = Math.max(1, Math.floor((w.count * this.maxHostility()) / HOSTILITY_MAX));
@@ -1359,27 +1476,145 @@ export class Game {
       return;
     }
     s.crewLanded = true;
+    s.crew.colonists = CREW_COLONISTS;
+    s.crew.health = 100;
     const l = this.lander();
     if (l) this.ledger.post('module', 'earth', bAcc(l), CREW_MODULES);
-    this.event('good', `The crew has landed! They brought ${CREW_MODULES} weapon modules: select a robot and fit one.`);
+    const hab = this.habitat();
+    if (hab) this.ledger.post('food', 'earth', bAcc(hab), CREW_FOOD_KG);
+    this.event('good', `The crew has landed! ${CREW_COLONISTS} colonists moved into the habitat with ${CREW_FOOD_KG} kg of food. They brought ${CREW_MODULES} weapon modules: select a robot and fit one.`);
     // Humans change everything: every burrow is roused, and stays at level 3 or more.
     s.hostilityFloor = HOST_CREW_FLOOR;
     for (const n of s.nests) n.hostility = Math.max(HOST_CREW_FLOOR, Math.min(HOSTILITY_MAX, n.hostility + HOST_CREW));
     this.event('bad', 'Every burrow felt the landing. The aliens are gathering to drive the humans out: an assault is coming.');
   }
 
+  /**
+   * The second ship, one tick before CREW2_TICK (like the first landing): it
+   * needs room for everyone and the propellant reserve in the depots, which it
+   * loads for its return flight. Its landing rouses the burrows again.
+   */
+  private checkShip2(): void {
+    const s = this.state;
+    // `>=`: should Act 2 ever begin after the ship is due, it is checked at once instead of never.
+    if (s.tick < CREW2_TICK - 1 || s.act !== 2 || s.ship2Landed) return;
+    const st = this.ship2Status();
+    if (!st.ok) {
+      const missing: string[] = [];
+      if (st.room < st.need) missing.push(`habitat room for ${st.room} of ${st.need} colonists`);
+      if (st.ch4 < RESERVE_CH4_KG) missing.push(`methane ${st.ch4}/${RESERVE_CH4_KG} kg`);
+      if (st.o2 < RESERVE_O2_KG) missing.push(`oxygen ${st.o2}/${RESERVE_O2_KG} kg in the depots`);
+      s.outcome = 'lost';
+      s.outcomeReason = `The second ship could not land (${missing.join(', ')}). It turned back to Earth.`;
+      this.event('bad', s.outcomeReason);
+      return;
+    }
+    s.ship2Landed = true;
+    // The ship loads its return propellant from the depots, in id order.
+    let ch4 = RESERVE_CH4_KG;
+    let o2 = RESERVE_O2_KG;
+    for (const d of s.buildings) {
+      if (d.kind !== 'fueldepot' || !d.built) continue;
+      const a = Math.min(ch4, this.stock(d, 'ch4'));
+      const b = Math.min(o2, this.stock(d, 'o2'));
+      this.ledger.post('ch4', bAcc(d), 'ship', a);
+      this.ledger.post('o2', bAcc(d), 'ship', b);
+      ch4 -= a;
+      o2 -= b;
+    }
+    s.crew.colonists += CREW2_COLONISTS;
+    const l = this.lander();
+    if (l) {
+      this.ledger.post('parts', 'earth', bAcc(l), CREW2_PARTS);
+      this.ledger.post('module', 'earth', bAcc(l), CREW2_MODULES);
+    }
+    const hab = this.habitat();
+    if (hab) this.ledger.post('food', 'earth', bAcc(hab), CREW2_FOOD_KG);
+    this.event('good', `The second ship has landed: ${CREW2_COLONISTS} more colonists, ${CREW2_FOOD_KG} kg of food, ${CREW2_PARTS} parts and ${CREW2_MODULES} weapon modules. It loaded the propellant reserve for its return.`);
+    for (const n of s.nests) if (n.hp > 0) n.hostility = Math.max(s.hostilityFloor, Math.min(HOSTILITY_MAX, n.hostility + HOST_CREW));
+    this.event('bad', 'The burrows felt the second landing. Another assault is coming.');
+  }
+
+  /**
+   * Life support, every LIFE_PERIOD ticks once the crew has landed: the
+   * colonists use oxygen, water and food from the habitats (in id order).
+   * A period with any shortfall, no powered habitat or too little room
+   * costs health; at zero health a colonist dies.
+   */
+  private lifeSupport(): void {
+    const s = this.state;
+    const c = s.crew;
+    if (!s.crewLanded || c.colonists <= 0 || s.tick % LIFE_PERIOD !== 0) return;
+    const habs = this.habitats();
+    const need = this.crewNeeds();
+    const short: string[] = [];
+    for (const m of ['o2', 'water', 'food'] as const) {
+      let left = need[m];
+      for (const h of habs) {
+        const q = Math.min(left, this.stock(h, m));
+        this.ledger.post(m, bAcc(h), 'metabolised', q);
+        left -= q;
+      }
+      if (left > 0) short.push(m === 'o2' ? 'oxygen' : m);
+    }
+    if (!habs.some((h) => h.powered)) short.push('power');
+    if (habs.length * HABITAT_CAPACITY < c.colonists) short.push('room');
+    if (!short.length) {
+      c.health = Math.min(100, c.health + CREW_HEALTH_GAIN);
+      return;
+    }
+    c.health = Math.max(0, c.health - CREW_HEALTH_LOSS);
+    if (c.health > 0) {
+      this.event('warn', `The colonists are suffering (no ${short.join(', no ')}): health ${c.health}%.`);
+      return;
+    }
+    c.colonists--;
+    c.deaths++;
+    c.health = CREW_HEALTH_AFTER_DEATH;
+    this.event('bad', `A colonist has died (no ${short.join(', no ')}). ${c.colonists} left.`);
+  }
+
+  /** Act 1 has been completed: Act 2 begins, with the cargo the crew brought. */
+  private startAct2(): void {
+    const s = this.state;
+    s.act = 2;
+    s.act2Tick = s.tick;
+    const l = this.lander();
+    if (l) this.ledger.post('parts', 'earth', bAcc(l), ACT2_PARTS);
+    // The burrows regroup after the assault: each falls back to its floor (expansion and kills raise it again).
+    for (const n of s.nests) {
+      if (n.hp <= 0) continue;
+      n.hostility = this.hostilityFloorOf(n);
+      n.pressure = 0;
+    }
+    this.event('good', 'The crew is safe and the arrival assault is beaten. Act 1 complete!');
+    this.event('warn', 'The burrows have pulled back to regroup. They will grow angrier as the colony expands, and every creature killed counts.');
+    this.event(
+      'info',
+      `Act 2 · Arrival and growth. The second ship lands on sol ${CREW2_TICK / TICKS_PER_SOL} with ${CREW2_COLONISTS} more colonists: ` +
+        `it needs habitat room for everyone and ${RESERVE_CH4_KG} kg methane + ${RESERVE_O2_KG} kg oxygen in fuel depots. ` +
+        `The crew unpacked ${ACT2_PARTS} parts; greenhouses, CO2 capture, the Sabatier reactor, fuel depots and the armory can now be built.`,
+    );
+  }
+
   private checkOutcome(): void {
     const s = this.state;
     if (s.outcome) return;
+    const calm = !s.aliens.some((a) => a.role !== 'observer');
     if (!this.lander()) {
       s.outcome = 'lost';
       s.outcomeReason = 'The lander was destroyed.';
     } else if (s.crewLanded && !this.habitat()) {
       s.outcome = 'lost';
       s.outcomeReason = 'The habitat was destroyed with the crew inside.';
-    } else if (s.crewLanded && s.waveIndex >= WAVES.length && !s.aliens.some((a) => a.role !== 'observer')) {
+    } else if (s.crewLanded && s.crew.colonists <= 0) {
+      s.outcome = 'lost';
+      s.outcomeReason = 'Every colonist has died.';
+    } else if (s.act === 1 && s.crewLanded && s.waveIndex >= WAVES.length && calm) {
+      this.startAct2();
+    } else if (s.act === 2 && s.ship2Landed && s.waveIndex >= ALL_WAVES.length && calm) {
       s.outcome = 'won';
-      s.outcomeReason = 'The crew is safe and the arrival assault is beaten. Act 1 complete!';
+      s.outcomeReason = `The second crew is safe and its arrival assault is beaten: ${s.crew.colonists} colonists live on Mars. Act 2 complete!`;
     }
     if (s.outcome) this.event(s.outcome === 'won' ? 'good' : 'bad', s.outcomeReason);
   }
@@ -1428,6 +1663,8 @@ export class Game {
         demands.push({ amount: joulesPerTick(BUILDINGS[b.kind].power), to: 'used', reserve: FACTORY_RESERVE, b });
       else if (b.kind === 'lab' && b.built && b.enabled && (b.work > 0 || this.stock(b, 'specimen') >= 1))
         demands.push({ amount: joulesPerTick(BUILDINGS.lab.power), to: 'used', reserve: FACTORY_RESERVE, b });
+      else if (b.kind === 'co2capture' && b.built && b.enabled && (b.work > 0 || this.stock(b, 'co2') * KG_PER_UNIT.co2 < CO2_CAPTURE_CAP))
+        demands.push({ amount: joulesPerTick(BUILDINGS.co2capture.power), to: 'used', reserve: FACTORY_RESERVE, b });
     }
 
     let demandJ = 0;
@@ -1501,6 +1738,17 @@ export class Game {
           s.stats.waterMade += b.kind === 'waterplant' ? (rec.outputs.water ?? 0) : 0;
           s.stats.o2Made += rec.outputs.o2 ?? 0;
           s.stats.partsPrinted += rec.outputs.parts ?? 0;
+          s.stats.ch4Made += rec.outputs.ch4 ?? 0;
+          s.stats.foodMade += rec.outputs.food ?? 0;
+          s.stats.modulesMade += rec.outputs.module ?? 0;
+        }
+      } else if (b.kind === 'co2capture') {
+        // No inputs but power: the CO2 comes from the 'atmosphere' source account.
+        b.work++;
+        if (b.work >= CO2_CAPTURE_TICKS) {
+          b.work = 0;
+          this.ledger.post('co2', 'atmosphere', bAcc(b), CO2_CAPTURE_KG);
+          s.stats.co2Captured += CO2_CAPTURE_KG;
         }
       } else if (b.kind === 'lab') {
         // Analysis: the specimen's mass goes to the 'analysed' sink; the result is research points (state, not a material).
@@ -1646,8 +1894,10 @@ export class Game {
     if (c === 'mine') return this.mineJob(r);
     if (c === 'scout') return this.scoutJob(r);
     if (c === 'haul') {
-      // Specimens first, but one collector at a time so life-support hauling goes on.
-      if (!this.reservedBy((t) => t.type === 'collect')) {
+      // Act 1: specimens first, but one collector at a time so life-support hauling goes on.
+      // Act 2: the colonists' food, water and the fuel chain come first; specimens when nothing else waits.
+      const act2 = this.state.act >= 2;
+      if (!act2 && !this.reservedBy((t) => t.type === 'collect')) {
         const t = this.collectJob(r);
         if (t) return t;
       }
@@ -1656,6 +1906,7 @@ export class Game {
       );
       const j = this.nearest(r, jobs, (x) => buildingCenter(this.building(x.from)!));
       if (j) return { type: 'haul', from: j.from, to: j.to, material: j.material, phase: 'pickup' };
+      if (act2 && !this.reservedBy((t) => t.type === 'collect')) return this.collectJob(r);
     }
     return null;
   }
@@ -1735,36 +1986,82 @@ export class Game {
     const l = this.lander();
     if (!l) return [];
     const jobs: { from: number; to: number; material: Material }[] = [];
+    const add = (from: Building, to: Building | undefined, material: Material) => {
+      if (to && to !== from) jobs.push({ from: from.id, to: to.id, material });
+    };
     const built = s.buildings.filter((b) => b.built);
+    const act2 = s.act >= 2;
     const hab = this.habitat();
     const habWater = hab ? this.stock(hab, 'water') : 0;
     const habO2 = hab ? this.stock(hab, 'o2') : 0;
+    const habFood = hab ? this.stock(hab, 'food') : 0;
+    // Act 1 fills the habitat to the landing requirement; Act 2 keeps a smaller buffer and
+    // sends the rest of the water and oxygen to fuel production.
+    const waterTarget = act2 ? HABITAT_KEEP_KG : HABITAT_WATER_KG + 20;
+    const o2Target = act2 ? HABITAT_KEEP_KG : HABITAT_O2_KG + 20;
     const electrolyzers = built.filter((b) => b.kind === 'electrolyzer' && this.stock(b, 'water') < 27);
     const plants = built.filter((b) => b.kind === 'waterplant' && this.stock(b, 'ice') < 30);
     const printers = built.filter((b) => b.kind === 'printer' && this.stock(b, 'regolith') < 30);
     const bays = built.filter((b) => b.kind === 'robotbay' && b.queue > 0 && this.stock(b, 'parts') < ROBOT_BAY_PARTS);
-    const needO2 = hab ? habO2 < HABITAT_O2_KG + 20 : true;
+    const greenhouses = built.filter((b) => b.kind === 'greenhouse' && b.enabled);
+    const sabatiers = built.filter((b) => b.kind === 'sabatier' && b.enabled);
+    const depotFor = (m: Material) => built.find((b) => b.kind === 'fueldepot' && this.depotAccepts(b, m) > 0);
+    const armory = built.find((b) => b.kind === 'armory' && b.enabled && this.stock(b, 'parts') < 4);
+    const needO2 = hab ? habO2 < o2Target : true;
     const waterDest = (): Building => {
-      if (electrolyzers.length && needO2) return electrolyzers[0];
-      if (hab && habWater < HABITAT_WATER_KG + 20) return hab;
+      if (!act2) {
+        if (electrolyzers.length && needO2) return electrolyzers[0];
+        if (hab && habWater < waterTarget) return hab;
+        return l;
+      }
+      if (hab && habWater < waterTarget) return hab;
+      const gh = greenhouses.find((b) => this.stock(b, 'water') < 18);
+      if (gh) return gh;
+      return electrolyzers[0] ?? l;
+    };
+    const o2Dest = (): Building | undefined => {
+      if (hab && habO2 < o2Target) return hab;
+      const d = depotFor('o2');
+      if (d && this.stockOf('fueldepot', 'o2') < RESERVE_O2_KG) return d;
       return l;
     };
+    const ch4Dest = (): Building | undefined => {
+      const d = depotFor('ch4');
+      return d && this.stockOf('fueldepot', 'ch4') < RESERVE_CH4_KG ? d : l;
+    };
+    const h2Dest = (): Building | undefined => sabatiers.find((b) => this.stock(b, 'h2') < 10) ?? l;
+    // Greenhouses first (food), then the Sabatier reactors.
+    const co2Dest = (): Building | undefined =>
+      greenhouses.find((b) => this.stock(b, 'co2') < 44) ?? sabatiers.find((b) => this.stock(b, 'co2') < 22);
+    const foodDest = (): Building | undefined => (hab && habFood < HABITAT_FOOD_TARGET ? hab : l);
     for (const b of built) {
-      if (b.kind === 'waterplant' && this.stock(b, 'water') >= 10) jobs.push({ from: b.id, to: waterDest().id, material: 'water' });
+      if (b.kind === 'waterplant' && this.stock(b, 'water') >= 10) add(b, waterDest(), 'water');
       if (b.kind === 'electrolyzer') {
-        if (this.stock(b, 'o2') >= 8) jobs.push({ from: b.id, to: hab && habO2 < HABITAT_O2_KG + 20 ? hab.id : l.id, material: 'o2' });
-        if (this.stock(b, 'h2') >= 5) jobs.push({ from: b.id, to: l.id, material: 'h2' });
+        if (this.stock(b, 'o2') >= 8) add(b, o2Dest(), 'o2');
+        if (this.stock(b, 'h2') >= 5) add(b, h2Dest(), 'h2');
       }
-      if (b.kind === 'printer' && this.stock(b, 'parts') >= 2) jobs.push({ from: b.id, to: l.id, material: 'parts' });
+      if (b.kind === 'printer' && this.stock(b, 'parts') >= 2) add(b, l, 'parts');
+      if (b.kind === 'co2capture' && this.stock(b, 'co2') >= 10) add(b, co2Dest(), 'co2');
+      if (b.kind === 'greenhouse') {
+        if (this.stock(b, 'food') >= 15) add(b, foodDest(), 'food');
+        if (this.stock(b, 'o2') >= 16) add(b, o2Dest(), 'o2');
+      }
+      if (b.kind === 'sabatier') {
+        if (this.stock(b, 'ch4') >= 4) add(b, ch4Dest(), 'ch4');
+        if (this.stock(b, 'water') >= 9) add(b, waterDest(), 'water');
+      }
+      if (b.kind === 'armory' && this.stock(b, 'module') >= 1) add(b, l, 'module');
     }
     if (this.stock(l, 'ice') >= 10 && plants.length) jobs.push({ from: l.id, to: plants[0].id, material: 'ice' });
     if (this.stock(l, 'regolith') >= 5 && printers.length) jobs.push({ from: l.id, to: printers[0].id, material: 'regolith' });
     if (this.stock(l, 'parts') >= 1 && bays.length) jobs.push({ from: l.id, to: bays[0].id, material: 'parts' });
-    if (this.stock(l, 'water') >= 10) {
-      const d = waterDest();
-      if (d !== l) jobs.push({ from: l.id, to: d.id, material: 'water' });
-    }
-    if (this.stock(l, 'o2') >= 8 && hab && habO2 < HABITAT_O2_KG + 20) jobs.push({ from: l.id, to: hab.id, material: 'o2' });
+    else if (armory && this.stock(l, 'parts') >= ARMORY_PARTS_KEEP && this.stock(l, 'module') < ARMORY_MODULE_STOCK) add(l, armory, 'parts');
+    if (this.stock(l, 'water') >= 10) add(l, waterDest(), 'water');
+    if (this.stock(l, 'o2') >= 8) add(l, o2Dest(), 'o2');
+    if (this.stock(l, 'h2') >= 2) add(l, h2Dest(), 'h2');
+    if (this.stock(l, 'ch4') >= 4) add(l, ch4Dest(), 'ch4');
+    if (this.stock(l, 'co2') >= 10) add(l, co2Dest(), 'co2');
+    if (this.stock(l, 'food') >= 10) add(l, foodDest(), 'food');
     const lab = built.find((b) => b.kind === 'lab' && this.stock(b, 'specimen') < LAB_SPECIMEN_CAP);
     if (this.stock(l, 'specimen') >= 1 && lab) jobs.push({ from: l.id, to: lab.id, material: 'specimen' });
     return jobs;
@@ -1786,7 +2083,7 @@ export class Game {
       case 'return': {
         if (!l) return this.dropTask(r);
         if (!this.goTo(r, l)) return;
-        for (const m of MATERIALS) if (m !== 'J' && m !== 'module') L.post(m, rAcc(r), bAcc(l), L.get(rAcc(r), m));
+        for (const m of MATERIALS) if (m !== 'J') L.post(m, rAcc(r), bAcc(l), this.cargo(r, m));
         return this.dropTask(r);
       }
       case 'charge': {
@@ -1957,7 +2254,15 @@ export class Game {
           return;
         }
         if (!this.goTo(r, to)) return;
-        L.post(t.material, rAcc(r), bAcc(to), L.get(rAcc(r), t.material));
+        let q = this.cargo(r, t.material);
+        // A fuel depot takes no more than its tanks hold (keeping room for the other propellant's
+        // reserve); the rest goes back to the lander.
+        if (to.kind === 'fueldepot') q = Math.min(q, Math.floor(this.depotAccepts(to, t.material) / KG_PER_UNIT[t.material]));
+        L.post(t.material, rAcc(r), bAcc(to), q);
+        if (this.carrying(r)) {
+          r.task = { type: 'return' };
+          return;
+        }
         return this.dropTask(r);
       }
     }

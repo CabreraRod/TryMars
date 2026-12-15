@@ -12,13 +12,13 @@ import { availableParallelism } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Worker, isMainThread, parentPort } from 'node:worker_threads';
-import { BUILDINGS, CREW_LANDING_TICK, DUST_END, DUST_START, HABITAT_O2_KG, HABITAT_WATER_KG, TICKS_PER_SOL, type BuildingKind } from '../engine/constants.ts';
+import { BUILDINGS, CREW2_TICK, CREW_LANDING_TICK, DUST_END, DUST_START, HABITAT_O2_KG, HABITAT_WATER_KG, RESERVE_CH4_KG, RESERVE_O2_KG, TICKS_PER_SOL, type BuildingKind } from '../engine/constants.ts';
 import { Game } from '../engine/game.ts';
-import { STRATEGIES, STRATEGY_NAMES, VARIANTS, runStrategy } from './strategies.ts';
+import { MATCH_TICKS, STRATEGIES, STRATEGY_NAMES, VARIANTS, runStrategy } from './strategies.ts';
 
 const ALL_STRATEGIES = { ...STRATEGIES, ...VARIANTS };
 
-const MAX_TICKS = 12_000;
+const MAX_TICKS = MATCH_TICKS;
 
 export type ReasonCategory =
   | 'won'
@@ -28,12 +28,28 @@ export type ReasonCategory =
   | 'no-habitat'
   | 'lander-destroyed'
   | 'habitat-destroyed'
+  | 'colonists-died'
+  | 'ship2-room'
+  | 'ship2-reserve'
   | 'timeout';
 
 export interface MatchResult {
   seed: number;
   strategy: string;
+  /** 'won' = Act 2 complete (the whole campaign). */
   outcome: 'won' | 'lost' | 'timeout';
+  /** Act 1 completed (the crew assault beaten), and the tick Act 2 began. */
+  act1: boolean;
+  act1Tick: number | null;
+  /** First tick (Act 2) the second ship could have landed (room and reserve met), or null. */
+  ship2ReadyTick: number | null;
+  /** Colonists alive at the end, and colonist deaths. */
+  colonists: number;
+  colonistDeaths: number;
+  /** Act 2 production. */
+  ch4Made: number;
+  foodMade: number;
+  modulesMade: number;
   /** Primary reason; for a failed landing, the first missing item (power, then water, then O2). */
   reason: ReasonCategory;
   /** Every missing item at a failed landing (a landing can miss water and O2 at once). */
@@ -58,7 +74,7 @@ export interface MatchResult {
   /** Every building and robot destroyed, with the tick. */
   losses: { tick: number; what: string }[];
   /** Losses split by phase: early raids (< storm), storm and late raids (< landing), arrival waves. */
-  lostByPhase: { early: { robots: number; buildings: number }; mid: { robots: number; buildings: number }; arrival: { robots: number; buildings: number } };
+  lostByPhase: Record<'early' | 'mid' | 'arrival' | 'act2', { robots: number; buildings: number }>;
   landerMinHp: number;
   aliensKilled: number;
   /** Aliens killed before the crew landed. */
@@ -88,8 +104,8 @@ export interface MatchResult {
 
 // ---------------------------------------------------------------- one match
 
-function phase(tick: number): 'early' | 'mid' | 'arrival' {
-  return tick < DUST_START ? 'early' : tick < CREW_LANDING_TICK ? 'mid' : 'arrival';
+function phase(tick: number): 'early' | 'mid' | 'arrival' | 'act2' {
+  return tick < DUST_START ? 'early' : tick < CREW_LANDING_TICK ? 'mid' : tick < CREW_LANDING_TICK + 1000 ? 'arrival' : 'act2';
 }
 
 function categorise(g: Game): { reason: ReasonCategory; reasons: ReasonCategory[] } {
@@ -99,6 +115,13 @@ function categorise(g: Game): { reason: ReasonCategory; reasons: ReasonCategory[
   const why = s.outcomeReason;
   if (why.includes('lander was destroyed')) return { reason: 'lander-destroyed', reasons: ['lander-destroyed'] };
   if (why.includes('habitat was destroyed')) return { reason: 'habitat-destroyed', reasons: ['habitat-destroyed'] };
+  if (why.includes('Every colonist has died')) return { reason: 'colonists-died', reasons: ['colonists-died'] };
+  if (why.includes('second ship could not land')) {
+    const r: ReasonCategory[] = [];
+    if (why.includes('habitat room')) r.push('ship2-room');
+    if (why.includes('methane') || why.includes('oxygen')) r.push('ship2-reserve');
+    return { reason: r[0] ?? 'timeout', reasons: r.length ? r : ['timeout'] };
+  }
   const reasons: ReasonCategory[] = [];
   if (why.includes('no habitat')) reasons.push('no-habitat');
   if (why.includes('habitat unpowered')) reasons.push('deadline-power');
@@ -124,12 +147,13 @@ export function playMatch(seed: number, strategy: string): MatchResult {
   let buildingsLost = 0;
   const buildingsLostByKind: Partial<Record<BuildingKind, number>> = {};
   const losses: { tick: number; what: string }[] = [];
-  const lostByPhase = { early: { robots: 0, buildings: 0 }, mid: { robots: 0, buildings: 0 }, arrival: { robots: 0, buildings: 0 } };
+  const lostByPhase = { early: { robots: 0, buildings: 0 }, mid: { robots: 0, buildings: 0 }, arrival: { robots: 0, buildings: 0 }, act2: { robots: 0, buildings: 0 } };
   let landerMinHp = BUILDINGS.lander.hp;
   let aliensKilledPreLanding = 0;
   const research: { upgrade: string; tick: number }[] = [];
   let prevRobots = new Map(s.robots.map((r) => [r.id, r.kind]));
   let prevBuildings = new Map(s.buildings.map((b) => [b.id, b.kind]));
+  let ship2ReadyTick: number | null = null;
 
   runStrategy(g, strat, MAX_TICKS, (gg) => {
     const t = s.tick - 1; // the tick that just ran
@@ -154,6 +178,7 @@ export function playMatch(seed: number, strategy: string): MatchResult {
       atLanding = { built: h.built, powered: h.powered, water: h.water, o2: h.o2 };
     }
     if (!s.crewLanded) aliensKilledPreLanding = s.stats.aliensKilled;
+    if (ship2ReadyTick === null && s.act === 2 && t < CREW2_TICK && gg.ship2Status().ok) ship2ReadyTick = t;
     // Losses: anything that vanished this tick (only aliens remove robots and buildings).
     const ph = phase(t);
     const nowRobots = new Map(s.robots.map((r) => [r.id, r.kind]));
@@ -186,6 +211,14 @@ export function playMatch(seed: number, strategy: string): MatchResult {
     seed,
     strategy,
     outcome: s.outcome ?? 'timeout',
+    act1: s.act >= 2,
+    act1Tick: s.act >= 2 ? s.act2Tick : null,
+    ship2ReadyTick,
+    colonists: s.crew.colonists,
+    colonistDeaths: s.crew.deaths,
+    ch4Made: s.stats.ch4Made,
+    foodMade: s.stats.foodMade,
+    modulesMade: s.stats.modulesMade,
     reason,
     reasons,
     outcomeReason: s.outcomeReason,
@@ -266,7 +299,11 @@ function pct(xs: number[], p: number): number | null {
 }
 
 const OBJECTIVE_IDS = ['power', 'battery', 'pad', 'water', 'parts', 'turret', 'habitat', 'oxygen', 'stock', 'crew'];
-const REASONS: ReasonCategory[] = ['won', 'deadline-water', 'deadline-o2', 'deadline-power', 'no-habitat', 'lander-destroyed', 'habitat-destroyed', 'timeout'];
+const ACT2_OBJECTIVE_IDS = ['greenhouse', 'co2', 'sabatier', 'depot', 'habitat2', 'food', 'armory', 'propellant', 'ship2', 'assault2'];
+const REASONS: ReasonCategory[] = [
+  'won', 'deadline-water', 'deadline-o2', 'deadline-power', 'no-habitat', 'lander-destroyed', 'habitat-destroyed',
+  'colonists-died', 'ship2-room', 'ship2-reserve', 'timeout',
+];
 
 export function summarise(results: MatchResult[], strategies: string[]) {
   const out: Record<string, unknown> = {};
@@ -275,6 +312,8 @@ export function summarise(results: MatchResult[], strategies: string[]) {
     const n = rs.length;
     const wins = rs.filter((r) => r.outcome === 'won').length;
     const [lo, hi] = wilson(wins, n);
+    const act1 = rs.filter((r) => r.act1).length;
+    const [lo1, hi1] = wilson(act1, n);
     const reasons: Record<string, number> = {};
     const anyMissing: Record<string, number> = {};
     for (const r of rs) {
@@ -282,17 +321,36 @@ export function summarise(results: MatchResult[], strategies: string[]) {
       for (const x of r.reasons) anyMissing[x] = (anyMissing[x] ?? 0) + 1;
     }
     const objectives: Record<string, { reached: number; medianTick: number | null }> = {};
-    for (const id of OBJECTIVE_IDS) {
+    for (const id of [...OBJECTIVE_IDS, ...ACT2_OBJECTIVE_IDS]) {
       const ts = rs.flatMap((r) => r.objectives.filter((o) => o.id === id).map((o) => o.tick));
       objectives[id] = { reached: ts.length, medianTick: median(ts) };
     }
     const ready = rs.map((r) => r.habitatReadyTick).filter((x): x is number => x !== null);
     const landed = rs.map((r) => r.atLanding).filter((x): x is NonNullable<MatchResult['atLanding']> => x !== null && x.built);
+    const a2 = rs.filter((r) => r.act1);
+    const ready2 = a2.map((r) => r.ship2ReadyTick).filter((x): x is number => x !== null);
     out[st] = {
       n,
       wins,
       winRate: n ? wins / n : 0,
       ci95: [lo, hi],
+      act1,
+      act1Rate: n ? act1 / n : 0,
+      act1Ci95: [lo1, hi1],
+      /** Act 2 wins among the matches that reached Act 2. */
+      act2Conditional: a2.length ? wins / a2.length : null,
+      act2: {
+        reached: a2.length,
+        medianAct1Tick: median(a2.map((r) => r.act1Tick!)),
+        ship2Ready: { reached: ready2.length, medianTick: median(ready2), medianSlackTicks: ready2.length ? CREW2_TICK - median(ready2)! : null },
+        meanColonistDeaths: mean(a2.map((r) => r.colonistDeaths)),
+        meanCh4Made: mean(a2.map((r) => r.ch4Made)),
+        meanFoodMade: mean(a2.map((r) => r.foodMade)),
+        meanModulesMade: mean(a2.map((r) => r.modulesMade)),
+        meanBuildingsLost: mean(a2.map((r) => r.lostByPhase.act2.buildings)),
+        meanRobotsLost: mean(a2.map((r) => r.lostByPhase.act2.robots)),
+        nestsDestroyed: mean(a2.map((r) => r.nestsDestroyed)),
+      },
       reasons,
       anyMissing,
       objectives,
@@ -353,18 +411,53 @@ const sol = (t: number | null | undefined) => (t === null || t === undefined ? '
 function markdown(meta: Record<string, unknown>, summary: Summary, strategies: string[], existing: string | null): string {
   const S = (st: string) => summary[st] as any;
   const L: string[] = [];
-  L.push('# Balance report: Mars Colony Act 1', '');
+  L.push('# Balance report: Mars Colony (Act 1 and Act 2)', '');
   L.push(`Generated by \`npx tsx cli/sweep.ts ${meta.args}\`. Seeds ${meta.seeds}; ${meta.matches} matches; ` +
     `${meta.workers} worker threads; wall time ${(Number(meta.runtimeMs) / 1000).toFixed(1)} s. Raw data: \`${meta.json}\`.`, '');
   L.push('Every match is deterministic in (seed, strategy). Times are in sols (1 sol = 1,000 ticks); the crew lands at sol 10.00, ' +
-    `the dust storm runs sol ${sol(DUST_START)}–${sol(DUST_END)}; raids come from the burrows once one reaches threat level 2.`, '');
+    `the dust storm runs sol ${sol(DUST_START)}–${sol(DUST_END)}; raids come from the burrows once one reaches threat level 2. ` +
+    `Act 2 begins when the crew assault is beaten; the second ship lands at sol ${sol(CREW2_TICK)}.`, '');
 
-  L.push('## Win rate per strategy', '');
-  L.push('| Strategy | Wins | Win rate | 95% CI (Wilson) | Habitat ready (median sol) | Slack before landing (median ticks) | O2 at landing (median / p10 kg) |');
-  L.push('|---|---:|---:|---|---:|---:|---:|');
+  L.push('## Act 1 and Act 2 per strategy', '');
+  L.push('"Act 1" = the crew assault beaten (Act 2 reached). "Act 2 win" = the whole campaign won: the second ship landed (sol 20) and its assault was beaten. ' +
+    'Act 2 conditional = Act 2 wins among the matches that reached Act 2.', '');
+  L.push('| Strategy | Act 1 complete | Act 1 rate (95% CI) | Act 2 wins | Act 2 win rate (95% CI) | Act 2 conditional | Second ship ready (median sol / slack ticks) | Colonist deaths (mean) |');
+  L.push('|---|---:|---|---:|---|---:|---:|---:|');
   for (const st of strategies) {
     const x = S(st);
-    L.push(`| ${st} | ${x.wins}/${x.n} | ${pc(x.winRate)} | ${pc(x.ci95[0])}–${pc(x.ci95[1])} | ${sol(x.habitatReady.medianTick)} | ${f0(x.habitatReady.medianSlackTicks)} | ${f0(x.atLanding.medianO2)} / ${f0(x.atLanding.p10O2)} |`);
+    L.push(`| ${st} | ${x.act1}/${x.n} | ${pc(x.act1Rate)} (${pc(x.act1Ci95[0])}–${pc(x.act1Ci95[1])}) | ${x.wins}/${x.n} | ${pc(x.winRate)} (${pc(x.ci95[0])}–${pc(x.ci95[1])}) | ` +
+      `${x.act2Conditional === null ? '–' : pc(x.act2Conditional)} | ${sol(x.act2.ship2Ready.medianTick)} / ${f0(x.act2.ship2Ready.medianSlackTicks)} | ${f1(x.act2.meanColonistDeaths)} |`);
+  }
+  L.push('');
+  L.push(`Second-ship requirement: room for every colonist plus 4, and ${RESERVE_CH4_KG} kg methane + ${RESERVE_O2_KG} kg oxygen in fuel depots.`, '');
+
+  L.push('## Act 1 detail', '');
+  L.push('| Strategy | Act 1 complete | Habitat ready (median sol) | Slack before landing (median ticks) | O2 at landing (median / p10 kg) |');
+  L.push('|---|---:|---:|---:|---:|');
+  for (const st of strategies) {
+    const x = S(st);
+    L.push(`| ${st} | ${x.act1}/${x.n} | ${sol(x.habitatReady.medianTick)} | ${f0(x.habitatReady.medianSlackTicks)} | ${f0(x.atLanding.medianO2)} / ${f0(x.atLanding.p10O2)} |`);
+  }
+  L.push('');
+
+  L.push('## Act 2 economy and combat (means over the matches that reached Act 2)', '');
+  L.push('| Strategy | Reached Act 2 | Act 1 done (median sol) | Methane made (kg) | Food made (kg) | Modules machined | Buildings lost in Act 2 | Robots lost in Act 2 | Burrows destroyed |');
+  L.push('|---|---:|---:|---:|---:|---:|---:|---:|---:|');
+  for (const st of strategies) {
+    const a = S(st).act2;
+    L.push(`| ${st} | ${a.reached} | ${sol(a.medianAct1Tick)} | ${f0(a.meanCh4Made)} | ${f0(a.meanFoodMade)} | ${f1(a.meanModulesMade)} | ${f1(a.meanBuildingsLost)} | ${f1(a.meanRobotsLost)} | ${f1(a.nestsDestroyed)} |`);
+  }
+  L.push('');
+  L.push('Median sol at which each Act 2 mission latched (count in brackets when not every match that reached Act 2 did).', '');
+  L.push(`| Strategy | ${ACT2_OBJECTIVE_IDS.join(' | ')} |`);
+  L.push(`|---|${ACT2_OBJECTIVE_IDS.map(() => '---:').join('|')}|`);
+  for (const st of strategies) {
+    const x = S(st);
+    L.push(`| ${st} | ${ACT2_OBJECTIVE_IDS.map((id) => {
+      const o = x.objectives[id];
+      if (!o.reached) return '–';
+      return sol(o.medianTick) + (o.reached < x.act2.reached ? ` (${o.reached})` : '');
+    }).join(' | ')} |`);
   }
   L.push('');
 
@@ -402,7 +495,7 @@ function markdown(meta: Record<string, unknown>, summary: Summary, strategies: s
   L.push('');
 
   L.push('## Combat and economy (means per match)', '');
-  L.push('Phases: early = raids before the storm (< sol 6), mid = storm and late raids (sol 6–10), arrival = the two post-landing waves.', '');
+  L.push('Phases: early = raids before the storm (< sol 6), mid = storm and late raids (sol 6–10), arrival = the first sol after the landing (the crew assault); Act 2 losses are in the table above.', '');
   L.push('| Strategy | Aliens killed (pre-landing / total) | Buildings lost early / mid / arrival | Robots lost early / mid / arrival | Lander min HP | Parts printed | Water made | O2 made |');
   L.push('|---|---:|---:|---:|---:|---:|---:|---:|');
   for (const st of strategies) {
@@ -544,11 +637,11 @@ async function main(): Promise<void> {
   }
 
   console.log(`${jobs.length} matches (${seeds.length} seeds x ${strategies.length} strategies) on ${workers} workers in ${(runtimeMs / 1000).toFixed(1)} s`);
-  console.log('strategy        wins   rate   95% CI        top loss reason');
+  console.log('strategy        act1   rate   act2 win  rate   95% CI        loss reasons');
   for (const st of strategies) {
     const x = summary[st] as any;
     const losses = Object.entries(x.reasons as Record<string, number>).filter(([k]) => k !== 'won').sort((a, b) => b[1] - a[1]);
-    console.log(`${st.padEnd(15)} ${String(x.wins).padStart(3)}/${x.n}  ${pc(x.winRate).padStart(4)}  ${pc(x.ci95[0]).padStart(4)}–${pc(x.ci95[1]).padEnd(5)}  ${losses.map(([k, v]) => `${k} ${v}`).join(', ')}`);
+    console.log(`${st.padEnd(15)} ${String(x.act1).padStart(3)}/${x.n}  ${pc(x.act1Rate).padStart(4)}  ${String(x.wins).padStart(3)}/${x.n}  ${pc(x.winRate).padStart(4)}  ${pc(x.ci95[0]).padStart(4)}–${pc(x.ci95[1]).padEnd(5)}  ${losses.map(([k, v]) => `${k} ${v}`).join(', ')}`);
   }
   console.log(`wrote reports/${jsonName}${argv.includes('--no-md') ? '' : ' and reports/BALANCE.md'}`);
 }

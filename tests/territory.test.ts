@@ -260,15 +260,18 @@ describe('operations', () => {
       if (gg.state.tick % 10) return;
       for (const o of operations(gg)) (seen[o.id] ??= new Set()).add(o.status);
     });
-    expect(g.state.outcome).toBe('won');
+    // Tick 12,000: Act 1 is complete and Act 2 under way.
+    expect(g.state.act).toBe(2);
+    expect(g.state.objectivesDone).toContain('crew');
     const end = Object.fromEntries(operations(g).map((o) => [o.id, o.status]));
     for (const [id, st] of Object.entries(end)) seen[id].add(st);
     expect(end['02']).toBe('done');
     expect(end['03']).toBe('done');
-    expect(end['05']).toBe('done');
-    expect(end['06']).toBe('done');
-    expect(end['04']).toBe('locked');
-    for (const id of ['03', '05', '06']) expect([...seen[id]]).toEqual(['locked', 'active', 'done']);
+    // Act 2 reopens 05 and 06 with new missions and unlocks 04.
+    expect(end['04']).toBe('active');
+    expect(end['06']).toBe('active');
+    for (const id of ['03', '05']) expect([...seen[id]]).toEqual(['locked', 'active', 'done']);
+    expect([...seen['04']]).toEqual(['locked', 'active']);
     // Latched: losing buildings does not undo a mission.
     g.state.buildings = g.state.buildings.filter((b) => b.kind !== 'solar');
     expect(operations(g).find((o) => o.id === '02')!.status).toBe('done');
@@ -288,7 +291,7 @@ describe('determinism with the new systems', () => {
     expect(r.state.explored).toEqual(a.state.explored);
     expect(r.state.nests).toEqual(a.state.nests);
     expect(r.ledger.audit()).toEqual([]);
-  });
+  }, 60_000); // a whole campaign (Act 1 and Act 2), played twice and replayed
 });
 
 describe('review fixes', () => {

@@ -1,6 +1,6 @@
 // Draws the match on a 2D canvas. Reads the engine state; never changes it.
 
-import { ALIEN_KIND_SPECS, BUILDINGS, LAB_TICKS, MAP_H, MAP_SURVEY_RADIUS, MAP_W, NEST_HP, NEST_TERRITORY, ROBOT_BATTERY, TILE, TURRET_RANGE, type BuildingKind } from '../engine/constants.ts';
+import { ALIEN_KIND_SPECS, BUILDINGS, CO2_CAPTURE_TICKS, DEPOT_CAPACITY_KG, LAB_TICKS, MAP_H, MAP_SURVEY_RADIUS, MAP_W, NEST_HP, NEST_TERRITORY, ROBOT_BATTERY, TILE, TURRET_RANGE, type BuildingKind } from '../engine/constants.ts';
 import { buildingCenter, inDustStorm, levelOf, nestCenter, sunFactor, type Alien, type Building, type Drop, type Game, type Nest, type Robot } from '../engine/game.ts';
 import { LANDER_CX, LANDER_CY } from '../engine/world.ts';
 import type { Fx } from './fx.ts';
@@ -40,6 +40,11 @@ const COLORS: Record<BuildingKind, string> = {
   turret: '#9f3f4f',
   robotbay: '#6f4f8f',
   lab: '#4f8f8a',
+  co2capture: '#7d7f86',
+  greenhouse: '#3f9f3f',
+  sabatier: '#b07a2a',
+  fueldepot: '#d8d8e0',
+  armory: '#5a5a3a',
 };
 const LABELS: Record<BuildingKind, string> = {
   lander: 'LANDER',
@@ -53,6 +58,11 @@ const LABELS: Record<BuildingKind, string> = {
   turret: 'LZ',
   robotbay: 'RB',
   lab: 'LAB',
+  co2capture: 'CO₂',
+  greenhouse: 'GH',
+  sabatier: 'CH₄',
+  fueldepot: 'FUEL',
+  armory: 'ARM',
 };
 const ROBOT_COLORS = { builder: '#ffd23f', miner: '#ff8a3d', hauler: '#3dd6c6' };
 /** Robot kinds also carry a letter, so they never rely on colour alone. */
@@ -123,11 +133,54 @@ function drawBuildingBody(ctx: CanvasRenderingContext2D, b: Building, flash: num
       ctx.moveTo(x + 8, y + 2); ctx.lineTo(x + 8, y + 14);
       ctx.moveTo(x + 2, y + 8); ctx.lineTo(x + 14, y + 8);
       ctx.stroke();
-    }
+    } else drawAct2Glyph(ctx, b.kind, x, y);
   }
   if (flash > 0) {
     ctx.fillStyle = `rgba(255,255,255,${(flash * 0.7).toFixed(3)})`;
     ctx.fillRect(x + 1, y + 1, w - 2, w - 2);
+  }
+}
+
+/**
+ * Act 2 buildings get a shape as well as a colour and a label, so they read
+ * apart at a glance: greenhouse a glazed dome, CO2 capture a fan, Sabatier
+ * reactor a vessel, fuel depot two round tanks, armory crossed barrels.
+ */
+function drawAct2Glyph(ctx: CanvasRenderingContext2D, kind: BuildingKind, x: number, y: number) {
+  ctx.lineWidth = 1;
+  if (kind === 'greenhouse') {
+    ctx.strokeStyle = 'rgba(210,255,200,0.7)';
+    ctx.beginPath();
+    ctx.arc(x + 8, y + 13, 6, Math.PI, 0);
+    ctx.moveTo(x + 5, y + 13); ctx.lineTo(x + 5, y + 8.5);
+    ctx.moveTo(x + 8, y + 13); ctx.lineTo(x + 8, y + 7);
+    ctx.moveTo(x + 11, y + 13); ctx.lineTo(x + 11, y + 8.5);
+    ctx.stroke();
+  } else if (kind === 'co2capture') {
+    ctx.strokeStyle = 'rgba(230,230,240,0.6)';
+    ctx.beginPath();
+    ctx.arc(x + 8, y + 8, 5.5, 0, Math.PI * 2);
+    ctx.moveTo(x + 4, y + 4); ctx.lineTo(x + 12, y + 12);
+    ctx.moveTo(x + 12, y + 4); ctx.lineTo(x + 4, y + 12);
+    ctx.stroke();
+  } else if (kind === 'sabatier') {
+    ctx.strokeStyle = 'rgba(255,220,160,0.7)';
+    ctx.strokeRect(x + 5, y + 3, 6, 10);
+    ctx.beginPath();
+    ctx.moveTo(x + 3, y + 13.5); ctx.lineTo(x + 13, y + 13.5);
+    ctx.stroke();
+  } else if (kind === 'fueldepot') {
+    ctx.fillStyle = 'rgba(90,110,150,0.55)';
+    ctx.beginPath();
+    ctx.arc(x + 5, y + 8, 3.5, 0, Math.PI * 2);
+    ctx.arc(x + 11, y + 8, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (kind === 'armory') {
+    ctx.strokeStyle = 'rgba(255,240,180,0.6)';
+    ctx.beginPath();
+    ctx.moveTo(x + 3, y + 3); ctx.lineTo(x + 13, y + 13);
+    ctx.moveTo(x + 13, y + 3); ctx.lineTo(x + 3, y + 13);
+    ctx.stroke();
   }
 }
 
@@ -141,7 +194,7 @@ function drawBuildingHud(ctx: CanvasRenderingContext2D, g: Game, b: Building, se
     bar(ctx, x + 1, y + w - 4, w - 2, parts < 1 ? parts : work, parts < 1 ? '#bbb' : '#ffd23f');
   } else {
     if (b.kind !== 'solar') {
-      ctx.fillStyle = b.kind === 'habitat' || b.kind === 'lander' ? '#2a2220' : 'rgba(255,255,255,0.95)';
+      ctx.fillStyle = b.kind === 'habitat' || b.kind === 'lander' || b.kind === 'fueldepot' ? '#2a2220' : 'rgba(255,255,255,0.95)';
       ctx.font = b.kind === 'lander' ? 'bold 7px system-ui' : 'bold 6px system-ui';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -158,6 +211,8 @@ function drawBuildingHud(ctx: CanvasRenderingContext2D, g: Game, b: Building, se
     if (b.kind === 'battery' || b.kind === 'lander') bar(ctx, x + 1, y + w - 4, w - 2, g.stock(b, 'J') / spec.storage!, '#6fd08c');
     if (spec.recipe && b.work > 0) bar(ctx, x + 1, y + w - 4, w - 2, b.work / spec.recipe.ticks, '#ffd23f');
     if (b.kind === 'lab' && b.work > 0) bar(ctx, x + 1, y + w - 4, w - 2, b.work / LAB_TICKS, '#9be8d8');
+    if (b.kind === 'co2capture' && b.work > 0) bar(ctx, x + 1, y + w - 4, w - 2, b.work / CO2_CAPTURE_TICKS, '#ffd23f');
+    if (b.kind === 'fueldepot') bar(ctx, x + 1, y + w - 4, w - 2, 1 - g.depotRoom(b) / DEPOT_CAPACITY_KG, '#9fb8ff');
   }
   if (b.hp < (b.built ? spec.hp : Math.floor(spec.hp / 4))) bar(ctx, x + 1, y - 1, w - 2, b.hp / spec.hp, '#ff6b6b');
   if (selected) {

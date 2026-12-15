@@ -4,7 +4,11 @@
 
 import {
   BUILDINGS,
+  CREW2_TICK,
   CREW_LANDING_TICK,
+  LIFE_PERIOD,
+  RESERVE_CH4_KG,
+  RESERVE_O2_KG,
   DUST_END,
   DUST_FACTOR,
   DUST_START,
@@ -34,11 +38,14 @@ export type AlertKind =
   | 'robotLow'
   | 'robotDamaged'
   | 'sitesNoParts'
-  | 'factoriesOff';
+  | 'factoriesOff'
+  | 'colonists'
+  | 'food'
+  | 'ship2';
 
 /** Display and tie-break order inside one severity (more urgent first). */
 export const ALERT_ORDER: AlertKind[] = [
-  'raid', 'aliensInside', 'stranded', 'nightBattery', 'unpowered', 'crew', 'habitat', 'buildingDamaged',
+  'raid', 'aliensInside', 'colonists', 'stranded', 'nightBattery', 'unpowered', 'crew', 'ship2', 'habitat', 'food', 'buildingDamaged',
   'hostility', 'dust', 'robotLow', 'robotDamaged', 'sitesNoParts', 'factoriesOff',
 ];
 
@@ -58,6 +65,9 @@ export const ALERT_ICONS: Record<AlertKind, string> = {
   robotDamaged: '✚',
   sitesNoParts: '▦',
   factoriesOff: '⏻',
+  colonists: '♥',
+  food: '❦',
+  ship2: '⇊',
 };
 
 export interface AlertTarget {
@@ -93,6 +103,10 @@ export const MIN_PROJECTION_TICKS = 100;
 export const HABITAT_UNBUILT_WARN = 3 * TICKS_PER_SOL;
 /** The dust-storm card appears when the engine's forecast does (0.3 sol ahead). */
 export const DUST_FORECAST = 300;
+/** Act 2: warn when the habitat's food covers fewer than this many sols at the current rate of use. */
+export const FOOD_LOW_SOLS = 1;
+/** Act 2: the second-ship card appears this many ticks before it lands if it could not land now. */
+export const SHIP2_WARN = 3 * TICKS_PER_SOL;
 
 const sols = (ticks: number) => (ticks / TICKS_PER_SOL).toFixed(2);
 
@@ -349,6 +363,56 @@ export function deriveAlerts(g: Game, mem?: AlertMemory): Alert[] {
         kind: 'crew', severity: hab.ok ? 'info' : 'bad', title: `Crew lands in ${sols(left)} sol`,
         detail: hab.ok ? 'The habitat is ready' : `Habitat not ready: needs ${missing.join(', ')}`,
         count: 1, targets: habB ? [bTarget(habB)] : lander ? [bTarget(lander)] : [],
+      });
+    }
+  }
+
+  // Act 2 life support: colonists in danger, food running low.
+  if (s.crewLanded && s.crew.colonists > 0) {
+    const habB = g.habitat();
+    const habs = g.habitats();
+    const need = g.crewNeeds();
+    const water = habs.reduce((q, h) => q + g.stock(h, 'water'), 0);
+    const o2 = habs.reduce((q, h) => q + g.stock(h, 'o2'), 0);
+    const food = habs.reduce((q, h) => q + g.stock(h, 'food'), 0);
+    const short = [
+      o2 < need.o2 ? 'oxygen' : '', water < need.water ? 'water' : '', food < need.food ? 'food' : '',
+      habs.length && !habs.some((h) => h.powered) ? 'power' : '', g.habitatCapacity() < s.crew.colonists ? 'room' : '',
+    ].filter(Boolean);
+    if (s.crew.health < 100 || short.length) {
+      add({
+        kind: 'colonists', severity: short.length || s.crew.health <= 50 ? 'bad' : 'warn',
+        title: `Colonists in danger: health ${s.crew.health}%`,
+        detail: short.length ? `Short of ${short.join(', ')}: a colonist dies when health reaches 0` : 'Recovering: keep the habitat stocked and powered',
+        count: s.crew.colonists, targets: habB ? [bTarget(habB)] : [],
+      });
+    }
+    const perSol = Math.floor((need.food * TICKS_PER_SOL) / LIFE_PERIOD);
+    if (s.act >= 2 && perSol > 0 && food < perSol * FOOD_LOW_SOLS) {
+      const gh = built.filter((b) => b.kind === 'greenhouse');
+      add({
+        kind: 'food', severity: food < need.food * 2 ? 'bad' : 'warn', title: 'Food running low',
+        detail: `${food} kg in the habitat, ${perSol} kg eaten a sol${gh.length ? '' : ': build a greenhouse (key G)'}`,
+        count: 1, targets: habB ? [bTarget(habB)] : gh.map(bTarget),
+      });
+    }
+  }
+
+  // Act 2: the second ship's landing requirements near the deadline.
+  const left2 = CREW2_TICK - s.tick;
+  if (s.act >= 2 && !s.ship2Landed && left2 > 0 && left2 <= SHIP2_WARN) {
+    const st = g.ship2Status();
+    if (!st.ok) {
+      const missing = [
+        st.room < st.need ? `room ${st.room}/${st.need}` : '',
+        st.ch4 < RESERVE_CH4_KG ? `methane ${st.ch4}/${RESERVE_CH4_KG} kg` : '',
+        st.o2 < RESERVE_O2_KG ? `oxygen ${st.o2}/${RESERVE_O2_KG} kg` : '',
+      ].filter(Boolean);
+      const depots = built.filter((b) => b.kind === 'fueldepot');
+      add({
+        kind: 'ship2', severity: left2 <= TICKS_PER_SOL ? 'bad' : 'warn', title: `Second ship in ${sols(left2)} sol`,
+        detail: `Not ready: ${missing.join(', ')}`,
+        count: 1, targets: depots.length ? depots.map(bTarget) : lander ? [bTarget(lander)] : [],
       });
     }
   }

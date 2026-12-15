@@ -40,7 +40,7 @@ jobs:
       - name: Build
         run: npm run build
 
-      # Scripted player on seeds 1-20 must win at least 14 (currently 16).
+      # Scripted player on seeds 1-20: Act 1 at least 14 wins, whole campaign at least 11 (see cli/check-balance.ts).
       - name: Balance smoke test
         run: npm run check:balance
 

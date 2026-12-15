@@ -1,6 +1,6 @@
 // Hover tooltip for the map: what is under the cursor, in words.
 
-import { ALIEN_KIND_SPECS, BUILDINGS, MAP_H, MAP_W, NEST_HP, ROBOT_HP, ROBOT_NAMES, TILE } from '../engine/constants.ts';
+import { ALIEN_KIND_SPECS, BUILDINGS, DEPOT_CAPACITY_KG, MAP_H, MAP_W, NEST_HP, ROBOT_HP, ROBOT_NAMES, TILE } from '../engine/constants.ts';
 import { levelOf, threatName, type Game } from '../engine/game.ts';
 import { esc, taskText } from './format.ts';
 import { PX } from './render.ts';
@@ -69,6 +69,16 @@ export function tooltipHtml(g: Game, mx: number, my: number): string {
       html += `<div>Generator</div>`;
     }
     html += `<div>HP ${b.hp}/${sp.hp}</div>`;
+    if (b.built && b.kind === 'habitat') {
+      const c = g.state.crew;
+      html += `<div>Water ${g.stock(b, 'water')} kg · oxygen ${g.stock(b, 'o2')} kg · food ${g.stock(b, 'food')} kg</div>`;
+      if (g.state.crewLanded) {
+        html += `<div>Colonists ${c.colonists} (room for ${g.habitatCapacity()} in ${g.habitats().length} habitat${g.habitats().length === 1 ? '' : 's'}) · health ${c.health}%</div>`;
+      }
+    }
+    if (b.built && b.kind === 'fueldepot') {
+      html += `<div>Methane ${g.stock(b, 'ch4')} kg · oxygen ${g.stock(b, 'o2')} kg · ${DEPOT_CAPACITY_KG - g.depotRoom(b)}/${DEPOT_CAPACITY_KG} kg</div>`;
+    }
     if (ice) html += `<div class="tt-muted">On an ice deposit</div>`;
     return html;
   }
