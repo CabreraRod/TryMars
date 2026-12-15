@@ -1,7 +1,7 @@
 {
  "format": "mars-colony-save",
  "version": 1,
- "gameVersion": "0.3.0",
+ "gameVersion": "0.3.1",
  "seed": 1,
  "tick": 5500,
  "orderLog": [

@@ -183,15 +183,18 @@ export class Minimap {
       if (!n.discovered) continue;
       const x = (n.tx + 0.5) * T;
       const y = (n.ty + 0.5) * T;
-      c.strokeStyle = LEVEL_COLORS[levelOf(n.hostility) - 1];
-      c.lineWidth = 2;
-      c.setLineDash([5, 4]);
-      c.beginPath();
-      c.arc(x, y, (NEST_TERRITORY + 0.5) * T, 0, Math.PI * 2);
-      c.stroke();
-      c.setLineDash([]);
-      c.fillStyle = '#2a1036';
-      c.strokeStyle = '#d06bff';
+      const ruin = n.hp <= 0; // a ruin holds no territory
+      if (!ruin) {
+        c.strokeStyle = LEVEL_COLORS[levelOf(n.hostility) - 1];
+        c.lineWidth = 2;
+        c.setLineDash([5, 4]);
+        c.beginPath();
+        c.arc(x, y, (NEST_TERRITORY + 0.5) * T, 0, Math.PI * 2);
+        c.stroke();
+        c.setLineDash([]);
+      }
+      c.fillStyle = ruin ? '#3a3330' : '#2a1036';
+      c.strokeStyle = ruin ? '#7a6f6a' : '#d06bff';
       c.lineWidth = 2;
       c.beginPath();
       c.arc(x, y, T * 1.1, 0, Math.PI * 2);

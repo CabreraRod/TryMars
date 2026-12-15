@@ -171,12 +171,10 @@ export function deriveAlerts(g: Game, mem?: AlertMemory): Alert[] {
 
   // Raids announced by "Movement detected" and not yet spawned.
   const raids: { nest: (typeof s.nests)[number]; left: number }[] = [];
-  for (let i = g.log.length - 1; i >= 0; i--) {
-    const e = g.log[i];
-    if (e.tick < s.tick - RAID_WARNING - 1) break;
-    if (e.kind !== 'warn' || !e.text.startsWith('Movement detected')) continue;
-    const n = s.nests.find((q) => q.hp > 0 && q.nextRaid >= s.tick && q.nextRaid === e.tick + RAID_WARNING);
-    if (n && !raids.some((r) => r.nest === n)) raids.push({ nest: n, left: n.nextRaid - s.tick });
+  // Read from the burrows, not the log: the warning lead time grows with Tracking.
+  const warn = g.raidWarning();
+  for (const n of s.nests) {
+    if (n.hp > 0 && n.nextRaid >= s.tick && n.nextRaid - s.tick <= warn) raids.push({ nest: n, left: n.nextRaid - s.tick });
   }
   if (raids.length) {
     raids.sort((a, b) => a.left - b.left || a.nest.id - b.nest.id);
@@ -297,7 +295,8 @@ export function deriveAlerts(g: Game, mem?: AlertMemory): Alert[] {
     const rose = s.nests
       .filter((n) => {
         const r = mem.rises.get(n.id);
-        return r && s.tick - r.tick < TICKS_PER_SOL && levelOf(n.hostility) >= r.to;
+        // Known, standing burrows only: the threat meter already covers unknown ones without counting them.
+        return r && n.discovered && n.hp > 0 && s.tick - r.tick < TICKS_PER_SOL && levelOf(n.hostility) >= r.to;
       })
       .sort((a, b) => b.hostility - a.hostility || a.id - b.id);
     if (rose.length) {
@@ -307,8 +306,8 @@ export function deriveAlerts(g: Game, mem?: AlertMemory): Alert[] {
       add({
         kind: 'hostility', severity: lvl >= 3 ? 'bad' : 'warn',
         title: rose.length > 1 ? `Hostility rising: ${rose.length} burrows` : 'Hostility rising',
-        detail: `${n.discovered ? `The ${compassDir(c.x, c.y)} burrow` : 'An unknown burrow'} is now level ${lvl} · ${threatName(lvl)}`,
-        count: rose.length, targets: rose.filter((q) => q.discovered).map((q) => nestCenter(q)),
+        detail: `The ${compassDir(c.x, c.y)} burrow is now level ${lvl} · ${threatName(lvl)}`,
+        count: rose.length, targets: rose.map((q) => nestCenter(q)),
       });
     }
   }

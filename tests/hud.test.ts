@@ -81,6 +81,15 @@ describe('alert derivation', () => {
     expect(find(g, 'raid')).toBeUndefined();
   });
 
+  it('with Tracking, shows the raid card for the whole longer warning', () => {
+    const g = new Game(3);
+    g.state.research.done.push('tracking');
+    const n = g.state.nests[0];
+    n.nextRaid = g.state.tick + g.raidWarning() - 10; // well past the base 150-tick window
+    expect(g.raidWarning()).toBeGreaterThan(RAID_WARNING);
+    expect(find(g, 'raid')).toBeDefined();
+  });
+
   it('flags a burrow that rose a level in the last sol, for one sol', () => {
     const g = new Game(1);
     const mem = new AlertMemory();
@@ -88,6 +97,7 @@ describe('alert derivation', () => {
     mem.observe(g);
     expect(find(g, 'hostility', mem)).toBeUndefined();
     const n = g.state.nests[0];
+    n.discovered = true; // only known burrows get the card
     n.hostility = 300; // level 2
     g.step();
     mem.observe(g);

@@ -18,6 +18,7 @@ import {
   NEST_DEFEND_EVERY,
   NEST_HIT_STEP,
   RAID_WARNING,
+  ROBOT_BATTERY,
   STORM_RAID_TICK,
   TICKS_PER_SOL,
   TILE,
@@ -29,7 +30,7 @@ import {
   type AlienKind,
   type BuildingKind,
 } from '../engine/constants.ts';
-import { Game, buildingCenter, dropAcc, nestCenter, type Alien, type Building, type Nest, type Robot } from '../engine/game.ts';
+import { Game, buildingCenter, dropAcc, nestCenter, rAcc, type Alien, type Building, type Nest, type Robot } from '../engine/game.ts';
 import { operations } from '../engine/objectives.ts';
 import { loadGame, parseSave, saveGame, serializeSave } from '../engine/persist.ts';
 import { LANDER_CX, LANDER_CY } from '../engine/world.ts';
@@ -431,11 +432,11 @@ describe('determinism and saves with the new orders', () => {
   }
 
   it('replays an aggressive match (attack and research orders) to identical hashes, with a clean ledger', () => {
-    const g = aggressiveMatch(4, 12_000);
+    const g = aggressiveMatch(7, 12_000);
     const types = new Set(g.orderLog.map((o) => o.order.type));
     expect(types.has('attack')).toBe(true);
     expect(types.has('research')).toBe(true);
-    const again = Game.replay(4, g.orderLog, g.state.tick);
+    const again = Game.replay(7, g.orderLog, g.state.tick);
     expect(again.state.hashes).toEqual(g.state.hashes);
     expect(again.hashState()).toBe(g.hashState());
     expect(again.state.research).toEqual(g.state.research);
@@ -478,4 +479,43 @@ describe('determinism and saves with the new orders', () => {
     });
     expect(g.state.stats.specimens).toBeGreaterThan(0);
   }, 60_000);
+});
+
+describe('review fixes', () => {
+  function labGame(points: number): Game {
+    const g = new Game(1);
+    quiet(g);
+    builtAt(g, 'lab', LANDER_CX + 3, LANDER_CY - 3);
+    g.state.research.points = points;
+    return g;
+  }
+
+  it('carries damage remainders so small percentage modifiers are not rounded away', () => {
+    const g = labGame(1000);
+    const n = g.state.nests[0];
+    const brute = alien(g, n, { kind: 'brute', hp: 1000, maxHp: 1000 });
+    let dealt = 0;
+    for (let i = 0; i < 10; i++) dealt += g.damageTo(brute, 3); // armour halves: 15 in total, not 10
+    expect(dealt).toBe(15);
+    g.order({ type: 'research', upgrade: 'weak-points' });
+    g.step();
+    const crawler = alien(g, n);
+    dealt = 0;
+    for (let i = 0; i < 4; i++) dealt += g.damageTo(crawler, 3); // +25%: 15, not 12
+    expect(dealt).toBe(15);
+  });
+
+  it('a besieging robot breaks off to recharge instead of draining to zero at the burrow', () => {
+    const { g, n, r } = siegeSetup();
+    g.order({ type: 'attack', robotId: r.id, nestId: n.id });
+    steps(g, 60);
+    expect(r.firingNest).toBe(n.id);
+    const keep = Math.floor((ROBOT_BATTERY * 10) / 100);
+    g.ledger.post('J', rAcc(r), 'used', g.ledger.get(rAcc(r), 'J') - keep);
+    g.step();
+    expect(r.firingNest).toBe(0);
+    expect(r.task?.type).not.toBe('attack');
+    expect(r.dead).toBe(false);
+    expect(g.log.some((e) => e.text.includes('broke off its attack'))).toBe(true);
+  });
 });

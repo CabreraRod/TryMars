@@ -1,4 +1,4 @@
-﻿// The deterministic simulation. Pure TypeScript: no DOM, no Math.random, no
+// The deterministic simulation. Pure TypeScript: no DOM, no Math.random, no
 // floating-point state. The same seed and the same order log always produce
 // the same per-sol hashes.
 
@@ -198,6 +198,8 @@ export interface Alien {
   wy: number;
   /** Observer: seen by the colony (stood on an explored tile). */
   seen: boolean;
+  /** Hundredths of hp of damage carried over between hits (see damageTo). */
+  chip?: number;
 }
 
 /** An alien burrow. Hostility is 0..HOSTILITY_MAX; see updateHostility. */
@@ -416,7 +418,7 @@ const SPECIALTY: Record<RobotKind, JobCategory[]> = {
  * Version of the simulation rules. Bump it whenever a change can alter the
  * outcome of an existing order log (balance, rules, RNG use); saves record it.
  */
-export const GAME_VERSION = '0.3.0';
+export const GAME_VERSION = '0.3.1';
 
 export class Game {
   state: State;
@@ -646,10 +648,12 @@ export class Game {
   }
   /** Damage an alien actually takes from a hit of `base` hp: weak points, else its armour. */
   damageTo(a: Alien, base: number): number {
-    const d = this.hasUpgrade('weak-points')
-      ? Math.floor((base * WEAK_POINTS_PCT) / 100)
-      : Math.floor((base * ALIEN_KIND_SPECS[a.kind].armour) / 100);
-    return Math.max(1, d);
+    // Percent modifiers on small integer hits would round away (3 x 125% = 3), so the
+    // hundredths left over from each hit are kept on the alien and paid out later.
+    const pct = this.hasUpgrade('weak-points') ? WEAK_POINTS_PCT : ALIEN_KIND_SPECS[a.kind].armour;
+    const total = base * pct + (a.chip ?? 0);
+    a.chip = total % 100;
+    return Math.floor(total / 100);
   }
   /**
    * The discovered burrow whose territory (or its margin of HOST_NEAR tiles)
@@ -1303,7 +1307,8 @@ export class Game {
     this.event('good', `The ${compassDir(c.x, c.y)} burrow has collapsed. Nothing more will come out of it.`);
     const others = s.nests.filter((o) => o.hp > 0);
     for (const o of others) this.addHostility(o, HOST_NEST_DESTROYED);
-    if (others.length) this.event('bad', `The other burrow${others.length > 1 ? 's' : ''} felt it: hostility surges by ${HOST_NEST_DESTROYED}.`);
+    // Neutral wording: the count would give away burrows the colony has not found.
+    if (others.length) this.event('bad', `The ground trembles: the aliens felt the loss. Hostility surges by ${HOST_NEST_DESTROYED}.`);
   }
 
   private cleanup(): void {
@@ -1554,6 +1559,13 @@ export class Game {
   private robotStep(r: Robot): void {
     r.active = false;
     if (r.dead) return;
+    // Critically low while besieging a burrow: break off and go charge, or the robot
+    // drains to zero in front of the burrow and every rescue walks into the defenders.
+    if (r.firingNest && r.task?.type === 'attack' && this.batteryPct(r) < ROBOT_LOW / 2) {
+      r.firingNest = 0;
+      this.event('warn', `${ROBOT_NAMES[r.kind]} #${r.id} broke off its attack to recharge.`);
+      this.dropTask(r);
+    }
     if (r.firing || r.firingNest) {
       r.active = true;
       return; // stand and fight
