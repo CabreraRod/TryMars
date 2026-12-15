@@ -26,8 +26,10 @@ import { Game, buildingCenter, inDustStorm, sunFactor, threatName, timeOfDay, ty
 import { currentObjective, operations } from '../engine/objectives.ts';
 import { DesyncError, SaveFormatError, SaveVersionError, loadGameFromText, saveGame, serializeSave } from '../engine/persist.ts';
 import { ThreatWatch, alienCentroid } from './alerts.ts';
+import { AlertsPanel } from './alertsPanel.ts';
 import { MATERIAL_NAMES, esc, taskText, unit } from './format.ts';
 import { Fx } from './fx.ts';
+import { Minimap } from './minimap.ts';
 import { LEVEL_COLORS, MAP_PX, PX, clampCamera, render, type View } from './render.ts';
 import { PICK_R, tooltipHtml } from './tooltip.ts';
 
@@ -60,6 +62,11 @@ function centreOn(x: number, y: number) {
 const canvas = document.getElementById('map') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
 const $ = (id: string) => document.getElementById(id)!;
+
+// Map overlays (alerts column, minimap): they read the game and move the camera or the selection only.
+const hud = { game: () => game, view, centreOn, select: (sel: View['selected']) => { view.selected = sel; renderPanels(); } };
+const alertsPanel = new AlertsPanel($('mapwrap'), canvas, hud);
+const minimap = new Minimap($('mapwrap'), canvas, hud);
 
 function seedFromUrl(): number {
   const p = new URLSearchParams(location.search).get('seed');
@@ -642,6 +649,8 @@ document.addEventListener('keydown', (ev) => {
     return;
   }
   else if (ev.key === ' ') { speed = speed === 0 ? 1 : 0; ev.preventDefault(); }
+  else if (ev.key === 'm' || ev.key === 'M') { minimap.toggle(); return; }
+  else if (ev.key === '.') { alertsPanel.jumpToMostSevere(); return; }
   else if (ev.key === 'Escape') { view.placing = null; view.selected = null; }
   else if (ev.key === '+' || ev.key === '=') speed = Math.min(4, speed === 0 ? 1 : speed * 2);
   else if (ev.key === '-') speed = speed <= 1 ? 0 : speed / 2;
@@ -678,6 +687,8 @@ function frame(now: number) {
   }
   fx.update(game, now);
   render(ctx, game, view, fx, now);
+  alertsPanel.update(now);
+  minimap.update(now);
   panelTimer += dt;
   if (panelTimer > 200 && !pressingControl) { panelTimer = 0; renderPanels(); }
   requestAnimationFrame(frame);

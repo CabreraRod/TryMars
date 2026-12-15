@@ -29,6 +29,10 @@ Open http://localhost:5173. Add `?seed=123` to replay a map.
 - `1`–`9` pick a building, click to place (Shift-click keeps placing), right-click or `Esc` cancels.
 - Click a robot or building to inspect it. Fit weapon modules on robots after the crew lands.
 - Wheel zooms, drag or arrows/WASD pan, `Space` pauses, `+`/`-` change speed.
+- Alert cards over the top-left of the map list what needs attention (unpowered or damaged
+  buildings, stranded robots, raids, the habitat schedule...); click one, or press `.` for the
+  most urgent, to jump to it. The minimap (bottom right) moves the camera on click or drag;
+  `M` shows or hides it.
 - Job priorities (0–5) decide what robots do; each robot type is twice as good at its specialty.
   Builders scout unexplored ground when no site needs them ("Scout" priority); nothing can be
   built on dark, unexplored tiles.
