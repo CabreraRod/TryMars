@@ -6,7 +6,7 @@
 // shed load before the storm). Everything is a pure function of the game
 // state, so a match is fully determined by (seed, strategy).
 
-import { DUST_END, DUST_START, MAP_H, MAP_W, type BuildingKind } from '../engine/constants.ts';
+import { DUST_END, DUST_START, MAP_H, MAP_W, type BuildingKind, type Upgrade } from '../engine/constants.ts';
 import type { Game, Order } from '../engine/game.ts';
 import { LANDER_TX, LANDER_TY } from '../engine/world.ts';
 
@@ -112,6 +112,9 @@ export const CAREFUL: Timetable = [
   { at: 4600, kind: 'battery', dx: -1, dy: -1 },
   { at: 5500, kind: 'turret', dx: 4, dy: 4 },
 ];
+
+/** The careful colony plus a research lab once the habitat and the defences are up. */
+export const CAREFUL_LAB: Timetable = [...CAREFUL, { at: 3200, kind: 'lab', dx: 5, dy: 1 }];
 
 /**
  * Economy first: every factory in the opening, more panels, the habitat at sol 1,
@@ -354,6 +357,37 @@ export function armRobots(g: Game): Order[] {
   return [];
 }
 
+/**
+ * Research: every 10 ticks, buys the first upgrade of `wanted` that is not
+ * done yet, as soon as it is affordable (a strict order: it waits for that one).
+ */
+export function researchPlan(wanted: Upgrade[]): Controller {
+  return (g) => {
+    if (g.state.tick % 10 !== 0) return [];
+    const next = wanted.find((u) => !g.hasUpgrade(u));
+    if (!next || g.canResearch(next) !== null) return [];
+    return [{ type: 'research', upgrade: next }];
+  };
+}
+
+/**
+ * Burrow assault: once at least `minArmed` armed robots are working, sends
+ * every armed robot with a battery of 60% or more that is not already on it
+ * to attack the nearest discovered burrow (checked every 50 ticks).
+ */
+export function attackPlan(minArmed: number): Controller {
+  return (g) => {
+    if (g.state.tick % 50 !== 0) return [];
+    const armed = g.state.robots.filter((r) => r.armed && !r.dead);
+    if (armed.length < minArmed) return [];
+    const n = g.nearestKnownNest();
+    if (!n) return [];
+    return armed
+      .filter((r) => !(r.task?.type === 'attack' && r.task.nest === n.id) && g.batteryPct(r) >= 60)
+      .map((r) => ({ type: 'attack', robotId: r.id, nestId: n.id }) as Order);
+  };
+}
+
 function compose(...parts: Controller[]): Controller {
   return (g) => parts.flatMap((p) => p(g));
 }
@@ -379,9 +413,25 @@ export function scoutPlan(early: number, late: number): Controller {
 
 // ---------------------------------------------------------------- strategies
 
-/** Scouts hard, keeps out of burrow territory, faces its first turret toward the nearest burrow. */
-export const careful: Strategy = (g) => compose(scoutPlan(3, 1), timetable(g, CAREFUL, { avoid: true }), legacyStormToggle, armRobots);
-export const noStormPrep: Strategy = (g) => compose(scoutPlan(3, 1), timetable(g, CAREFUL, { avoid: true }), armRobots);
+/** What 'careful' (and its variants) research, in this order. */
+export const CAREFUL_RESEARCH: Upgrade[] = ['weak-points', 'weapons-1'];
+
+/**
+ * Scouts hard, keeps out of burrow territory, faces its first turret toward the
+ * nearest burrow, builds a lab and researches weak points then weapons I. It
+ * never attacks a burrow.
+ */
+export const careful: Strategy = (g) =>
+  compose(scoutPlan(3, 1), timetable(g, CAREFUL_LAB, { avoid: true }), legacyStormToggle, armRobots, researchPlan(CAREFUL_RESEARCH));
+/** The careful colony without its storm battery (the one due at tick 4600, just before the storm). */
+export const CAREFUL_LAB_NO_STORM_BATTERY: Timetable = CAREFUL_LAB.filter((s) => !(s.kind === 'battery' && s.at === 4600));
+
+/** 'careful' without any storm preparation: no storm battery, factories left on. */
+export const noStormPrep: Strategy = (g) =>
+  compose(scoutPlan(3, 1), timetable(g, CAREFUL_LAB_NO_STORM_BATTERY, { avoid: true }), armRobots, researchPlan(CAREFUL_RESEARCH));
+/** 'careful' that, once two robots are armed, sends them to destroy the nearest burrow. */
+export const aggressive: Strategy = (g) =>
+  compose(scoutPlan(3, 1), timetable(g, CAREFUL_LAB, { avoid: true }), legacyStormToggle, armRobots, researchPlan(CAREFUL_RESEARCH), attackPlan(2));
 /** Builds wherever is nearest, territory or not; default scouting. */
 export const greedyEco: Strategy = (g) => compose(timetable(g, GREEDY_ECO), shedFactoriesForStorm, armRobots);
 export const turtle: Strategy = (g) => compose(timetable(g, TURTLE, { avoid: true }), shedFactoriesForStorm, armRobots);
@@ -392,6 +442,11 @@ export const idle: Strategy = () => () => [];
 export const carefulRebuild: Strategy = (g) =>
   compose(scoutPlan(3, 1), timetable(g, CAREFUL, { avoid: true, rebuild: 50 }), legacyStormToggle, armRobots);
 export const greedyNoEarlyTurret: Strategy = (g) => compose(timetable(g, GREEDY_NO_EARLY_TURRET), shedFactoriesForStorm, armRobots);
+/** Diagnostic: 'careful' that keeps its storm battery but never sheds factories. */
+export const noStormShed: Strategy = (g) =>
+  compose(scoutPlan(3, 1), timetable(g, CAREFUL_LAB, { avoid: true }), armRobots, researchPlan(CAREFUL_RESEARCH));
+/** Diagnostic: 'careful' without the lab and research (the 0.2 careful colony). */
+export const carefulNoLab: Strategy = (g) => compose(scoutPlan(3, 1), timetable(g, CAREFUL, { avoid: true }), legacyStormToggle, armRobots);
 export const rushHabitatNaive: Strategy = (g) => compose(timetable(g, RUSH_HABITAT_NAIVE, { avoid: true }), shedFactoriesForStorm, armRobots);
 
 export const STRATEGIES: Record<string, Strategy> = {
@@ -401,6 +456,7 @@ export const STRATEGIES: Record<string, Strategy> = {
   'no-storm-prep': noStormPrep,
   idle,
   'rush-habitat': rushHabitat,
+  aggressive,
 };
 
 /** The archetypes run by `--strategies all`. */
@@ -410,6 +466,8 @@ export const VARIANTS: Record<string, Strategy> = {
   'careful-rebuild': carefulRebuild,
   'greedy-no-early-turret': greedyNoEarlyTurret,
   'rush-habitat-naive': rushHabitatNaive,
+  'no-storm-shed': noStormShed,
+  'careful-no-lab': carefulNoLab,
 };
 
 /**

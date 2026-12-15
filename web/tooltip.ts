@@ -1,6 +1,6 @@
 // Hover tooltip for the map: what is under the cursor, in words.
 
-import { BUILDINGS, MAP_H, MAP_W, ROBOT_HP, ROBOT_NAMES, TILE } from '../engine/constants.ts';
+import { ALIEN_KIND_SPECS, BUILDINGS, MAP_H, MAP_W, NEST_HP, ROBOT_HP, ROBOT_NAMES, TILE } from '../engine/constants.ts';
 import { levelOf, threatName, type Game } from '../engine/game.ts';
 import { esc, taskText } from './format.ts';
 import { PX } from './render.ts';
@@ -27,10 +27,11 @@ export function tooltipHtml(g: Game, mx: number, my: number): string {
 
   if (!g.isExplored(tx, ty)) return '<b>Unexplored ground</b><div class="tt-muted">Robots scout it when they have nothing else to do (job priority "Scout"). Nothing can be built here yet.</div>';
   const nest = g.state.nests.find((n) => n.discovered && n.tx === tx && n.ty === ty);
+  if (nest && nest.hp <= 0) return '<b>Ruined burrow</b><div class="tt-muted">Destroyed by the colony. Nothing comes out of it any more.</div>';
   if (nest) {
     const lvl = levelOf(nest.hostility);
-    return `<b>Alien burrow</b><div>Threat ${lvl} · ${threatName(lvl)} · hostility ${nest.hostility}/1000</div>
-      <div class="tt-muted">Its territory is the dashed ring. Building or digging there, and killing its creatures, make it angrier.</div>`;
+    return `<b>Alien burrow</b><div>Threat ${lvl} · ${threatName(lvl)} · hostility ${nest.hostility}/1000 · HP ${nest.hp}/${NEST_HP}</div>
+      <div class="tt-muted">Its territory is the dashed ring. Building or digging there, and killing its creatures, make it angrier. Armed robots can attack it; it will fight back.</div>`;
   }
   const r = near(g.state.robots);
   if (r) {
@@ -41,8 +42,12 @@ export function tooltipHtml(g: Game, mx: number, my: number): string {
   const a = near(g.state.aliens);
   if (a) {
     if (a.role === 'observer') return '<b>Watcher</b><div class="tt-muted">It watches the colony from the edge of its territory, then goes home. It does no harm.</div>';
-    return `<b>${a.arrival ? 'Large alien' : 'Alien'}</b><div>HP ${a.hp}/${a.maxHp}</div>`;
+    const k = ALIEN_KIND_SPECS[a.kind];
+    const what = { crawler: 'Goes for buildings and nearby robots.', runner: 'Fast and frail; hunts robots.', brute: 'Slow and armoured; smashes buildings. Weak points research removes its armour.', spitter: 'Spits at buildings from 2.5 tiles away.' }[a.kind];
+    return `<b>${k.name}${a.role === 'defender' ? ' (burrow defender)' : a.arrival ? ' (assault)' : ''}</b><div>HP ${a.hp}/${a.maxHp}</div><div class="tt-muted">${what}</div>`;
   }
+  const d = near(g.state.drops);
+  if (d) return '<b>Alien specimen</b><div class="tt-muted">Haulers carry it to a research lab, where it becomes research points.</div>';
 
   const b = g.occupied(tx, ty);
   const ice = g.isIce(tx, ty);

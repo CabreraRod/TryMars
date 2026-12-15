@@ -13,7 +13,9 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
 - `cli/` is headless tooling (runner, scripted player, checks). It uses the same public
   engine API as the UI.
 - Any new player action is a new `Order` variant handled in `Game.order()`, so it is
-  logged and replayable.
+  logged and replayable, and is accepted by `validateOrder` in `engine/persist.ts` (saves
+  reject unknown orders). Orders: place, cancel, toggle, priority, minerMode, arm,
+  queueRobot, attack, recall, research.
 
 ## Determinism rules (engine/)
 
@@ -42,8 +44,10 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
 - Energy (`J`) and every material move only via `Ledger.post` (transfer between
   accounts) or `Ledger.convert` (recipe; mass in must equal mass out by `KG_PER_UNIT`).
   Never assign to a stock directly.
-- Sources and sinks are explicit accounts (e.g. `earth` for the starting kit); nothing
-  is created or destroyed silently.
+- Sources and sinks are explicit accounts (e.g. `earth` for the starting kit, `alien`
+  for the specimen a killed creature leaves, `analysed` for specimens a lab used up);
+  nothing is created or destroyed silently. Research points are a counter in
+  `state.research`, not a material: they have no mass and never enter the ledger.
 - `ledger.audit()` must return `[]` after every tick. Overdrafts throw; fix the caller,
   do not clamp in the ledger.
 
@@ -59,8 +63,23 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
 - **Material**: add to the `Material` type, `MATERIALS` and `KG_PER_UNIT` (kg per unit;
   `J` is massless). Any recipe that uses it must still balance.
 - **Waves / timing**: `WAVES` (only the crew-arrival assault; it spawns at the burrows and is
-  scaled by hostility), `DUST_*`, `CREW_LANDING_SOL`. Watts are converted with
-  `joulesPerTick()`; never hand-compute J per tick.
+  scaled by hostility), `DUST_*`, `STORM_RAID_TICK` (the raid the storm brings forward),
+  `CREW_LANDING_SOL`. Watts are converted with `joulesPerTick()`; never hand-compute J per tick.
+- **Creature kind**: add to `AlienKind`, `ALIEN_KINDS` and `ALIEN_KIND_SPECS` (hp, robot and
+  building damage as percentages of the raid/wave spec, speed, reach, armour %), put it in
+  `RAID_MIX` (per threat level, index 0 = level 2) and/or `WAVE_MIX` (composition is by
+  index, no RNG), handle special targeting in `Game.retarget`, then give it its own
+  **shape** in `web/render.ts` (`drawAlien`; never colour alone) and a tooltip line.
+- **Upgrade**: add to `Upgrade`, `UPGRADES` (name, cost in research points, optional
+  `requires`, help) and `UPGRADE_ORDER` (display order; `engine/persist.ts` validates
+  upgrade ids against it). Apply the effect through a `Game` helper (`armedDps`,
+  `armedRange`, `turretFireW`, `raidWarning`, `damageTo`) with an integer percentage
+  constant (`WEAPONS_*`, `CAPACITOR_PCT`, `WEAK_POINTS_PCT`, `TRACKING_WARNING`).
+- **Research lab**: `LAB_POINTS` per specimen, `LAB_TICKS` per specimen, `LAB_SPECIMEN_CAP`,
+  `COLLECT_KEEP_OUT` (tiles around a standing burrow where robots leave specimens alone).
+- **Burrow attacks**: `NEST_HP`, `NEST_ALERT_TICKS`, `NEST_DEFENDER*`, `NEST_DEFEND_*`,
+  `NEST_HIT_STEP` / `HOST_NEST_HIT` (own hostility per damage), `HOST_NEST_DESTROYED`
+  (every other burrow). Turrets never target burrows; only the `attack` order does.
 - **Burrows and hostility**: placement `NEST_*` (count, distance band, spacing, ice rule,
   territory radius, hp; generated in `engine/world.ts`), hostility sources `HOST_*` and
   `HOSTILITY_PERIOD`, levels `THREAT_LEVELS` / `THREAT_NAMES`, raids per level `RAIDS`
@@ -75,7 +94,7 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
 
 ## Tuning workflow
 
-1. Record the baseline: `npm run sim -- 1 20` (prints `won N/M`; currently 16/20).
+1. Record the baseline: `npm run sim -- 1 20` (prints `won N/M`; currently 15/20).
 2. Change constants only (one idea per change).
 3. Re-run the same sweep, and a wider one (`npm run sim -- 1 100`) for anything that
    moves the result. Compare win rate and loss reasons against the baseline.
@@ -83,6 +102,11 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
    (`npm run check:balance`, i.e. `cli/check-balance.ts 1 20 14`). If a deliberate
    difficulty change needs a new floor, change it in that `package.json` script in the
    same PR and say why.
+
+5. For anything that touches balance, also run `npx tsx cli/sweep.ts --seeds 1-100
+   --strategies all` before and after; it regenerates `reports/BALANCE.md` above the
+   hand-written findings (which it keeps). Targets: careful 75-90%, no archetype above
+   95%, idle 0%, no-storm-prep at least 8 points below careful.
 
 ## Testing expectations
 

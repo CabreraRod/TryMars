@@ -7,10 +7,13 @@ import {
   CREW_LANDING_SOL,
   HABITAT_O2_KG,
   HABITAT_WATER_KG,
+  LAB_POINTS,
   MAP_SURVEY_PCT,
   MAP_SURVEY_RADIUS,
   TILE,
   TURRET_RANGE,
+  UPGRADES,
+  UPGRADE_ORDER,
   type BuildingKind,
 } from './constants.ts';
 import { buildingCenter, compassDir, nestCenter, type Game } from './game.ts';
@@ -46,7 +49,7 @@ export interface Objective {
 /** Order in which missions are suggested (the guidance the panel highlights). */
 const SUGGEST = [
   'power', 'ice', 'battery', 'pad', 'water', 'parts', 'nest', 'turret', 'habitat', 'oxygen',
-  'reserve', 'stock', 'map', 'observer', 'repair', 'landing', 'crew',
+  'reserve', 'stock', 'map', 'observer', 'repair', 'specimen', 'research', 'landing', 'crew',
 ];
 
 /** Display order of the operations. */
@@ -91,6 +94,8 @@ export function operations(g: Game): Operation[] {
   const known = g.nearestKnownNest();
   const nestDir = known ? compassDir(nestCenter(known).x, nestCenter(known).y) : '';
   const damaged = s.buildings.some((b) => b.built && b.hp < BUILDINGS[b.kind].hp);
+  const hasLab = count(g, 'lab') > 0;
+  const cheapest = Math.min(...UPGRADE_ORDER.filter((u) => !UPGRADES[u].requires).map((u) => UPGRADES[u].cost));
 
   const raw: { id: string; title: string; lockedHint: string; unlocked: boolean; missions: Mission[] }[] = [
     {
@@ -234,6 +239,20 @@ export function operations(g: Game): Operation[] {
             ? 'Builders repair damaged buildings with one part per 40 HP (job "Repair"). Keep parts at the lander.'
             : 'Nothing is damaged yet. When a raid hits, builders repair with parts from the lander.',
           done: s.stats.repairs > 0,
+        },
+        {
+          id: 'specimen',
+          text: 'Analyse an alien specimen',
+          hint: hasLab
+            ? `Every creature killed leaves a specimen where it fell. Haulers carry them to the lab (job "Haul"), which turns each into ${LAB_POINTS} research points.`
+            : `Build a research lab (key ${BUILDINGS.lab.key}, ${BUILDINGS.lab.parts} parts). Every creature killed leaves a specimen; haulers carry them to the lab.`,
+          done: s.stats.specimens > 0,
+        },
+        {
+          id: 'research',
+          text: `Research an upgrade (${s.research.points} points)`,
+          hint: `Spend research points in the colony panel. The cheapest upgrade costs ${cheapest}. Weak points help turrets and armed robots alike.`,
+          done: s.research.done.length > 0,
         },
       ],
     },

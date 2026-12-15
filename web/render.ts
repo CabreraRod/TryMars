@@ -1,7 +1,7 @@
 // Draws the match on a 2D canvas. Reads the engine state; never changes it.
 
-import { BUILDINGS, MAP_H, MAP_SURVEY_RADIUS, MAP_W, NEST_TERRITORY, ROBOT_BATTERY, TILE, TURRET_RANGE, type BuildingKind } from '../engine/constants.ts';
-import { buildingCenter, inDustStorm, levelOf, nestCenter, sunFactor, type Alien, type Building, type Game, type Nest, type Robot } from '../engine/game.ts';
+import { ALIEN_KIND_SPECS, BUILDINGS, LAB_TICKS, MAP_H, MAP_SURVEY_RADIUS, MAP_W, NEST_HP, NEST_TERRITORY, ROBOT_BATTERY, TILE, TURRET_RANGE, type BuildingKind } from '../engine/constants.ts';
+import { buildingCenter, inDustStorm, levelOf, nestCenter, sunFactor, type Alien, type Building, type Drop, type Game, type Nest, type Robot } from '../engine/game.ts';
 import { LANDER_CX, LANDER_CY } from '../engine/world.ts';
 import type { Fx } from './fx.ts';
 
@@ -39,6 +39,7 @@ const COLORS: Record<BuildingKind, string> = {
   habitat: '#e0d6c8',
   turret: '#9f3f4f',
   robotbay: '#6f4f8f',
+  lab: '#4f8f8a',
 };
 const LABELS: Record<BuildingKind, string> = {
   lander: 'LANDER',
@@ -51,6 +52,7 @@ const LABELS: Record<BuildingKind, string> = {
   habitat: 'HAB',
   turret: 'LZ',
   robotbay: 'RB',
+  lab: 'LAB',
 };
 const ROBOT_COLORS = { builder: '#ffd23f', miner: '#ff8a3d', hauler: '#3dd6c6' };
 /** Robot kinds also carry a letter, so they never rely on colour alone. */
@@ -148,13 +150,14 @@ function drawBuildingHud(ctx: CanvasRenderingContext2D, g: Game, b: Building, se
     if (spec.power > 0) {
       const gx = x + w - 3.5;
       const gy = y + 3.5;
-      const idleFactory = spec.recipe && !b.powered && b.work === 0;
+      const idleFactory = (spec.recipe || b.kind === 'lab') && !b.powered && b.work === 0;
       if (!b.enabled) offGlyph(ctx, gx, gy);
       else if (b.powered) boltGlyph(ctx, gx, gy, false);
       else if (!idleFactory && b.kind !== 'robotbay') boltGlyph(ctx, gx, gy, true);
     }
     if (b.kind === 'battery' || b.kind === 'lander') bar(ctx, x + 1, y + w - 4, w - 2, g.stock(b, 'J') / spec.storage!, '#6fd08c');
     if (spec.recipe && b.work > 0) bar(ctx, x + 1, y + w - 4, w - 2, b.work / spec.recipe.ticks, '#ffd23f');
+    if (b.kind === 'lab' && b.work > 0) bar(ctx, x + 1, y + w - 4, w - 2, b.work / LAB_TICKS, '#9be8d8');
   }
   if (b.hp < (b.built ? spec.hp : Math.floor(spec.hp / 4))) bar(ctx, x + 1, y - 1, w - 2, b.hp / spec.hp, '#ff6b6b');
   if (selected) {
@@ -372,27 +375,104 @@ function drawObserver(ctx: CanvasRenderingContext2D, a: Alien) {
   ctx.fill();
 }
 
-function drawAlien(ctx: CanvasRenderingContext2D, a: Alien, flash: number) {
-  if (a.role === 'observer') return drawObserver(ctx, a);
-  const x = px(a.x);
-  const y = px(a.y);
-  const r = a.arrival ? 6 : 5;
-  // Spiky diamond: eight points, so it never looks like a round robot.
-  ctx.fillStyle = flash > 0 ? `rgb(${Math.round(90 + flash * 165)},${Math.round(30 + flash * 200)},${Math.round(120 + flash * 135)})` : a.arrival ? '#5a1a6e' : '#3d1450';
-  ctx.strokeStyle = '#d06bff';
-  ctx.lineWidth = 1;
+/** Drawn radius of an alien, map pixels (also used for its hp bar). */
+function alienRadius(a: Alien): number {
+  const base = a.arrival ? 6 : 5;
+  return a.kind === 'brute' ? base + 2 : a.kind === 'runner' ? base - 1 : base;
+}
+
+/** Closed polygon from (angle offset, radius) points around (x, y). */
+function poly(ctx: CanvasRenderingContext2D, x: number, y: number, pts: [number, number][]) {
   ctx.beginPath();
-  for (let i = 0; i < 8; i++) {
-    const ang = (i * Math.PI) / 4 - Math.PI / 2;
-    const rr = i % 2 === 0 ? r : r * 0.55;
+  pts.forEach(([ang, rr], i) => {
     const vx = x + Math.cos(ang) * rr;
     const vy = y + Math.sin(ang) * rr;
     if (i === 0) ctx.moveTo(vx, vy);
     else ctx.lineTo(vx, vy);
-  }
+  });
   ctx.closePath();
+}
+
+/**
+ * Creatures are told apart by shape, never by colour alone (and none of them
+ * is round like a robot): crawler a spiky eight-point star, runner a narrow
+ * arrowhead, brute a heavy hexagon with a thick rim, spitter a four-point star
+ * with a hollow core. Defenders get a dotted halo.
+ */
+function drawAlien(ctx: CanvasRenderingContext2D, a: Alien, flash: number) {
+  if (a.role === 'observer') return drawObserver(ctx, a);
+  const x = px(a.x);
+  const y = px(a.y);
+  const r = alienRadius(a);
+  ctx.fillStyle = flash > 0 ? `rgb(${Math.round(90 + flash * 165)},${Math.round(30 + flash * 200)},${Math.round(120 + flash * 135)})` : a.arrival ? '#5a1a6e' : '#3d1450';
+  ctx.strokeStyle = '#d06bff';
+  ctx.lineWidth = 1;
+  const up = -Math.PI / 2;
+  if (a.kind === 'runner') {
+    poly(ctx, x, y, [[up, r * 1.2], [up + 2.5, r], [up + Math.PI, r * 0.3], [up - 2.5, r]]);
+  } else if (a.kind === 'brute') {
+    poly(ctx, x, y, Array.from({ length: 6 }, (_, i) => [(i * Math.PI) / 3, r] as [number, number]));
+    ctx.lineWidth = 2;
+  } else if (a.kind === 'spitter') {
+    poly(ctx, x, y, Array.from({ length: 8 }, (_, i) => [(i * Math.PI) / 4 + up, i % 2 === 0 ? r : r * 0.3] as [number, number]));
+  } else {
+    poly(ctx, x, y, Array.from({ length: 8 }, (_, i) => [(i * Math.PI) / 4 + up, i % 2 === 0 ? r : r * 0.55] as [number, number]));
+  }
   ctx.fill();
   ctx.stroke();
+  if (a.kind === 'spitter') {
+    ctx.strokeStyle = '#b8ff7a';
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.arc(x, y, 1.4, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  if (a.role === 'defender') {
+    ctx.strokeStyle = 'rgba(208,107,255,0.8)';
+    ctx.setLineDash([1, 2]);
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.arc(x, y, r + 2, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+}
+
+/** A spitter in reach of its building: a dotted arc of spit. */
+function drawSpit(ctx: CanvasRenderingContext2D, g: Game, a: Alien, now: number) {
+  if (a.kind !== 'spitter' || a.target?.k !== 'b') return;
+  const b = g.building(a.target.id);
+  if (!b) return;
+  const c = buildingCenter(b);
+  const reach = ALIEN_KIND_SPECS.spitter.range;
+  if ((a.x - c.x) ** 2 + (a.y - c.y) ** 2 > reach * reach) return;
+  ctx.strokeStyle = 'rgba(184,255,122,0.85)';
+  ctx.lineWidth = 1.2;
+  ctx.setLineDash([1.5, 2.5]);
+  ctx.lineDashOffset = -now / 60;
+  ctx.beginPath();
+  const mx = (px(a.x) + px(c.x)) / 2;
+  const my = (px(a.y) + px(c.y)) / 2 - 6;
+  ctx.moveTo(px(a.x), px(a.y));
+  ctx.quadraticCurveTo(mx, my, px(c.x), px(c.y));
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.lineDashOffset = 0;
+}
+
+/** A specimen on the ground: a small capsule with a cap, so it reads as an item, not a creature. */
+function drawDrop(ctx: CanvasRenderingContext2D, d: Drop) {
+  const x = px(d.x);
+  const y = px(d.y);
+  ctx.fillStyle = '#9be8d8';
+  ctx.strokeStyle = '#123';
+  ctx.lineWidth = 0.8;
+  ctx.beginPath();
+  ctx.rect(x - 1.5, y - 2.5, 3, 5);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#123';
+  ctx.fillRect(x - 1.5, y - 2.5, 3, 1.2);
 }
 
 // ---------- burrows and fog ----------
@@ -400,7 +480,29 @@ function drawAlien(ctx: CanvasRenderingContext2D, a: Alien, flash: number) {
 /** Threat-level colours; the level number is always shown next to them. */
 export const LEVEL_COLORS = ['#9fd08c', '#f2c14e', '#ff8a3d', '#ff4d4d'];
 
+/** A destroyed burrow: grey rubble with a crack, no territory ring. */
+function drawRuin(ctx: CanvasRenderingContext2D, n: Nest) {
+  const c = nestCenter(n);
+  const x = px(c.x);
+  const y = px(c.y);
+  ctx.fillStyle = '#4a403c';
+  ctx.strokeStyle = '#8a7d76';
+  ctx.lineWidth = 1;
+  for (const [dx, dy, r] of [[-3, 1, 3.5], [2.5, 2, 3], [0, -2.5, 3.2], [4, -2, 2]] as const) {
+    ctx.beginPath();
+    ctx.arc(x + dx, y + dy, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.strokeStyle = '#1a1412';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(x - 5, y - 4); ctx.lineTo(x - 1, y); ctx.lineTo(x - 2, y + 2); ctx.lineTo(x + 4, y + 5);
+  ctx.stroke();
+}
+
 function drawNest(ctx: CanvasRenderingContext2D, n: Nest, now: number) {
+  if (n.hp <= 0) return drawRuin(ctx, n);
   const c = nestCenter(n);
   const x = px(c.x);
   const y = px(c.y);
@@ -437,19 +539,21 @@ function drawNest(ctx: CanvasRenderingContext2D, n: Nest, now: number) {
   ctx.fill();
 }
 
-/** Level badge over a burrow (drawn above the night overlay). */
+/** Level badge over a burrow, and its hp bar once damaged (drawn above the night overlay). */
 function drawNestHud(ctx: CanvasRenderingContext2D, n: Nest) {
   const c = nestCenter(n);
+  const ruin = n.hp <= 0;
   const lvl = levelOf(n.hostility);
   ctx.font = 'bold 6px system-ui';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'bottom';
   ctx.lineWidth = 2;
   ctx.strokeStyle = '#000';
-  const label = `BURROW · L${lvl}`;
+  const label = ruin ? 'RUIN' : `BURROW · L${lvl}`;
   ctx.strokeText(label, px(c.x), px(c.y) - 9);
-  ctx.fillStyle = LEVEL_COLORS[lvl - 1];
+  ctx.fillStyle = ruin ? '#bbb' : LEVEL_COLORS[lvl - 1];
   ctx.fillText(label, px(c.x), px(c.y) - 9);
+  if (!ruin && n.hp < NEST_HP) bar(ctx, px(c.x) - 8, px(c.y) + 9, 16, n.hp / NEST_HP, '#d06bff');
 }
 
 let fogCache: { seed: number; count: number; canvas: HTMLCanvasElement } | null = null;
@@ -530,17 +634,20 @@ export function render(ctx: CanvasRenderingContext2D, g: Game, view: View, fx: F
     ctx.fill();
   }
   for (const r of s.robots) {
-    if (!r.firing) continue;
-    const a = s.aliens.find((x) => x.id === r.firing);
-    if (!a) continue;
+    const a = r.firing ? s.aliens.find((x) => x.id === r.firing) : undefined;
+    const n = !a && r.firingNest ? g.nest(r.firingNest) : undefined;
+    const to = a ?? (n ? nestCenter(n) : undefined);
+    if (!to) continue;
     ctx.strokeStyle = 'rgba(120,255,255,0.85)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(px(r.x), px(r.y));
-    ctx.lineTo(px(a.x), px(a.y));
+    ctx.lineTo(px(to.x), px(to.y));
     ctx.stroke();
   }
 
+  for (const d of s.drops) drawDrop(ctx, d);
+  for (const a of s.aliens) drawSpit(ctx, g, a, now);
   for (const r of s.robots) drawRobotBody(ctx, r, fx.flash('r' + r.id, now));
   for (const a of s.aliens) drawAlien(ctx, a, fx.flash('a' + a.id, now));
 
@@ -564,7 +671,7 @@ export function render(ctx: CanvasRenderingContext2D, g: Game, view: View, fx: F
   for (const b of s.buildings) drawBuildingHud(ctx, g, b, view.selected?.k === 'b' && view.selected.id === b.id);
   for (const r of s.robots) drawRobotHud(ctx, g, r, view.selected?.k === 'r' && view.selected.id === r.id);
   for (const a of s.aliens) {
-    const r = a.arrival ? 6 : 5;
+    const r = alienRadius(a);
     if (a.hp < a.maxHp && visible(g, a.x, a.y)) bar(ctx, px(a.x) - 5, px(a.y) - r - 4, 10, a.hp / a.maxHp, '#d06bff');
   }
   for (const n of s.nests) if (n.discovered) drawNestHud(ctx, n);
