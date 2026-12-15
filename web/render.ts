@@ -622,6 +622,7 @@ function drawOffscreenArrows(ctx: CanvasRenderingContext2D, g: Game, view: View,
   const groups = new Map<number, { n: number; dx: number; dy: number }>();
   for (const a of g.state.aliens) {
     if (a.role === 'observer') continue; // watchers are not a threat
+    if (!g.isExplored(Math.floor(a.x / TILE), Math.floor(a.y / TILE))) continue; // never point at aliens hidden in the fog
     const sx = (px(a.x) - view.camX) * z;
     const sy = (px(a.y) - view.camY) * z;
     if (sx >= 0 && sx <= W && sy >= 0 && sy <= H) continue;
