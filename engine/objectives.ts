@@ -1,10 +1,19 @@
-// The Act 1 campaign as Operations: numbered groups of missions with hints.
+// The campaign as Operations: numbered groups of missions with hints. Act 2
+// unlocks Operation 04 and adds missions to 05, 06 and 08 (shown from Act 2 on).
 // Mission completion latches in state (state.objectivesDone, by mission id),
 // so a mission stays done even if the building is later lost.
 
 import {
   BUILDINGS,
+  CO2_CAPTURE_KG,
+  CO2_CAPTURE_TICKS,
+  CREW2_COLONISTS,
+  CREW2_SOL,
   CREW_LANDING_SOL,
+  DEPOT_CAPACITY_KG,
+  HABITAT_CAPACITY,
+  RESERVE_CH4_KG,
+  RESERVE_O2_KG,
   HABITAT_O2_KG,
   HABITAT_WATER_KG,
   LAB_POINTS,
@@ -50,7 +59,14 @@ export interface Objective {
 const SUGGEST = [
   'power', 'ice', 'battery', 'pad', 'water', 'parts', 'nest', 'turret', 'habitat', 'oxygen',
   'reserve', 'stock', 'map', 'observer', 'repair', 'specimen', 'research', 'landing', 'crew',
+  'greenhouse', 'co2', 'sabatier', 'depot', 'habitat2', 'food', 'armory', 'propellant', 'ship2', 'assault2',
 ];
+
+/** Act 2: the food reserve Operation 05 asks for, kg in the habitat. */
+export const FOOD_RESERVE_KG = 100;
+
+/** A mission that only exists from Act 2 on. */
+type RawMission = Mission & { act2?: boolean };
 
 /** Display order of the operations. */
 const OP_ORDER = ['01', '02', '03', '05', '07', '08', '06', '04'];
@@ -96,8 +112,13 @@ export function operations(g: Game): Operation[] {
   const damaged = s.buildings.some((b) => b.built && b.hp < BUILDINGS[b.kind].hp);
   const hasLab = count(g, 'lab') > 0;
   const cheapest = Math.min(...UPGRADE_ORDER.filter((u) => !UPGRADES[u].requires).map((u) => UPGRADES[u].cost));
+  const act2 = s.act >= 2;
+  const hab1 = g.habitat();
+  const food = hab1 ? g.stock(hab1, 'food') : 0;
+  const ship = g.ship2Status();
+  const need2 = s.ship2Landed ? s.crew.colonists : ship.need;
 
-  const raw: { id: string; title: string; lockedHint: string; unlocked: boolean; missions: Mission[] }[] = [
+  const raw: { id: string; title: string; lockedHint: string; unlocked: boolean; missions: RawMission[] }[] = [
     {
       id: '01',
       title: 'Reconnaissance',
@@ -194,6 +215,20 @@ export function operations(g: Game): Operation[] {
           hint: `Now: ${hab.water} kg water, ${hab.o2} kg oxygen, ${hab.powered ? 'powered' : 'no power'}. Raise the haul priority if stocks lag.`,
           done: hab.ok || s.crewLanded,
         },
+        {
+          id: 'greenhouse',
+          act2: true,
+          text: 'Grow food: build a greenhouse',
+          hint: `The crew's food runs out in about three sols. A greenhouse (key G) turns CO2 and water into food (and some oxygen); it needs CO2 from a capture unit (key C) and water. One feeds about four colonists.`,
+          done: count(g, 'greenhouse') >= 1 && s.stats.foodMade >= 15,
+        },
+        {
+          id: 'food',
+          act2: true,
+          text: `Keep a food reserve of ${FOOD_RESERVE_KG} kg in the habitat (${food} kg)`,
+          hint: 'Haulers carry food from the greenhouses to the habitat. Eight colonists after the second landing eat twice as much: a second greenhouse helps.',
+          done: food >= FOOD_RESERVE_KG,
+        },
       ],
     },
     {
@@ -254,6 +289,13 @@ export function operations(g: Game): Operation[] {
           hint: `Spend research points in the colony panel. The cheapest upgrade costs ${cheapest}. Weak points help turrets and armed robots alike.`,
           done: s.research.done.length > 0,
         },
+        {
+          id: 'armory',
+          act2: true,
+          text: 'Machine a weapon module at an armory',
+          hint: `An armory (key K, ${BUILDINGS.armory.parts} parts) turns 2 parts into a weapon module. Haulers bring modules to the lander; fit them on robots. With enough armed robots, attacking a burrow becomes a real option.`,
+          done: s.stats.modulesMade >= 1,
+        },
       ],
     },
     {
@@ -272,6 +314,27 @@ export function operations(g: Game): Operation[] {
           id: 'crew',
           text: 'Survive the arrival assault',
           hint: 'The crew brings weapon modules. Select a robot and fit one, then hold off the waves from the burrows.',
+          done: act2 || s.outcome === 'won',
+        },
+        {
+          id: 'habitat2',
+          act2: true,
+          text: `Make room for ${need2} colonists (${g.habitatCapacity()} now)`,
+          hint: `Each habitat holds ${HABITAT_CAPACITY}. The second ship brings ${CREW2_COLONISTS} more colonists on sol ${CREW2_SOL}: build a second habitat (key 7) and keep it powered.`,
+          done: g.habitatCapacity() >= need2,
+        },
+        {
+          id: 'ship2',
+          act2: true,
+          text: `Receive the second ship on sol ${CREW2_SOL}`,
+          hint: `It lands only if there is room for everyone and ${RESERVE_CH4_KG} kg methane + ${RESERVE_O2_KG} kg oxygen wait in the fuel depots (Operation 04). Its landing rouses the burrows again.`,
+          done: s.ship2Landed,
+        },
+        {
+          id: 'assault2',
+          act2: true,
+          text: 'Survive the second arrival assault',
+          hint: 'The second crew brings weapon modules too. Keep turrets powered and armed robots near the habitats.',
           done: s.outcome === 'won',
         },
       ],
@@ -279,19 +342,50 @@ export function operations(g: Game): Operation[] {
     {
       id: '04',
       title: 'Fuel production',
-      lockedHint: 'Act 2.',
-      unlocked: false,
-      missions: [],
+      lockedHint: 'Act 2: beat the crew assault first.',
+      unlocked: act2,
+      missions: [
+        {
+          id: 'co2',
+          act2: true,
+          text: 'Capture CO2 from the atmosphere',
+          hint: `A CO2 capture unit (key C) compresses ${CO2_CAPTURE_KG} kg of CO2 every ${CO2_CAPTURE_TICKS} ticks while powered. Haulers take it to greenhouses first, then to the Sabatier reactor.`,
+          done: count(g, 'co2capture') >= 1 && s.stats.co2Captured >= 20,
+        },
+        {
+          id: 'sabatier',
+          act2: true,
+          text: 'Make methane in a Sabatier reactor',
+          hint: 'The reactor (key R) combines CO2 with hydrogen from the electrolyzer: 11 kg CO2 + 2 kg H2 -> 4 kg methane + 9 kg water. The electrolyzer must keep running, so it needs water.',
+          done: count(g, 'sabatier') >= 1 && s.stats.ch4Made >= 8,
+        },
+        {
+          id: 'depot',
+          act2: true,
+          text: 'Build a fuel depot',
+          hint: `A depot (key P) holds ${DEPOT_CAPACITY_KG} kg of methane and oxygen together. The reserve needs ${RESERVE_CH4_KG + RESERVE_O2_KG} kg, so plan for two.`,
+          done: count(g, 'fueldepot') >= 1,
+        },
+        {
+          id: 'propellant',
+          act2: true,
+          text: `Fill the depots: ${RESERVE_CH4_KG} kg methane, ${RESERVE_O2_KG} kg oxygen (${ship.ch4} / ${ship.o2})`,
+          hint: `The second ship loads this reserve for its return flight when it lands on sol ${CREW2_SOL}. Oxygen beyond the habitat's buffer goes to the depots automatically.`,
+          done: s.ship2Landed || (ship.ch4 >= RESERVE_CH4_KG && ship.o2 >= RESERVE_O2_KG),
+        },
+      ],
     },
   ];
 
   const byId = new Map(raw.map((o) => [o.id, o]));
   return OP_ORDER.map((id) => {
     const o = byId.get(id)!;
-    for (const m of o.missions) if (s.objectivesDone.includes(m.id)) m.done = true;
-    const allDone = o.missions.length > 0 && o.missions.every((m) => m.done);
+    const missions: Mission[] = o.missions
+      .filter((m) => act2 || !m.act2)
+      .map((m) => ({ id: m.id, text: m.text, hint: m.hint, done: m.done || s.objectivesDone.includes(m.id) }));
+    const allDone = missions.length > 0 && missions.every((m) => m.done);
     const status: OperationStatus = allDone ? 'done' : o.unlocked ? 'active' : 'locked';
-    return { id: o.id, title: o.title, status, lockedHint: o.lockedHint, missions: o.missions };
+    return { id: o.id, title: o.title, status, lockedHint: o.lockedHint, missions };
   });
 }
 
