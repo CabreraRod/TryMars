@@ -66,7 +66,18 @@ Open http://localhost:5173. Add `?seed=123` to replay a map.
 npm test          # conservation, determinism and playthrough tests
 npm run sim -- 1 20   # headless scripted player on seeds 1–20
 npm run typecheck
+npm run e2e       # browser end-to-end tests (Playwright), see below
 ```
+
+End-to-end tests live in `e2e/` and drive the real page in an installed Chrome (no browser
+download; on Windows without Chrome they use Edge, and `PW_CHANNEL=...` picks another
+channel). `npm run e2e` starts the dev server on port 5199 by itself and runs every test in a
+desktop and a 390×844 viewport; `npm run e2e:ui` opens Playwright's UI mode, and
+`npx playwright show-report` opens the last HTML report. The tests pause the game and advance
+it with `window.game().step()`, so they never wait on the clock; `window.view()` is a
+read-only copy of the camera and selection for them. They cover boot, building, pause and
+speed, save/load, export/import, alerts, the minimap, the end-of-match overlay and an axe
+accessibility scan.
 
 ## Layout
 
@@ -79,6 +90,7 @@ npm run typecheck
   greedy-eco, turtle, no-storm-prep, idle, rush-habitat, aggressive) and the balance sweep
   (`npx tsx cli/sweep.ts --seeds 1-100 --strategies all`, report in `reports/BALANCE.md`).
 - `tests/` — Vitest suite.
+- `e2e/` — Playwright browser tests (`playwright.config.ts`).
 
 Saves store the seed and the order log and replay them on load. GAME_VERSION 0.3.0 changed
 the rules (creature kinds, specimens, the storm raid, nearest-then-lowest-id targeting), so
