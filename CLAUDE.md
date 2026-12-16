@@ -92,7 +92,8 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
   The colony's centre is `state.site` (`game.cx`, `game.cy`, `game.dir()`), never `LANDER_*`. Site
   rules are in `Game.siteReport` (`SITE_*`); a site report may only use what has been explored.
 - **Relief**: `placeRelief` in `engine/world.ts` (mountain, craters, mineral veins) has its own random
-  stream. The client draws what it says: a crater or a mountain on screen is one in the engine.
+  stream. Nothing walks over the mountain: move entities with `Game.walk` (routes from
+  `engine/path.ts`), never `moveToward` directly. The client draws what it says: a crater or a mountain on screen is one in the engine.
 - **Acts**: `state.act` is 1 until the crew assault is beaten, then 2 (`startAct2` in
   `engine/game.ts`); only Act 2's end is `outcome: 'won'`. Act 2 numbers: colonists and
   supplies `CREW_*` / `CREW2_*` / `ACT2_PARTS`, life support `LIFE_PERIOD`, `CREW_O2/WATER/

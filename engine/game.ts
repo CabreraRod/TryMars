@@ -150,6 +150,7 @@ import {
 import { fnv1a } from './hash.ts';
 import { Ledger } from './ledger.ts';
 import { latchObjectives } from './objectives.ts';
+import { Paths } from './path.ts';
 import { Rng } from './rng.ts';
 import { FLAT, LANDER_CX, LANDER_CY, LANDER_TX, LANDER_TY, MOUNTAIN, generateWorld, type World } from './world.ts';
 
@@ -521,7 +522,7 @@ export function robotSpeed(r: Robot): number {
  * Version of the simulation rules. Bump it whenever a change can alter the
  * outcome of an existing order log (balance, rules, RNG use); saves record it.
  */
-export const GAME_VERSION = '0.5.1';
+export const GAME_VERSION = '0.5.2';
 
 export class Game {
   state: State;
@@ -532,6 +533,8 @@ export class Game {
   orderLog: LoggedOrder[] = [];
   power: PowerReport = { generatedJ: 0, demandJ: 0, servedJ: 0, curtailedJ: 0, storedJ: 0, capacityJ: 0, shortfall: false };
   private pending: Order[] = [];
+  /** Derived from the map (not state). */
+  private paths: Paths;
   /** Derived from state.explored (not state): unexplored tiles next to explored ones, rebuilt after each reveal. */
   private frontierCache: number[] | null = null;
   /** Derived from state.explored: exploredPct results by radius, cleared after each reveal. */
@@ -543,6 +546,7 @@ export class Game {
    */
   constructor(seed: number, opts: { prologue?: boolean } = {}) {
     this.world = generateWorld(seed);
+    this.paths = new Paths(this.world.ground);
     this.rng = new Rng(seed);
     this.ledger = new Ledger();
     this.state = {
@@ -604,6 +608,13 @@ export class Game {
   dir(x: number, y: number): string {
     const r = this.state.rover;
     return compassDir(x, y, this.state.act === 0 && r ? r : { x: this.cx * TILE, y: this.cy * TILE });
+  }
+
+  /** One tick of walking toward a point, around the mountain if it is in the way. True on arrival. */
+  private walk(e: { x: number; y: number }, tx: number, ty: number, speed: number): boolean {
+    const h = this.paths.heading(e.x, e.y, tx, ty);
+    const there = moveToward(e, h.x, h.y, speed);
+    return there && h.x === tx && h.y === ty;
   }
 
   // ---------- setup ----------
@@ -1170,7 +1181,7 @@ export class Game {
     if (!v || !v.to) return;
     const bx = v.x;
     const by = v.y;
-    const there = moveToward(v, v.to.x, v.to.y, ROVER_SPEED);
+    const there = this.walk(v, v.to.x, v.to.y, ROVER_SPEED);
     if (this.world.ground[Math.floor(v.y / TILE) * MAP_W + Math.floor(v.x / TILE)] === MOUNTAIN) {
       v.x = bx;
       v.y = by;
@@ -1517,7 +1528,7 @@ export class Game {
     }
     if (!pos) {
       // Nothing worth attacking within reach: go home.
-      if (moveToward(a, a.wx, a.wy, k.speed)) {
+      if (this.walk(a, a.wx, a.wy, k.speed)) {
         a.hp = 0;
         a.timer = -1; // went home (not a kill)
       }
@@ -1525,7 +1536,7 @@ export class Game {
     }
     const d2 = dist2(a.x, a.y, pos.x, pos.y);
     if (d2 > k.range * k.range) {
-      moveToward(a, pos.x, pos.y, k.speed);
+      this.walk(a, pos.x, pos.y, k.speed);
       return;
     }
     if (a.target!.k === 'b') {
@@ -1538,7 +1549,7 @@ export class Game {
   }
 
   private observerStep(a: Alien): void {
-    if (!moveToward(a, a.wx, a.wy, ALIEN_KIND_SPECS[a.kind].speed)) return;
+    if (!this.walk(a, a.wx, a.wy, ALIEN_KIND_SPECS[a.kind].speed)) return;
     if (a.timer > 0) {
       a.timer--;
       if (a.timer === 0) {
@@ -2354,7 +2365,7 @@ export class Game {
     const c = buildingCenter(b);
     const off = ((r.id % 5) - 2) * 18;
     r.active = true;
-    return moveToward(r, c.x + off, c.y + off, robotSpeed(r));
+    return this.walk(r, c.x + off, c.y + off, robotSpeed(r));
   }
 
   private doTask(r: Robot): void {
@@ -2406,7 +2417,7 @@ export class Game {
         const d = this.robot(t.target);
         if (!d || !d.dead) return this.dropTask(r);
         r.active = true;
-        if (!moveToward(r, d.x + 40, d.y, speed)) return;
+        if (!this.walk(r, d.x + 40, d.y, speed)) return;
         const give = Math.min(RESCUE_J, this.battery(r) - Math.floor(ROBOT_BATTERY / 5));
         if (give > 0) {
           L.post('J', rAcc(r), rAcc(d), give);
@@ -2474,7 +2485,7 @@ export class Game {
         if (!dest) return this.dropTask(r);
         if (t.phase === 'go') {
           r.active = true;
-          if (moveToward(r, t.x, t.y, speed)) t.phase = 'dig';
+          if (this.walk(r, t.x, t.y, speed)) t.phase = 'dig';
           return;
         }
         if (t.phase === 'dig') {
@@ -2502,7 +2513,7 @@ export class Game {
       case 'scout': {
         if (this.isExplored(t.tx, t.ty)) return this.dropTask(r);
         r.active = true;
-        if (!moveToward(r, t.tx * TILE + TILE / 2, t.ty * TILE + TILE / 2, speed)) return;
+        if (!this.walk(r, t.tx * TILE + TILE / 2, t.ty * TILE + TILE / 2, speed)) return;
         if (this.reveal(r.x, r.y, REVEAL_ROBOT) > 0) this.checkDiscoveries();
         return this.dropTask(r);
       }
@@ -2513,7 +2524,7 @@ export class Game {
         const reach = this.armedRange() - 40;
         if (dist2(r.x, r.y, c.x, c.y) <= reach * reach) return; // in range: chooseTargets opens fire
         r.active = true;
-        moveToward(r, c.x, c.y, speed);
+        this.walk(r, c.x, c.y, speed);
         return;
       }
       case 'collect': {
@@ -2521,7 +2532,7 @@ export class Game {
           const d = this.state.drops.find((x) => x.id === t.drop);
           if (!d) return this.dropTask(r);
           r.active = true;
-          if (!moveToward(r, d.x, d.y, speed)) return;
+          if (!this.walk(r, d.x, d.y, speed)) return;
           L.post('specimen', dropAcc(d), rAcc(r), L.get(dropAcc(d), 'specimen'));
           this.state.drops = this.state.drops.filter((x) => x !== d);
           t.phase = 'deliver';
