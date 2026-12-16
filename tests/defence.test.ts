@@ -50,7 +50,7 @@ function quiet(g: Game): void {
 
 /** A robot armed in place (the module bookkeeping is not what these tests are about). */
 function armedRobot(g: Game, x: number, y: number): Robot {
-  const r = g.state.robots.find((x) => x.kind === 'builder' && !x.armed)!;
+  const r = g.state.robots.find((x) => !x.armed)!;
   r.armed = true;
   r.x = x;
   r.y = y;
@@ -171,7 +171,7 @@ describe('attacking a burrow', () => {
     const g = new Game(1);
     quiet(g);
     const n = g.state.nests[0];
-    const plain = g.state.robots.find((x) => x.kind === 'hauler')!;
+    const plain = g.state.robots.find((x) => !x.armed && x.id === Math.max(...g.state.robots.map((q) => q.id)))!;
     g.order({ type: 'attack', robotId: plain.id, nestId: n.id });
     g.step();
     expect(plain.task?.type).not.toBe('attack');
@@ -258,8 +258,16 @@ describe('research', () => {
     return g;
   }
 
+  /** The crew is on Mars (weapon upgrades wait for it), with what keeps the match from being lost at once: colonists and a habitat. */
+  function crewDown(g: Game): void {
+    builtAt(g, 'habitat', LANDER_CX - 3, LANDER_CY - 3);
+    g.state.crewLanded = true;
+    g.state.crew.colonists = 4;
+  }
+
   it('spends points and applies the upgrade effects', () => {
     const g = labGame(1000);
+    crewDown(g);
     expect(g.armedDps()).toBe(ARMED_DPS);
     expect(g.armedRange()).toBe(ARMED_RANGE);
     expect(g.turretFireW()).toBe(TURRET_FIRE_W);
@@ -279,8 +287,22 @@ describe('research', () => {
     expect(g.state.research.done).toEqual(['weapons-1', 'weapons-2', 'turret-capacitor', 'tracking']);
   });
 
+  it('weapon upgrades wait for the crew; the others do not', () => {
+    const g = labGame(1000);
+    for (const u of ['weapons-1', 'weapons-2'] as const) {
+      expect(g.canResearch(u)).toBe('Available once the crew lands');
+      g.order({ type: 'research', upgrade: u });
+    }
+    g.step();
+    expect(g.state.research).toEqual({ points: 1000, done: [] });
+    for (const u of ['turret-capacitor', 'weak-points', 'tracking'] as const) expect(g.canResearch(u)).toBeNull();
+    g.state.crewLanded = true;
+    expect(g.canResearch('weapons-1')).toBeNull();
+  });
+
   it('cannot research twice, without points, out of order, or without a lab', () => {
     const g = labGame(UPGRADES['weapons-1'].cost);
+    crewDown(g);
     g.order({ type: 'research', upgrade: 'weapons-2' });
     g.step();
     expect(g.state.research.done).toEqual([]);

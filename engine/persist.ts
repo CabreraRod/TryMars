@@ -10,16 +10,18 @@
 //
 // Pure engine code: no DOM, no Date, no Math.random.
 
-import { BUILDINGS, JOB_CATEGORIES, TICKS_PER_SOL, UPGRADE_ORDER, type BuildingKind, type JobCategory, type RobotKind, type Upgrade } from './constants.ts';
+import { BUILDINGS, JOB_CATEGORIES, PROLOGUE_TICKS, TICKS_PER_SOL, TOOL_IDS, UPGRADE_ORDER, type BuildingKind, type JobCategory, type Tool, type Upgrade } from './constants.ts';
 import { GAME_VERSION, Game, type LoggedOrder, type MinerMode, type Order } from './game.ts';
 
 export const SAVE_FORMAT = 'mars-colony-save';
 /** Current save-file schema version. Bump it (and add a migration) when the shape changes. */
-export const SAVE_VERSION = 1;
+export const SAVE_VERSION = 2;
 
-export interface SaveFileV1 {
+export interface SaveFileV2 {
   format: typeof SAVE_FORMAT;
-  version: 1;
+  version: 2;
+  /** The match started with the rover prologue (its ticks are negative). */
+  prologue: boolean;
   /** GAME_VERSION of the engine that wrote the save (informational; the hash check is what matters). */
   gameVersion: string;
   seed: number;
@@ -36,7 +38,7 @@ export interface SaveFileV1 {
 }
 
 /** The current save shape. */
-export type SaveFile = SaveFileV1;
+export type SaveFile = SaveFileV2;
 
 /** Thrown when a save is not valid JSON, not a save, or has a bad shape. */
 export class SaveFormatError extends Error {
@@ -76,23 +78,24 @@ export class DesyncError extends Error {
  * a version-n object and returns a version-(n+1) object. parseSave runs them
  * in sequence until the object reaches SAVE_VERSION, then validates it.
  *
- * There are none yet (v1 is the first format). To add v2, for example a
- * hypothetical `difficulty` field:
+ * v2 added `prologue`. To add v3, for example a hypothetical `difficulty`
+ * field:
  *
- *   1. Define `interface SaveFileV2 { ...SaveFileV1 fields, version: 2; difficulty: 'normal' | 'hard' }`
+ *   1. Define `interface SaveFileV3 { ...SaveFileV2 fields, version: 3; difficulty: 'normal' | 'hard' }`
  *      and point `SaveFile` at it.
- *   2. Set `SAVE_VERSION = 2` and teach saveGame/validate about the new field.
+ *   2. Set `SAVE_VERSION = 3` and teach saveGame/validate about the new field.
  *   3. Register the upgrade here:
- *        1: (s) => ({ ...s, version: 2, difficulty: 'normal' }),
- *   4. Keep tests/fixtures/save-v1-seed1.json and add a save-v2 fixture, so
- *      both the old and the new format stay covered.
+ *        2: (s) => ({ ...s, version: 3, difficulty: 'normal' }),
+ *   4. Cover the migration in tests/persist.test.ts.
  *
  * A migration only reshapes data. It must not try to "fix" a save whose order
  * log no longer replays to its hash after a rules change: that is what
  * GAME_VERSION and the DesyncError are for.
  */
 type RawSave = Record<string, unknown> & { version: number };
-export const MIGRATIONS: Record<number, (save: RawSave) => RawSave> = {};
+export const MIGRATIONS: Record<number, (save: RawSave) => RawSave> = {
+  1: (s) => ({ ...s, version: 2, prologue: false }),
+};
 
 // ---------- saving ----------
 
@@ -101,6 +104,7 @@ export function saveGame(g: Game): SaveFile {
   return {
     format: SAVE_FORMAT,
     version: SAVE_VERSION,
+    prologue: g.state.rover !== null,
     gameVersion: GAME_VERSION,
     seed: g.state.seed,
     tick: g.state.tick,
@@ -182,7 +186,7 @@ export function loadGameFromText(text: string): Game {
 }
 
 /**
- * Replays the save from its seed up to `tick` (0 ≤ tick ≤ save.tick) and returns
+ * Replays the save from its seed up to `tick` (start ≤ tick ≤ save.tick) and returns
  * the game at that tick. Per-sol hashes are checked as they are produced, so a
  * divergence is reported at the first sol where it appears. Pending orders are
  * not queued (use loadGame for a playable game at the save point).
@@ -206,7 +210,7 @@ export class Replay {
 
   constructor(save: SaveFile) {
     this.save = save;
-    this.game = new Game(save.seed);
+    this.game = new Game(save.seed, { prologue: save.prologue });
   }
 
   /** Current tick of the replayed game. */
@@ -251,17 +255,28 @@ export class Replay {
     }
   }
 
-  /** Moves to `tick` (0 ≤ tick ≤ endTick), rebuilding from the seed if it is behind. */
+  /** First tick of the match: negative when it has a prologue. */
+  get startTick(): number {
+    return this.save.prologue ? -PROLOGUE_TICKS : 0;
+  }
+
+  /**
+   * Moves to `tick` (startTick ≤ tick ≤ endTick), rebuilding from the seed if it is behind. The clock
+   * jumps to 0 at touchdown, so a tick the match skipped lands on 0.
+   */
   seek(tick: number): void {
-    if (!Number.isInteger(tick) || tick < 0 || tick > this.save.tick) {
-      throw new RangeError(`Replay tick ${tick} is outside 0..${this.save.tick}.`);
+    if (!Number.isInteger(tick) || tick < this.startTick || tick > this.save.tick) {
+      throw new RangeError(`Replay tick ${tick} is outside ${this.startTick}..${this.save.tick}.`);
     }
     if (tick < this.game.state.tick) {
-      this.game = new Game(this.save.seed);
+      this.game = new Game(this.save.seed, { prologue: this.save.prologue });
       this.next = 0;
       this.checked = 0;
     }
-    this.step(tick - this.game.state.tick);
+    // A step at a time: the clock jumps at touchdown.
+    while (this.game.state.tick < tick && !this.done) this.step();
+    // Orders logged on the tick just reached belong to the next step, unless the match ended here.
+    if (this.done) this.step(0);
   }
 
   private checkSol(): void {
@@ -285,7 +300,7 @@ export class Replay {
 // ---------- validation ----------
 
 const BUILDING_KINDS = new Set(Object.keys(BUILDINGS));
-const ROBOT_KINDS = new Set<RobotKind>(['builder', 'miner', 'hauler']);
+const TOOL_SET = new Set<Tool>(TOOL_IDS);
 const MINER_MODES = new Set<MinerMode>(['auto', 'ice', 'regolith']);
 const JOBS = new Set<JobCategory>(JOB_CATEGORIES);
 const UPGRADE_IDS = new Set<Upgrade>(UPGRADE_ORDER);
@@ -334,8 +349,16 @@ function validateOrder(o: unknown, where: string): Order {
       return { type: 'arm', robotId: o.robotId as number };
     case 'queueRobot':
       int('id');
-      if (!ROBOT_KINDS.has(o.kind as RobotKind)) fail(`${where}.kind ${JSON.stringify(o.kind)} is not a robot kind.`);
-      return { type: 'queueRobot', id: o.id as number, kind: o.kind as RobotKind };
+      return { type: 'queueRobot', id: o.id as number };
+    case 'fit':
+      int('robotId');
+      if (!TOOL_SET.has(o.tool as Tool)) fail(`${where}.tool ${JSON.stringify(o.tool)} is not a robot upgrade.`);
+      return { type: 'fit', robotId: o.robotId as number, tool: o.tool as Tool };
+    case 'rover':
+    case 'land':
+      int('tx');
+      int('ty');
+      return { type: o.type, tx: o.tx as number, ty: o.ty as number };
     case 'attack':
       int('robotId');
       int('nestId');
@@ -358,19 +381,21 @@ function validate(s: RawSave): SaveFile {
   // The RNG and world generator use the seed as a uint32 (`seed >>> 0`), so
   // anything outside 0..2^32-1 would alias another seed's match.
   if (!isNonNegInt(s.seed) || s.seed > 0xffffffff) fail('seed must be an integer from 0 to 4294967295.');
-  if (!isNonNegInt(s.tick)) fail('tick must be a non-negative integer.');
+  if (typeof s.prologue !== 'boolean') fail('prologue must be true or false.');
+  const start = s.prologue ? -PROLOGUE_TICKS : 0;
+  if (!isInt(s.tick) || s.tick < start) fail(`tick must be an integer, at least ${start}.`);
   if (!isHash(s.hash)) fail('hash must be an 8-digit hex string.');
   if (!Array.isArray(s.savedHashes) || !s.savedHashes.every(isHash)) fail('savedHashes must be a list of 8-digit hex strings.');
-  if (s.savedHashes.length !== Math.floor(s.tick / TICKS_PER_SOL)) {
-    fail(`savedHashes has ${s.savedHashes.length} entries; a save at tick ${s.tick} has ${Math.floor(s.tick / TICKS_PER_SOL)}.`);
+  if (s.savedHashes.length !== Math.max(0, Math.floor(s.tick / TICKS_PER_SOL))) {
+    fail(`savedHashes has ${s.savedHashes.length} entries; a save at tick ${s.tick} has ${Math.max(0, Math.floor(s.tick / TICKS_PER_SOL))}.`);
   }
   if (!Array.isArray(s.orderLog)) fail('orderLog must be a list.');
   if (!Array.isArray(s.pendingOrders)) fail('pendingOrders must be a list.');
   const tick = s.tick;
-  let prev = 0;
+  let prev = start;
   const orderLog = s.orderLog.map((e, i): LoggedOrder => {
     if (!isObject(e)) fail(`orderLog[${i}] is not an object.`);
-    if (!isNonNegInt(e.tick)) fail(`orderLog[${i}].tick must be a non-negative integer.`);
+    if (!isInt(e.tick) || e.tick < start) fail(`orderLog[${i}].tick must be an integer, at least ${start}.`);
     if (e.tick < prev) fail(`orderLog[${i}].tick ${e.tick} is earlier than the entry before it (${prev}).`);
     if (e.tick >= tick) fail(`orderLog[${i}].tick ${e.tick} is not before the save tick ${tick}.`);
     prev = e.tick;
@@ -379,6 +404,7 @@ function validate(s: RawSave): SaveFile {
   return {
     format: SAVE_FORMAT,
     version: SAVE_VERSION,
+    prologue: s.prologue,
     gameVersion: s.gameVersion,
     seed: s.seed,
     tick,

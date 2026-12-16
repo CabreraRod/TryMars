@@ -1,12 +1,14 @@
 # Mars Colony — Acts 1 and 2 (playable slice)
 
-A deterministic colony and defence strategy game on a realistic Mars. Robots land first,
-explore, and build a colony against a deadline: the habitat must be powered and stocked
+A deterministic colony and defence strategy game on a realistic Mars. It opens with a rover
+alone on the map: you drive it through the unknown to find the mountain, then flat ground near
+it where the cargo ship can land (Operation 00). The ship brings four identical humanoid
+robots, which explore and build a colony around the landing site against a deadline: the habitat must be powered and stocked
 when the crew lands on sol 10 (Act 1). Beating the assault that follows the landing does
 not end the match: Act 2, "Arrival and growth", has the colony feed its colonists, make
 propellant and get ready for a second ship on sol 20. The core is exploration, building,
 automation and resource management, played out as numbered Operations (01 Reconnaissance,
-02 Infrastructure & energy, 03 Resource extraction, 05 Habitats & life support, 07
+02 Energy & minerals, 03 Resource extraction, 05 Habitats & life support, 07
 Discovery, 08 Defence & survival, 06 Colonization, and in Act 2 04 Fuel production).
 
 Mars is not empty. Two or three alien burrows lie 13–20 tiles from the lander, one of them
@@ -24,7 +26,7 @@ frail, they hunt robots) and spitters (they hit buildings from 2.5 tiles) join t
 level 4 and in the crew assault, brutes (slow, armoured, they smash buildings). Each kind has
 its own shape on the map. Every creature killed leaves a specimen: build a research lab
 (key `0`) and haulers bring the specimens to it, 10 research points each. Points buy
-upgrades in the colony panel: Weapons I and II for armed robots, turret capacitors, weak
+upgrades in the colony panel: Weapons I and II for armed robots (once the crew lands), turret capacitors, weak
 points (+25% damage, no more brute armour) and tracking (earlier raid warnings; a watcher
 you see gives its burrow away).
 
@@ -73,6 +75,16 @@ npm run dev
 
 Open http://localhost:5173. Add `?seed=123` to replay a map.
 
+- The landing: click the ground to drive the rover. "Choose landing site" shows valid ground in
+  green; a site needs a flat, surveyed 4×4 area within 8 tiles of the mountain and 11 or more
+  from any burrow. "Let the computer choose" takes the best one surveyed, and after 2 sols the
+  ship picks for itself. Sol 0 is the touchdown, so searching costs no colony time. "Skip the
+  rover" (or `&rover=0`) starts with the ship already down in the middle of the map.
+- Robots are all alike until you buy them upgrades (select a robot; 5 parts each, two per
+  robot): construction arms, mining drill, cargo frame or servo legs. Each one shows on the
+  robot. The rover stays as a scout car: select it and click where it should go.
+- Minerals feed the parts printer. Robots dig them anywhere, but the gold veins along the
+  mountain's foot yield 2.5 times as much.
 - `1`–`9` and `0` pick a building, click to place (Shift-click keeps placing), right-click or `Esc` cancels.
   Act 2 adds `C` `G` `R` `P` `K` (CO2 capture, greenhouse, Sabatier reactor, fuel depot, armory).
 - The top bar shows the act, the countdown to the next ship, and the colonists with their
@@ -86,8 +98,8 @@ Open http://localhost:5173. Add `?seed=123` to replay a map.
   buildings, stranded robots, raids, the habitat schedule...); click one, or press `.` for the
   most urgent, to jump to it. The minimap (bottom right) moves the camera on click or drag;
   `M` shows or hides it.
-- Job priorities (0–5) decide what robots do; each robot type is twice as good at its specialty.
-  Builders scout unexplored ground when no site needs them ("Scout" priority); nothing can be
+- Job priorities (0–5) decide what robots do; an upgrade makes a robot good at its jobs.
+  Robots with construction arms scout unexplored ground when no site needs them ("Scout" priority); nothing can be
   built on dark, unexplored tiles.
 - The top bar shows the threat level by number and name; the placement ghost warns when a
   tile is inside or near a known burrow's territory.

@@ -26,5 +26,5 @@ test('an idle colony loses; the overlay offers Retry and New map; Retry restarts
   expect(await page.evaluate(() => window.game().state.seed)).toBe(5);
   expect(await page.evaluate(() => window.game().state.outcome)).toBeNull();
   expect(await tick(page)).toBeLessThan(50); // 0 plus at most a few ticks before the pause click landed
-  await expect(page).toHaveURL(/\?seed=5$/);
+  await expect(page).toHaveURL(/\?seed=5&rover=0$/);
 });

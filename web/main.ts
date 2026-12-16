@@ -20,22 +20,24 @@ import {
   LAB_TICKS,
   MAP_H,
   MAP_W,
+  MAX_TOOLS,
   MJ,
   NEST_HP,
   ROBOT_BATTERY,
   ROBOT_BAY_PARTS,
-  ROBOT_NAMES,
   TICKS_PER_SOL,
   TILE,
+  TOOLS,
+  TOOL_IDS,
   UPGRADES,
   UPGRADE_ORDER,
   type BuildingKind,
   type JobCategory,
   type Material,
-  type RobotKind,
+  type Tool,
   type Upgrade,
 } from '../engine/constants.ts';
-import { Game, buildingCenter, compassDir, inDustStorm, nestCenter, sunFactor, threatName, timeOfDay, type Building, type GameEvent, type Robot } from '../engine/game.ts';
+import { Game, buildingCenter, inDustStorm, nestCenter, sunFactor, threatName, timeOfDay, type Building, type GameEvent, type Robot } from '../engine/game.ts';
 import { currentObjective, operations } from '../engine/objectives.ts';
 import { DesyncError, SaveFormatError, SaveVersionError, loadGameFromText, saveGame, serializeSave } from '../engine/persist.ts';
 import { ThreatWatch, alienCentroid } from './alerts.ts';
@@ -48,15 +50,15 @@ import '@fontsource/barlow-condensed/600.css';
 import { Overlay } from './scene/overlay.ts';
 import { Scene3D, thumbnails } from './scene/scene.ts';
 import { LEVEL_COLORS, MAP_PX, PX, clampCamera, type View } from './view.ts';
-import { PICK_R, tooltipHtml } from './tooltip.ts';
+import { PICK_R, siteHtml, tooltipHtml } from './tooltip.ts';
 
 const TICKS_PER_SECOND_AT_1X = 10;
 
-let game = new Game(seedFromUrl());
+let game = new Game(seedFromUrl(), { prologue: new URLSearchParams(location.search).get('rover') !== '0' });
 let speed = 1; // 0 = paused
 let acc = 0;
 let last = performance.now();
-const view: View = { placing: null, hover: null, selected: null, zoom: 2, camX: 0, camY: 0, objective: null };
+const view: View = { placing: null, hover: null, selected: null, siting: false, zoom: 2, camX: 0, camY: 0, objective: null };
 const fx = new Fx();
 const threats = new ThreatWatch();
 
@@ -113,19 +115,22 @@ function seedFromUrl(): number {
   return p ? Number(p) >>> 0 : 1 + Math.floor(Math.random() * 1_000_000);
 }
 
-function newGame(seed: number) {
-  swapGame(new Game(seed), 1);
+function newGame(seed: number, prologue = true) {
+  swapGame(new Game(seed, { prologue }), 1);
   centreOnLander();
 }
+/** The match's address: the seed, and whether it skips the rover. */
+const gameUrl = (g: Game) => `?seed=${g.state.seed}${g.state.rover ? '' : '&rover=0'}`;
 
 /** Makes `g` the current match. Effects and threat alerts reset themselves when the game object changes. */
 function swapGame(g: Game, newSpeed: number) {
   game = g;
   view.selected = null;
   view.placing = null;
+  view.siting = false;
   speed = newSpeed;
   lastAutosaveTick = g.state.tick;
-  history.replaceState(null, '', `?seed=${g.state.seed}`);
+  history.replaceState(null, '', gameUrl(g));
   $('overlay').hidden = true;
   hideToast();
   renderPanels();
@@ -169,7 +174,7 @@ function loadFromText(text: string | null, what: string) {
     // a stray load is recoverable (finished matches are not worth keeping).
     const kept = !game.state.outcome && storeSave(AUTOSAVE_SLOT);
     swapGame(g, 0);
-    const sel = g.state.robots[0];
+    const sel = g.state.robots[0] ?? g.state.rover;
     if (sel) centreOn(sel.x, sel.y);
     notice(`Loaded ${what}: sol ${(g.state.tick / TICKS_PER_SOL).toFixed(2)}. Paused — press Space to continue.` +
       (kept ? ' Previous match kept in the autosave.' : ''));
@@ -259,7 +264,9 @@ function renderTop() {
     ? '<span class="badge storm">Dust storm</span>'
     : sun > 0 ? '<span class="badge day">Day</span>' : '<span class="badge night">Night</span>';
   const left2 = CREW2_TICK - s.tick;
-  const crew = !s.crewLanded
+  const crew = s.act === 0
+    ? `<span class="stat countdown">${s.descent ? '<b>Cargo ship descending</b>' : `Cargo ship lands in <b>${(-s.tick / TICKS_PER_SOL).toFixed(2)} sols</b>`}</span>`
+    : !s.crewLanded
     ? `<span class="stat countdown">Crew lands in <b>${(left / TICKS_PER_SOL).toFixed(2)} sols</b></span>`
     : s.act === 2 && !s.ship2Landed && left2 > 0
       ? `<span class="stat countdown">Second ship in <b>${(left2 / TICKS_PER_SOL).toFixed(2)} sols</b></span>`
@@ -279,8 +286,8 @@ function renderTop() {
   const threat = `<span class="stat threat" title="Hostility of the angriest burrow: ${host}/${HOSTILITY_MAX}. Building or digging near a burrow, and killing its creatures, raise it; leaving it alone lets it fall.">` +
     `Threat <b>${lvl}</b> · <b>${threatName(lvl)}</b>` +
     `<span class="tbar" aria-hidden="true"><span style="width:${Math.round((host * 100) / HOSTILITY_MAX)}%;background:${LEVEL_COLORS[lvl - 1]}"></span></span></span>`;
-  setHtml($('topinfo'), `<h1 id="act" data-act-number="${s.act}">Act ${s.act}</h1>
-    <span class="stat sol">Sol <b>${sol}</b> <span class="solbar" aria-hidden="true"><span style="width:${Math.round(timeOfDay(s.tick) / 10)}%"></span></span> <b>${clock(s.tick)}</b></span>${badge}${crew}${colonists}${threat}
+  setHtml($('topinfo'), `<h1 id="act" data-act-number="${s.act}">${s.act ? `Act ${s.act}` : 'Landing'}</h1>
+    <span class="stat sol">Sol <b>${sol < 0 ? `−${-sol}` : sol}</b> <span class="solbar" aria-hidden="true"><span style="width:${Math.round(timeOfDay(s.tick) / 10)}%"></span></span> <b>${clock(s.tick)}</b></span>${badge}${crew}${colonists}${threat}
     <span class="stat">Seed <b>${s.seed}</b></span>`);
   // Separate container: the clock changes every refresh, the buttons rarely do.
   setHtml($('topspeed'), speeds);
@@ -312,7 +319,25 @@ function renderObjectives() {
   if (cur) setHtml(goal, `<span class="goal-text">${esc(cur.mission.text)}</span>`);
 }
 
+/** Prologue: the build menu's place is taken by the landing controls. */
+function renderLanding() {
+  const s = game.state;
+  const best = s.tick % 5 === 0 || speed === 0 ? game.bestSite() : lastBest;
+  lastBest = best;
+  const busy = s.descent > 0;
+  setHtml($('build'), `<h3>Landing site</h3>
+    <div class="muted">The cargo ship needs a flat 4×4 area you have surveyed, close to the mountain and far from any burrow. Your base grows around it.</div>
+    <div class="actions">
+      <button data-act="siting" class="${view.siting ? 'on' : ''}" ${busy ? 'disabled' : ''}>Choose landing site</button>
+      <button data-act="autosite" ${busy || !best ? 'disabled' : ''} title="Lands on the best site surveyed so far">Let the computer choose</button>
+      <button data-act="skiprover" ${busy ? 'disabled' : ''} title="Restart this map with the ship already down in its centre">Skip the rover</button>
+    </div>
+    <div class="muted sitehint">${busy ? 'Touchdown in a moment.' : best ? '✓ You have surveyed at least one good site. Choosing shows them in green.' : 'No good site surveyed yet.'}</div>`);
+}
+let lastBest: { tx: number; ty: number } | null = null;
+
 function renderBuild() {
+  if (game.inPrologue()) return renderLanding();
   const l = game.lander();
   const parts = l ? game.stock(l, 'parts') : 0;
   const act = game.state.act;
@@ -336,6 +361,13 @@ function inventory(acc: (m: Material) => number): string {
 function renderSelection() {
   const sel = view.selected;
   const el = $('selection');
+  if (sel?.k === 'v' || game.inPrologue()) {
+    const v = game.state.rover;
+    if (!v) { view.selected = null; return renderSelection(); }
+    setHtml(el, `<h3>Rover</h3><div class="row"><span class="label">Doing</span><span class="val">${v.to ? 'Driving' : 'Parked'}</span></div>
+      <div class="muted">Click the ground to send it there; it surveys everything within 5 tiles on the way. It cannot climb the mountain.${game.inPrologue() ? '' : ' It stays with the colony as a scout car: the aliens ignore it.'}</div>`);
+    return;
+  }
   if (!sel) {
     setHtml(el, `<h3>Selection</h3><div class="muted">Click a building or robot. Keys: <kbd>1</kbd>–<kbd>9</kbd>, <kbd>0</kbd> build (Act 2 adds <kbd>C</kbd> <kbd>G</kbd> <kbd>R</kbd> <kbd>P</kbd> <kbd>K</kbd>), <kbd>Space</kbd> pause, <kbd>Tab</kbd> next robot, <kbd>F</kbd> focus selection, <kbd>Home</kbd> lander.</div>`);
     return;
@@ -369,9 +401,8 @@ function renderSelection() {
       }
       html += inventory((m) => (m === 'J' ? 0 : game.stock(b, m)));
       if (b.kind === 'robotbay') {
-        html += `<div class="row"><span class="label">Queue</span><span class="val">${b.queue} × ${ROBOT_NAMES[b.queueKind]} · parts ${game.stock(b, 'parts')}/${ROBOT_BAY_PARTS}</span></div>`;
-        html += '<div class="actions">' + (['builder', 'miner', 'hauler'] as RobotKind[])
-          .map((k) => `<button data-act="queue" data-id="${b.id}" data-k="${k}" ${b.queue > 0 && b.queueKind !== k ? 'disabled' : ''}>+ ${ROBOT_NAMES[k]}</button>`).join('') + '</div>';
+        html += `<div class="row"><span class="label">Queue</span><span class="val">${b.queue} robot${b.queue === 1 ? '' : 's'} · parts ${game.stock(b, 'parts')}/${ROBOT_BAY_PARTS}</span></div>`;
+        html += `<div class="actions"><button data-act="queue" data-id="${b.id}" ${b.queue >= 5 ? 'disabled' : ''}>+ Robot (${ROBOT_BAY_PARTS} parts)</button></div>`;
       }
       if (b.kind !== 'lander') html += `<div class="actions"><button data-act="toggle" data-id="${b.id}">${b.enabled ? 'Switch off' : 'Switch on'}</button></div>`;
     }
@@ -382,13 +413,19 @@ function renderSelection() {
   if (!r) { view.selected = null; return renderSelection(); }
   const l = game.lander();
   const modules = l ? game.stock(l, 'module') : 0;
-  let html = `<h3>${ROBOT_NAMES[r.kind]} #${r.id}${r.armed ? ' · armed' : ''}</h3>`;
+  let html = `<h3>Robot #${r.id}${r.armed ? ' · armed' : ''}</h3>`;
   html += `<div class="row"><span class="label">Battery</span>${pctBar(game.battery(r) / ROBOT_BATTERY)}<span class="val">${game.batteryPct(r)}%</span></div>`;
   html += `<div class="row"><span class="label">Integrity</span>${pctBar(r.hp / 80)}<span class="val">${r.hp}/80</span></div>`;
   html += `<div class="row"><span class="label">Doing</span><span class="val">${esc(taskText(game, r))}</span></div>`;
   const c = game.carrying(r);
   if (c) html += `<div class="row"><span class="label">Carrying</span><span class="val">${c.q}${unit(c.m)} ${MATERIAL_NAMES[c.m].toLowerCase()}</span></div>`;
-  html += `<div class="muted">Specialty: ${r.kind === 'builder' ? 'building and repair (2× faster), scouting when idle' : r.kind === 'miner' ? 'mining (2× yield)' : 'hauling (2× load)'}. Robots help with other jobs by priority.</div>`;
+  html += `<h3 style="margin-top:10px">Upgrades <span class="muted">· ${r.tools.length}/${MAX_TOOLS} fitted</span></h3><div class="tools">` + TOOL_IDS.map((t: Tool) => {
+    const sp = TOOLS[t];
+    const has = r.tools.includes(t);
+    const coming = r.fitPending === t || (r.task?.type === 'fit' && r.task.tool === t);
+    const why = coming ? 'On its way to the lander' : game.canFit(r, t);
+    return `<button data-act="fit" data-id="${r.id}" data-t="${t}" class="${has ? 'has' : ''}" ${why ? 'disabled' : ''} title="${esc(has ? sp.help : why ? `${sp.help} (${why})` : sp.help)}"><img src="${thumbs.robots[t]}" alt="" draggable="false" /><span class="bname">${has ? '✓ ' : ''}${esc(sp.name)}</span><small>${has ? 'Fitted' : coming ? 'On its way' : `${sp.parts} parts`}</small></button>`;
+  }).join('') + '</div><div class="muted">All robots are alike and help with every job by priority; an upgrade makes one good at some.</div>';
   if (!r.armed) html += `<div class="actions"><button data-act="arm" data-id="${r.id}" ${modules < 1 || r.armPending ? 'disabled' : ''}>Fit weapon module (${modules} available)</button></div>`;
   else html += attackControls(r);
   setHtml(el, html);
@@ -408,7 +445,7 @@ function attackControls(r: Robot): string {
     html += '<div class="muted">The robot walks to the burrow and fires from 4 tiles. The burrow sends defenders, its hostility climbs, and destroying it enrages every other burrow.</div><div class="actions">';
     html += nests.map(({ n, c, d }) => {
       const on = attacking === n.id;
-      return `<button data-act="attack" data-id="${r.id}" data-n="${n.id}" class="${on ? 'on' : ''}" ${on ? 'disabled' : ''}>${on ? 'Attacking' : 'Attack'} ${compassDir(c.x, c.y)} burrow · ${d} tiles · ${n.hp}/${NEST_HP} HP</button>`;
+      return `<button data-act="attack" data-id="${r.id}" data-n="${n.id}" class="${on ? 'on' : ''}" ${on ? 'disabled' : ''}>${on ? 'Attacking' : 'Attack'} ${game.dir(c.x, c.y)} burrow · ${d} tiles · ${n.hp}/${NEST_HP} HP</button>`;
     }).join('');
     html += '</div>';
   }
@@ -441,7 +478,7 @@ function renderColony() {
   const l = game.lander();
   const hab = game.habitatStatus();
   const pri = (c: JobCategory) => `<span class="pri"><button data-act="pri" data-c="${c}" data-v="${s.priorities[c] - 1}">−</button><b style="width:14px;text-align:center">${s.priorities[c]}</b><button data-act="pri" data-c="${c}" data-v="${s.priorities[c] + 1}">+</button></span>`;
-  const modes = (['auto', 'ice', 'regolith'] as const).map((m) => `<button data-act="miner" data-v="${m}" class="${s.minerMode === m ? 'on' : ''}">${m}</button>`).join('');
+  const modes = (['auto', 'ice', 'regolith'] as const).map((m) => `<button data-act="miner" data-v="${m}" class="${s.minerMode === m ? 'on' : ''}">${m === 'regolith' ? 'minerals' : m}</button>`).join('');
   // Three blocks, so the priority buttons are not rebuilt when only power figures change.
   setHtml($('colony-power'), `<h3>Power</h3>
     <div class="row"><span class="label">Solar</span><span class="val">${kw(p.generatedJ)}</span><span class="label">Demand</span><span class="val">${kw(p.demandJ)}</span></div>
@@ -470,17 +507,21 @@ function renderColony() {
 
 /** Robots as a strip of hexagons over the map: picture, battery, and a badge when something is off. */
 function renderRobots() {
-  setHtml($('robots'), game.state.robots.map((r) => {
+  const v = game.state.rover;
+  const rover = v
+    ? [`<button class="hex ${view.selected?.k === 'v' ? 'sel' : ''}" data-act="selrover" aria-pressed="${view.selected?.k === 'v'}" aria-label="Rover: ${v.to ? 'driving' : 'parked'}" title="Rover"><img src="${thumbs.robots.rover}" alt="" draggable="false" /><span class="hex-val">${v.to ? 'Driving' : 'Rover'}</span></button>`]
+    : [];
+  setHtml($('robots'), rover.concat(game.state.robots.map((r) => {
     const sel = view.selected?.k === 'r' && view.selected.id === r.id;
     const pct = game.batteryPct(r);
     const level = r.dead || pct < 25 ? 'low' : pct < 50 ? 'mid' : '';
     const badge = r.dead ? '!' : r.charging ? '⚡' : r.armed ? '⚔' : '';
-    const name = `${ROBOT_NAMES[r.kind]} #${r.id}`;
+    const name = `Robot #${r.id}${r.tools.length ? ` (${r.tools.map((t) => TOOLS[t].name.toLowerCase()).join(', ')})` : ''}`;
     const label = `${name}${r.armed ? ', armed' : ''}: ${taskText(game, r)}. Battery ${pct}%`;
-    return `<button class="hex ${r.kind} ${sel ? 'sel' : ''}" data-act="selrobot" data-id="${r.id}" aria-pressed="${sel}" aria-label="${esc(label)}" title="${esc(label)}">` +
-      `<img src="${thumbs.robots[r.kind]}" alt="" draggable="false" />` +
+    return `<button class="hex ${sel ? 'sel' : ''}" data-act="selrobot" data-id="${r.id}" aria-pressed="${sel}" aria-label="${esc(label)}" title="${esc(label)}">` +
+      `<img src="${thumbs.robots[r.tools[0] ?? 'bare']}" alt="" draggable="false" />` +
       `<span class="hex-val ${level}">${pct}%</span></button>${badge ? `<span class="hex-badge" aria-hidden="true">${badge}</span>` : ''}`;
-  }).map((x) => `<span class="hexcell">${x}</span>`).join(''));
+  })).map((x) => `<span class="hexcell">${x}</span>`).join(''));
 }
 
 function renderLog() {
@@ -502,6 +543,7 @@ function renderOverlay() {
 }
 
 function renderPanels() {
+  document.body.dataset.stage = String(game.state.act); // the stylesheet hides colony panels until there is a colony
   renderTop();
   renderObjectives();
   renderBuild();
@@ -574,7 +616,7 @@ function updateTooltip() {
   const tip = $('tooltip');
   if (!mouse || drag?.moved) { tip.hidden = true; return; }
   const p = mapPos(mouse);
-  const html = tooltipHtml(game, p.x, p.y);
+  const html = view.siting && view.hover ? siteHtml(game, view.hover.tx, view.hover.ty) : tooltipHtml(game, p.x, p.y);
   if (!html) { tip.hidden = true; return; }
   setHtml(tip, html);
   tip.hidden = false;
@@ -611,6 +653,8 @@ function pickAt(ev: MouseEvent): View['selected'] {
     if (d < bd) { bd = d; best = rb; }
   }
   if (best) return { k: 'r', id: best.id };
+  const v = game.state.rover;
+  if (v && (v.x - x) ** 2 + (v.y - y) ** 2 < PICK_R * PICK_R) return { k: 'v', id: 0 };
   const t = tileAt(ev);
   const b: Building | undefined = game.occupied(t.tx, t.ty);
   return b ? { k: 'b', id: b.id } : null;
@@ -652,6 +696,7 @@ canvas.addEventListener('mouseleave', () => {
 canvas.addEventListener('contextmenu', (ev) => {
   ev.preventDefault();
   view.placing = null;
+  view.siting = false;
   renderPanels();
 });
 canvas.addEventListener('wheel', (ev) => {
@@ -672,14 +717,22 @@ canvas.addEventListener('mouseup', (ev) => {
   const moved = drag.moved;
   drag = null;
   if (moved) return;
-  if (view.placing) {
+  if (view.siting) {
+    const { tx, ty } = tileAt(ev);
+    if (game.siteReport(tx, ty).why === null) callShip(tx, ty);
+  } else if (view.placing) {
     const { tx, ty } = tileAt(ev);
     if (game.canPlace(view.placing, tx, ty) === null) {
       game.order({ type: 'place', kind: view.placing, tx, ty });
       if (!ev.shiftKey) view.placing = null;
     }
   } else {
-    view.selected = pickAt(ev);
+    const hit = pickAt(ev);
+    const { tx, ty } = tileAt(ev);
+    // A click on open ground drives the rover: always in the prologue, later while it is selected.
+    const drives = game.state.rover && !game.state.descent && (game.inPrologue() || view.selected?.k === 'v');
+    if (!hit && drives && tx >= 0 && ty >= 0 && tx < MAP_W && ty < MAP_H) game.order({ type: 'rover', tx, ty });
+    else view.selected = hit;
   }
   renderPanels();
 });
@@ -709,7 +762,12 @@ document.addEventListener('click', (ev) => {
     case 'place': view.placing = view.placing === d.k ? null : (d.k as BuildingKind); break;
     case 'cancel': game.order({ type: 'cancel', id }); fx.markCancelled(id); view.selected = null; break;
     case 'toggle': game.order({ type: 'toggle', id }); break;
-    case 'queue': game.order({ type: 'queueRobot', id, kind: d.k as RobotKind }); break;
+    case 'queue': game.order({ type: 'queueRobot', id }); break;
+    case 'fit': game.order({ type: 'fit', robotId: id, tool: d.t as Tool }); break;
+    case 'selrover': view.selected = { k: 'v', id: 0 }; focusSelection(); break;
+    case 'siting': view.siting = !view.siting; break;
+    case 'autosite': { const b = game.bestSite(); if (b) callShip(b.tx, b.ty); break; }
+    case 'skiprover': newGame(game.state.seed, false); return;
     case 'arm': game.order({ type: 'arm', robotId: id }); break;
     case 'attack': game.order({ type: 'attack', robotId: id, nestId: Number(d.n) }); break;
     case 'recall': game.order({ type: 'recall', robotId: id }); break;
@@ -724,12 +782,12 @@ document.addEventListener('click', (ev) => {
     case 'loadauto': loadFromText(readOpt(AUTOSAVE_SLOT), 'autosave'); return;
     case 'export': exportSave(); return;
     case 'import': importInput.click(); return;
-    case 'retry': newGame(game.state.seed); return;
+    case 'retry': newGame(game.state.seed, game.state.rover !== null); return;
     case 'new': newGame(1 + Math.floor(Math.random() * 1_000_000)); return;
     default: return;
   }
   // Orders apply on the next tick; step once when paused so the change shows.
-  if (speed === 0 && ['toggle', 'queue', 'arm', 'attack', 'recall', 'research', 'pri', 'miner', 'cancel'].includes(d.act!)) stepGame();
+  if (speed === 0 && ['toggle', 'queue', 'fit', 'arm', 'attack', 'recall', 'research', 'pri', 'miner', 'cancel'].includes(d.act!)) stepGame();
   renderPanels();
 });
 
@@ -737,6 +795,16 @@ const PAN: Record<string, [number, number]> = {
   ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
   a: [-1, 0], d: [1, 0], w: [0, -1], s: [0, 1],
 };
+
+/** Orders the cargo ship down and turns the camera to the site. */
+function callShip(tx: number, ty: number) {
+  game.order({ type: 'land', tx, ty });
+  view.siting = false;
+  view.placing = null;
+  view.zoom = Math.max(view.zoom, 2.2); // from far out the camera could not centre on the site
+  centreOn((tx + 1) * TILE, (ty + 1) * TILE);
+  if (speed === 0) stepGame(); // paused: apply it now, so the answer shows
+}
 
 /** Select the next (or previous) robot by id and bring it into view. */
 function cycleRobot(dir: 1 | -1) {
@@ -751,7 +819,10 @@ function cycleRobot(dir: 1 | -1) {
 function focusSelection() {
   const sel = view.selected;
   if (!sel) return;
-  if (sel.k === 'r') {
+  if (sel.k === 'v') {
+    const v = game.state.rover;
+    if (v) centreOn(v.x, v.y);
+  } else if (sel.k === 'r') {
     const r = game.robot(sel.id);
     if (r) centreOn(r.x, r.y);
   } else {
@@ -785,13 +856,14 @@ document.addEventListener('keydown', (ev) => {
   else if (ev.key === 'Home') {
     const l = game.lander();
     if (l) { const c = buildingCenter(l); centreOn(c.x, c.y); }
+    else if (game.state.rover) centreOn(game.state.rover.x, game.state.rover.y);
     ev.preventDefault();
     return;
   }
   else if (ev.key === ' ') { speed = speed === 0 ? 1 : 0; ev.preventDefault(); }
   else if (ev.key === 'm' || ev.key === 'M') { minimap.toggle(); return; }
   else if (ev.key === '.') { alertsPanel.jumpToMostSevere(); return; }
-  else if (ev.key === 'Escape') { view.placing = null; view.selected = null; }
+  else if (ev.key === 'Escape') { view.placing = null; view.siting = false; view.selected = null; }
   else if (ev.key === '+' || ev.key === '=') speed = Math.min(4, speed === 0 ? 1 : speed * 2);
   else if (ev.key === '-') speed = speed <= 1 ? 0 : speed / 2;
   else if (PAN[ev.key]) {
@@ -804,6 +876,7 @@ document.addEventListener('keydown', (ev) => {
     // Letter hotkeys (Act 2 buildings) work with or without Shift.
     const key = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
     const k = BUILDABLE.find((b) => BUILDINGS[b].key === key);
+    if (k && game.inPrologue()) { notice('Nothing can be built before the cargo ship lands.'); return; }
     if (k && (BUILDINGS[k].act ?? 1) <= game.state.act) view.placing = view.placing === k ? null : k;
     else if (k) { notice(`${BUILDINGS[k].name}: available in Act 2, once the crew assault is beaten.`); return; }
     else return;
@@ -827,6 +900,12 @@ function frame(now: number) {
     if (n === 20) acc = 0;
   }
   if (game.state.act !== lastAct) {
+    if (lastAct === 0 && lastActGame === game) {
+      view.selected = null;
+      view.siting = false;
+      centreOn(game.cx * TILE, game.cy * TILE);
+      notice('Touchdown! The crew lands in 10 sols. First: solar power, then minerals.');
+    }
     if (lastAct === 1 && game.state.act === 2 && lastActGame === game) {
       notice('Act 1 complete! Act 2 · Arrival and growth: prepare for the second ship (see Operation 04).');
     }
@@ -847,7 +926,7 @@ function frame(now: number) {
   requestAnimationFrame(frame);
 }
 
-history.replaceState(null, '', `?seed=${game.state.seed}`);
+history.replaceState(null, '', gameUrl(game));
 renderPanels();
 requestAnimationFrame(frame);
 (window as unknown as { game: () => Game }).game = () => game;

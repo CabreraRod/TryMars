@@ -38,6 +38,7 @@ export class Overlay {
     this.k = Math.max(0.75, Math.min(1.5, scene.tilePx() / 42));
 
     this.ice(g, view);
+    this.landmarks(g, view);
     for (const b of g.state.buildings) this.building(g, b, view);
     this.robots(g, view);
     this.aliens(g, now);
@@ -117,6 +118,38 @@ export class Overlay {
     }
   }
 
+  /** The mountain (twin peaks) and the mineral veins (a cut gem), once seen. */
+  private landmarks(g: Game, view: View): void {
+    const { ctx } = this;
+    const r = 13 * this.k;
+    for (const v of g.world.veins) {
+      if (!g.isExplored(v.tx, v.ty)) continue;
+      const p = this.scene.project((v.tx + 0.5) * PX, (v.ty + 0.5) * PX, 0.9);
+      if (!p.front) continue;
+      ctx.globalAlpha = view.zoom > 4 ? 0.6 : 0.95;
+      this.hex(p.x, p.y, r, '#7a4a0c', '#ffe0a0');
+      ctx.beginPath();
+      for (const [a, b] of [[-0.5, -0.15], [-0.25, -0.5], [0.25, -0.5], [0.5, -0.15], [0, 0.55]]) ctx.lineTo(p.x + a * r, p.y + b * r);
+      ctx.closePath();
+      ctx.fillStyle = '#ffc94a';
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+    const known = g.world.mountainTiles.filter((t) => g.state.explored[t.ty * MAP_W + t.tx]);
+    if (!known.length) return;
+    const mx = known.reduce((a, t) => a + t.tx + 0.5, 0) / known.length;
+    const my = known.reduce((a, t) => a + t.ty + 0.5, 0) / known.length;
+    const p = this.scene.project(mx * PX, my * PX, 1.2);
+    if (!p.front) return;
+    this.hex(p.x, p.y, r, '#5b5570', '#e8e4f4');
+    ctx.beginPath();
+    for (const [a, b] of [[-0.65, 0.4], [-0.2, -0.4], [0.05, 0], [0.25, -0.2], [0.65, 0.4]]) ctx.lineTo(p.x + a * r, p.y + b * r);
+    ctx.closePath();
+    ctx.fillStyle = '#fff';
+    ctx.fill();
+    this.text('MOUNTAIN', p.x, p.y - r - 7 * this.k, 13 * this.k, '#e8e4f4');
+  }
+
   private nests(g: Game): void {
     for (const n of g.state.nests) {
       if (!n.discovered) continue;
@@ -191,7 +224,7 @@ export class Overlay {
       const pct = g.battery(r) / ROBOT_BATTERY;
       const selected = view.selected?.k === 'r' && view.selected.id === r.id;
       if (!selected && !r.dead && pct >= 0.5 && view.zoom < 4) continue;
-      const p = this.scene.project(px(r.x), px(r.y), 0.7);
+      const p = this.scene.project(px(r.x), px(r.y), 1.05);
       if (!p.front) continue;
       this.bar(p.x, p.y, 22 * this.k, pct, pct < 0.25 ? '#ff6b5e' : pct < 0.5 ? '#ffd257' : '#7fe3a4');
       if (r.dead) this.text('!', p.x, p.y - 11 * this.k, 20 * this.k, '#ff8577');

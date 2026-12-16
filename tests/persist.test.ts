@@ -76,8 +76,10 @@ describe('save round trip', () => {
   }, 30_000);
 
   it('can save a finished match and load it back', () => {
-    // Seed 2's scripted colony is lost before the crew lands (the lander falls on sol 9).
-    const { g, save } = savedAt(2, MATCH_END);
+    // Nobody builds anything on seed 2, so the match is lost when the crew arrives.
+    const g = new Game(2);
+    while (!g.state.outcome) g.step();
+    const save = parseSave(serializeSave(saveGame(g)));
     expect(g.state.outcome).not.toBeNull();
     const loaded = loadGame(save);
     expect(loaded.state.outcome).toBe(g.state.outcome);
@@ -215,8 +217,8 @@ describe('malformed saves', () => {
   });
 });
 
-describe('stored v1 save (regression: old saves keep loading)', () => {
-  // tests/fixtures/save-v1-seed1.json is a real save written by the v1 code
+describe('stored v2 save (regression: old saves keep loading)', () => {
+  // tests/fixtures/save-v2-seed1.json is a real save written by the v2 code
   // (seed 1, scripted player, tick 5500, one pending order). It must keep
   // loading and replaying to its recorded hash. If it fails:
   //   - a save-format change: add a migration in engine/persist.ts (MIGRATIONS),
@@ -225,13 +227,13 @@ describe('stored v1 save (regression: old saves keep loading)', () => {
   //     existing player save would fail the same way. That is a deliberate,
   //     breaking decision: bump GAME_VERSION in engine/game.ts, say so in the
   //     changelog, then regenerate the fixture with
-  //       npx tsx tests/fixtures/make-save-v1-seed1.ts
+  //       npx tsx tests/fixtures/make-save-v2-seed1.ts
   //     and commit it together with the change that caused it.
-  const fixture = readFileSync(new URL('./fixtures/save-v1-seed1.json', import.meta.url), 'utf8');
+  const fixture = readFileSync(new URL('./fixtures/save-v2-seed1.json', import.meta.url), 'utf8');
 
   it('loads to its recorded hash and keeps its pending order', () => {
     const save = parseSave(fixture);
-    expect(save.version).toBe(1);
+    expect(save.version).toBe(2);
     const g = loadGameFromText(fixture);
     expect(g.state.tick).toBe(save.tick);
     expect(g.hashState()).toBe(save.hash);
@@ -239,6 +241,16 @@ describe('stored v1 save (regression: old saves keep loading)', () => {
     expect(g.pendingOrders()).toEqual(save.pendingOrders);
     expect(g.ledger.audit()).toEqual([]);
   }, 30_000);
+});
+
+describe('v1 saves', () => {
+  it('are migrated: they had no prologue', () => {
+    const { prologue: _, ...rest } = saveGame(new Game(4));
+    const save = parseSave(JSON.stringify({ ...rest, version: 1 }));
+    expect(save.version).toBe(SAVE_VERSION);
+    expect(save.prologue).toBe(false);
+    expect(loadGame(save).state.act).toBe(1);
+  });
 });
 
 describe('long saves', () => {

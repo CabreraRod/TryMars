@@ -5,6 +5,7 @@
 
 import { MAP_H, MAP_W, NEST_TERRITORY, TILE } from '../engine/constants.ts';
 import { levelOf, type Alien, type Game } from '../engine/game.ts';
+import { MOUNTAIN } from '../engine/world.ts';
 import type { HudHooks } from './alertsPanel.ts';
 import { LEVEL_COLORS, MAP_PX, type View } from './view.ts';
 
@@ -50,7 +51,7 @@ export function visibleAliens(g: Game): Alien[] {
 
 // ---------- component ----------
 
-const ROBOT_COLORS = { builder: '#ffd23f', miner: '#ff8a3d', hauler: '#3dd6c6' } as const;
+const ROBOT_COLORS = { construction: '#ffd23f', mining: '#ff8a3d', cargo: '#3dd6c6', servos: '#7fb8ff' } as const;
 
 export class Minimap {
   readonly root: HTMLDivElement;
@@ -174,6 +175,8 @@ export class Minimap {
         const i = ty * MAP_W + tx;
         if (!g.state.explored[i]) c.fillStyle = '#0d0908';
         else if (g.world.ice[i]) c.fillStyle = '#b4d7e4';
+        else if (g.world.minerals[i]) c.fillStyle = '#e0a43a';
+        else if (g.world.ground[i] === MOUNTAIN) c.fillStyle = (tx + ty) % 2 ? '#4a2a22' : '#59352a';
         else c.fillStyle = g.world.shade[i] % 2 ? '#9c4a2c' : '#a4512f';
         c.fillRect(tx * T, ty * T, T, T);
       }
@@ -226,13 +229,21 @@ export class Minimap {
     const k = (v: number) => (v * T) / TILE;
     c.drawImage(this.layer, 0, 0);
     for (const r of g.state.robots) {
-      c.fillStyle = r.dead ? '#777' : ROBOT_COLORS[r.kind];
+      c.fillStyle = r.dead ? '#777' : r.tools.length ? ROBOT_COLORS[r.tools[0]] : '#f4f7fa';
       c.strokeStyle = '#000';
       c.lineWidth = 1.5;
       c.beginPath();
       c.arc(k(r.x), k(r.y), 3.2, 0, Math.PI * 2);
       c.fill();
       c.stroke();
+    }
+    const v = g.state.rover;
+    if (v) {
+      c.fillStyle = '#fff';
+      c.strokeStyle = '#000';
+      c.lineWidth = 1.5;
+      c.fillRect(k(v.x) - 4, k(v.y) - 3, 8, 6);
+      c.strokeRect(k(v.x) - 4, k(v.y) - 3, 8, 6);
     }
     // Aliens: diamonds (round = robot), hollow for watchers; only on explored ground.
     for (const a of visibleAliens(g)) {

@@ -350,7 +350,7 @@ describe('armory', () => {
     expect(g.stock(l, 'module') + g.stock(ar, 'module')).toBeGreaterThanOrEqual(1);
     expect(parts0 - g.stock(l, 'parts')).toBeGreaterThanOrEqual(2 * g.state.stats.modulesMade);
     // A fitted robot can take one: the module counts as attack hardware now.
-    const r = g.state.robots.find((x) => x.kind === 'builder')!;
+    const r = g.state.robots.find((x) => !x.armed)!;
     g.order({ type: 'arm', robotId: r.id });
     steps(g, 300);
     expect(r.armed).toBe(true);
@@ -362,7 +362,8 @@ describe('armory', () => {
     chargedBattery(g, -2, 0);
     const ar = put(g, 'armory', 3, 0);
     g.order({ type: 'toggle', id: ar.id }); // switched off: it makes nothing, its modules still go out
-    const h = g.state.robots.find((x) => x.kind === 'hauler')!;
+    const h = g.state.robots.find(() => true)!;
+    h.tools.push('cargo');
     g.ledger.post('module', 'earth', rAcc(h), 1);
     h.armed = true;
     give(g, ar, 'module', 2);
