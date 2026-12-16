@@ -83,6 +83,12 @@ Open http://localhost:5173. Add `?seed=123` to replay a map.
 - Robots are all alike until you buy them upgrades (select a robot; 5 parts each, two per
   robot): construction arms, mining drill, cargo frame or servo legs. Each one shows on the
   robot. The rover stays as a scout car: select it and click where it should go.
+- `B` picks the earth berm: drag to draw a line and robots heap it up from the ground (time, no
+  parts; 40 segments at most). Creatures go round a short line and dig through a long one, so it
+  decides where the fight happens. Robots beside a berm take half damage, and spit that crosses
+  one does half.
+- A robot at 0 integrity is down, not destroyed. Another one drags it to the lander and mends it
+  with 2 parts; left for 0.8 sol it is lost. Unarmed robots wait until the creatures have gone.
 - Minerals feed the parts printer. Robots dig them anywhere, but the gold veins along the
   mountain's foot yield 2.5 times as much.
 - `1`–`9` and `0` pick a building, click to place (Shift-click keeps placing), right-click or `Esc` cancels.

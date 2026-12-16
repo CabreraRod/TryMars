@@ -60,7 +60,7 @@ export interface Objective {
 
 /** Order in which missions are suggested (the guidance the panel highlights). */
 const SUGGEST = [
-  'rover', 'site', 'touchdown', 'power', 'minerals', 'tool', 'ice', 'battery', 'pad', 'water', 'parts', 'nest', 'turret', 'habitat', 'oxygen',
+  'rover', 'site', 'touchdown', 'power', 'minerals', 'tool', 'ice', 'battery', 'pad', 'water', 'parts', 'nest', 'turret', 'berm', 'habitat', 'oxygen',
   'reserve', 'stock', 'map', 'observer', 'repair', 'specimen', 'research', 'landing', 'crew',
   'greenhouse', 'co2', 'sabatier', 'depot', 'habitat2', 'food', 'armory', 'propellant', 'ship2', 'assault2',
 ];
@@ -71,6 +71,8 @@ export const FOOD_RESERVE_KG = 100;
 /** A mission that only exists from Act 2 on. */
 type RawMission = Mission & { act2?: boolean };
 
+/** Berm segments Operation 08 asks for. */
+const BERM_GOAL = 4;
 /** Minerals Operation 02 asks for, kg. */
 const FIRST_MINERALS_KG = 50;
 
@@ -312,11 +314,17 @@ export function operations(g: Game): Operation[] {
           done: turretFacesNest(g),
         },
         {
+          id: 'berm',
+          text: `Raise ${BERM_GOAL} berm segments in the raiders' way (${Math.min(BERM_GOAL, s.stats.bermsBuilt)})`,
+          hint: 'Drag a line with the earth berm (key B), across the approach and inside your turret\'s reach. Creatures go round a short line and dig through a long one, under fire either way. Berms cost robot time, not parts.',
+          done: s.stats.bermsBuilt >= BERM_GOAL,
+        },
+        {
           id: 'repair',
           text: 'Repair a damaged building',
           hint: damaged
-            ? 'Builders repair damaged buildings with one part per 40 HP (job "Repair"). Keep parts at the lander.'
-            : 'Nothing is damaged yet. When a raid hits, builders repair with parts from the lander.',
+            ? 'Robots repair damaged buildings with one part per 40 HP (job "Repair"). Keep parts at the lander.'
+            : 'Nothing is damaged yet. When a raid hits, robots repair with parts from the lander.',
           done: s.stats.repairs > 0,
         },
         {

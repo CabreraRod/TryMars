@@ -12,6 +12,8 @@ import { MOUNTAIN } from './world.ts';
 const STRAIGHT = 10;
 const DIAGONAL = 14;
 const CLIMB = 500;
+/** What going through a berm is worth: creatures walk about six tiles further rather than dig. */
+const WALL = 60;
 /** Line-of-sight samples are this far apart, centi-tiles. */
 const SAMPLE = 20;
 /** How many tiles of the route to look ahead for a shortcut. */
@@ -24,13 +26,19 @@ export class Paths {
   /** Cost to reach each target tile, by target tile. */
   private fields = new Map<number, Int32Array>();
 
-  constructor(private ground: Uint8Array) {}
+  /** `walls` marks tiles with a berm, for those it stops (creatures; robots know the gaps). */
+  constructor(private ground: Uint8Array, private walls: Uint8Array | null = null) {}
 
   private steep(tx: number, ty: number): boolean {
     return tx >= 0 && ty >= 0 && tx < MAP_W && ty < MAP_H && this.ground[ty * MAP_W + tx] === MOUNTAIN;
   }
 
-  /** True when the straight line between two points (centi-tiles) crosses no mountain tile. */
+  /** True when there is a berm on tile (tx, ty). */
+  wall(tx: number, ty: number): boolean {
+    return this.walls !== null && tx >= 0 && ty >= 0 && tx < MAP_W && ty < MAP_H && this.walls[ty * MAP_W + tx] === 1;
+  }
+
+  /** True when the straight line between two points (centi-tiles) crosses no mountain or berm. */
   clear(ax: number, ay: number, bx: number, by: number): boolean {
     const dx = bx - ax;
     const dy = by - ay;
@@ -38,7 +46,9 @@ export class Paths {
     for (let i = 0; i <= n; i++) {
       const x = ax + Math.trunc((dx * i) / n);
       const y = ay + Math.trunc((dy * i) / n);
-      if (this.steep(Math.floor(x / TILE), Math.floor(y / TILE))) return false;
+      const tx = Math.floor(x / TILE);
+      const ty = Math.floor(y / TILE);
+      if (this.steep(tx, ty) || this.wall(tx, ty)) return false;
     }
     return true;
   }
@@ -46,7 +56,8 @@ export class Paths {
   /** Cost of stepping from tile (tx, ty) by (dx, dy). A diagonal past a steep corner counts as climbing. */
   private cost(tx: number, ty: number, dx: number, dy: number): number {
     const climb = this.steep(tx + dx, ty + dy) || (dx !== 0 && dy !== 0 && (this.steep(tx + dx, ty) || this.steep(tx, ty + dy)));
-    return (dx !== 0 && dy !== 0 ? DIAGONAL : STRAIGHT) + (climb ? CLIMB : 0);
+    const wall = this.wall(tx + dx, ty + dy) || (dx !== 0 && dy !== 0 && (this.wall(tx + dx, ty) || this.wall(tx, ty + dy)));
+    return (dx !== 0 && dy !== 0 ? DIAGONAL : STRAIGHT) + (climb ? CLIMB : 0) + (wall ? WALL : 0);
   }
 
   private field(target: number): Int32Array {

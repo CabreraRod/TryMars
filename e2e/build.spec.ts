@@ -45,3 +45,23 @@ test('right-click and Esc cancel placing mode', async ({ page }) => {
   await page.evaluate(() => window.game().step());
   expect(await page.evaluate(() => window.game().state.buildings.filter((b) => !b.built).length)).toBe(0);
 });
+
+test('dragging with the berm draws a line of segments and leaves the camera alone', async ({ page }) => {
+  await openGame(page, 1);
+  await page.locator('#map').scrollIntoViewIfNeeded();
+  await page.keyboard.press('b');
+  await expect.poll(async () => (await view(page)).placing).toBe('berm');
+  const before = await view(page);
+  const [from, to] = await page.evaluate(() => [window.tileOnPage(22, 27), window.tileOnPage(25, 27)]);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 5 });
+  await page.mouse.up();
+  await page.evaluate(() => window.game().step());
+  const berms = await page.evaluate(() => window.game().state.buildings.filter((b) => b.kind === 'berm').map((b) => [b.tx, b.ty]));
+  expect(berms).toEqual([[22, 27], [23, 27], [24, 27], [25, 27]]);
+  const after = await view(page);
+  expect([after.camX, after.camY]).toEqual([before.camX, before.camY]);
+  await page.keyboard.press('Escape');
+  expect((await view(page)).placing).toBeNull();
+});

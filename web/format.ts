@@ -9,6 +9,7 @@ export const MATERIAL_NAMES: Record<Material, string> = { ice: 'Ice', water: 'Wa
 export const unit = (m: Material) => (m === 'parts' || m === 'module' || m === 'specimen' ? '' : ' kg');
 
 export function taskText(g: Game, r: Robot): string {
+  if (r.down) return 'Out of action, waiting to be recovered';
   if (r.dead) return 'Battery empty, waiting for help';
   if (r.firing) return 'Firing at an alien';
   if (r.firingNest) return 'Firing at a burrow';
@@ -19,11 +20,12 @@ export function taskText(g: Game, r: Robot): string {
     return b ? BUILDINGS[b.kind].name.toLowerCase() : 'site';
   };
   switch (t.type) {
-    case 'build': return t.phase === 'work' ? `Building ${name(t.site)}` : `Bringing parts to ${name(t.site)}`;
+    case 'build': return g.building(t.site)?.kind === 'berm' ? 'Raising an earth berm' : t.phase === 'work' ? `Building ${name(t.site)}` : `Bringing parts to ${name(t.site)}`;
     case 'repair': return `Repairing ${name(t.target)}`;
     case 'mine': return t.phase === 'deliver' ? `Delivering ${MATERIAL_NAMES[t.what].toLowerCase()} to ${name(t.dest)}` : `Mining ${MATERIAL_NAMES[t.what].toLowerCase()}`;
     case 'haul': return `Hauling ${MATERIAL_NAMES[t.material].toLowerCase()} to ${name(t.to)}`;
     case 'rescue': return `Recharging robot #${t.target}`;
+    case 'recover': return t.phase === 'go' ? `Going to recover robot #${t.target}` : t.phase === 'drag' ? `Dragging robot #${t.target} to the lander` : `Mending robot #${t.target}`;
     case 'charge': return r.charging ? 'Charging' : 'Going to charge';
     case 'arm': return 'Fitting a weapon module';
     case 'fit': return `Getting ${TOOLS[t.tool].name.toLowerCase()} fitted`;

@@ -70,6 +70,21 @@ class Kit {
   }
 }
 
+/** A faceted lump of rock and soil: a sphere with every corner pushed in or out a little. */
+function heap(r: number, squash: number, seed: number): THREE.BufferGeometry {
+  const g = new THREE.IcosahedronGeometry(r, 2);
+  const p = g.getAttribute('position');
+  for (let i = 0; i < p.count; i++) {
+    // The same corner appears in several faces: displace it by where it is, so they stay together.
+    const [x, y, z] = [p.getX(i), p.getY(i), p.getZ(i)].map((v) => Math.round((v / r) * 1000) / 1000);
+    const n = Math.sin(x * 12.9 + y * 78.2 + z * 37.7 + seed * 9.1) * 43758.5;
+    const k = 0.84 + (n - Math.floor(n)) * 0.26;
+    p.setXYZ(i, p.getX(i) * k, p.getY(i) * k * squash, p.getZ(i) * k);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
 /** Foundation plate; it reaches below ground so slopes never show a gap. */
 function base(k: Kit, w = 0.92, color = '#77808a'): Kit {
   return k.box(w, 0.7, w, '#4a4f56', 0, -0.32, 0).box(w - 0.06, 0.04, w - 0.06, color, 0, 0.045, 0);
@@ -225,6 +240,12 @@ function building(kind: BuildingKind, pad = true): Model {
       }
       k.cyl(0.022, 0.022, 0.5, STEEL, 0, 0.12, 0, [H, 0.9, 0]).box(0.12, 0.1, 0.02, '#9fc4ff', -0.25, 0.14, 0.35, undefined, 'glow').box(0.2, 0.2, 0.12, GREY, -0.25, 0.14, 0.28);
       return { ...k.done(), top: 0.8 };
+    }
+    case 'berm': {
+      // Heaped regolith and rock, wide enough to run into the next segment, so a line reads as one bank.
+      k.add(heap(0.72, 0.6, 1), '#8a4a33', [0, -0.06, 0]).add(heap(0.42, 0.72, 2), '#985740', [-0.2, 0.06, 0.14]).add(heap(0.38, 0.75, 3), '#7d412d', [0.26, 0.05, -0.12]);
+      for (const [x, z, r] of [[-0.46, 0.46, 0.13], [0.34, 0.5, 0.1], [0.56, 0.16, 0.11], [-0.55, -0.2, 0.1], [0.1, -0.55, 0.12]]) k.add(heap(r, 0.8, 5 + x), '#6f3a2a', [x, 0.06, z]);
+      return { ...k.done(), top: 0.5 };
     }
     case 'armory': {
       base(k);

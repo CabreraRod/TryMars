@@ -67,7 +67,7 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
   (parts, buildTicks, hp, power W; optional solar W, storage J, chargeW, `recipe`,
   `outputCap`, `act` (first act it can be placed in, default 1), hotkey `key`, `help`),
   and to `BUILDABLE` if the player can place it. Hotkeys: digits are Act 1, Act 2 uses
-  lowercase letters (`c g r p k`); never `w a s d f m` (pan, focus, minimap). Recipes
+  lowercase letters (`c g r p k`), the berm is `b`; never `w a s d f m` (pan, focus, minimap). Recipes
   must balance by mass: write the chemistry and its integer scaling in a comment. Then
   handle any special behaviour in `engine/game.ts` (power demand in `dispatchPower`,
   production in `runFactories`, routing in `haulJobs`) and its model in `web/scene/models.ts`
@@ -94,6 +94,13 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
 - **Relief**: `placeRelief` in `engine/world.ts` (mountain, craters, mineral veins) has its own random
   stream. Nothing walks over the mountain: move entities with `Game.walk` (routes from
   `engine/path.ts`), never `moveToward` directly. The client draws what it says: a crater or a mountain on screen is one in the engine.
+- **Field works**: the berm is a `BuildingKind` that costs no parts (`BERM_MAX`, `COVER_PCT`). It stops
+  creatures only: they move with `Game.alienWalk` (routes in `alienPaths`, rebuilt when the berms
+  change), robots with `Game.walk`. It is never a target, adds no hostility and may be levelled with
+  `cancel`. Keep it a way to shape a fight, not a maze: going through costs about a six-tile detour.
+- **Robots out of action**: integrity 0 sets `Robot.down` (the tick it is lost at), not destruction;
+  the `recover` task brings it back (`DOWN_TICKS`, `RECOVER_*`, `DRAG_PCT`). Anything that loops over
+  working robots must skip `r.down` as well as `r.dead`.
 - **Acts**: `state.act` is 1 until the crew assault is beaten, then 2 (`startAct2` in
   `engine/game.ts`); only Act 2's end is `outcome: 'won'`. Act 2 numbers: colonists and
   supplies `CREW_*` / `CREW2_*` / `ACT2_PARTS`, life support `LIFE_PERIOD`, `CREW_O2/WATER/

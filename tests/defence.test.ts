@@ -355,7 +355,7 @@ describe('research', () => {
     const g = labGame(1000);
     g.state.nests[0].discovered = true;
     const op = operations(g).find((o) => o.id === '08')!;
-    expect(op.missions.map((m) => m.id)).toEqual(['turret', 'repair', 'specimen', 'research']);
+    expect(op.missions.map((m) => m.id)).toEqual(['turret', 'berm', 'repair', 'specimen', 'research']);
     g.order({ type: 'research', upgrade: 'tracking' });
     g.step();
     expect(g.state.objectivesDone).toContain('research');
