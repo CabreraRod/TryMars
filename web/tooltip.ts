@@ -3,7 +3,7 @@
 import { ALIEN_KIND_SPECS, BUILDINGS, DEPOT_CAPACITY_KG, MAP_H, MAP_W, NEST_HP, ROBOT_HP, ROBOT_NAMES, TILE } from '../engine/constants.ts';
 import { levelOf, threatName, type Game } from '../engine/game.ts';
 import { esc, taskText } from './format.ts';
-import { PX } from './render.ts';
+import { PX, sectorName } from './view.ts';
 
 /** Pick radius for robots and aliens, centi-tiles (same as click selection). */
 export const PICK_R = 70;
@@ -25,7 +25,7 @@ export function tooltipHtml(g: Game, mx: number, my: number): string {
     return best;
   };
 
-  if (!g.isExplored(tx, ty)) return '<b>Unexplored ground</b><div class="tt-muted">Robots scout it when they have nothing else to do (job priority "Scout"). Nothing can be built here yet.</div>';
+  if (!g.isExplored(tx, ty)) return `<b>Sector ${sectorName(tx, ty)}</b><div>Unexplored ground</div><div class="tt-muted">Robots scout it when they have nothing else to do (job priority "Scout"). Nothing can be built here yet.</div>`;
   const nest = g.state.nests.find((n) => n.discovered && n.tx === tx && n.ty === ty);
   if (nest && nest.hp <= 0) return '<b>Ruined burrow</b><div class="tt-muted">Destroyed by the colony. Nothing comes out of it any more.</div>';
   if (nest) {

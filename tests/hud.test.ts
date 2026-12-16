@@ -8,7 +8,7 @@ import { CREW_LANDING_TICK, DUST_START, MAP_H, MAP_W, RAID_WARNING, TICKS_PER_SO
 import { Game, nestCenter, type Alien } from '../engine/game.ts';
 import { AlertMemory, DUST_FORECAST, deriveAlerts, projectStock, sortAlerts, type Alert } from '../web/alertRules.ts';
 import { MINIMAP_SIZE, centiToMinimap, minimapToCenti, staticKey, viewportRect, visibleAliens } from '../web/minimap.ts';
-import { MAP_PX } from '../web/render.ts';
+import { MAP_PX } from '../web/view.ts';
 
 function stepTo(g: Game, tick: number, mem?: AlertMemory): void {
   while (g.state.tick < tick && !g.state.outcome) {

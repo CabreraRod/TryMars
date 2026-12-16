@@ -6,7 +6,7 @@
 
 import type { Game } from '../engine/game.ts';
 import { ALERT_ICONS, AlertMemory, deriveAlerts, severityWord, type Alert, type AlertKind } from './alertRules.ts';
-import type { View } from './render.ts';
+import type { View } from './view.ts';
 
 /** What the map overlays (alerts column, minimap) need from the client. */
 export interface HudHooks {
@@ -14,6 +14,8 @@ export interface HudHooks {
   view: View;
   /** Centre the camera on a point in centi-tiles. */
   centreOn(x: number, y: number): void;
+  /** Corners of the ground the camera sees, in centi-tiles (the minimap outlines it). */
+  footprint?(): { x: number; y: number }[];
   /** Select a robot or building (and refresh the panels). */
   select(sel: View['selected']): void;
 }

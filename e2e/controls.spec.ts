@@ -38,3 +38,20 @@ test('Space on a focused button presses the button instead of toggling pause', a
   await expect(page.locator('#notice')).toContainText('Saved');
   await expect(speedButton(page, 0)).toHaveClass(/\bon\b/);
 });
+
+test('dragging the map pans it and keeps the grabbed ground under the cursor', async ({ page }) => {
+  await openGame(page, 1);
+  await page.locator('#map').scrollIntoViewIfNeeded();
+  const at = () => page.evaluate(() => { const l = window.game().lander()!; return window.tileOnPage(l.tx, l.ty); });
+  const from = await at();
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 50, from.y + 35, { steps: 4 });
+  await page.mouse.up();
+  const to = await at();
+  // The ground has relief, so allow a few pixels.
+  expect(Math.abs(to.x - from.x - 50)).toBeLessThan(6);
+  expect(Math.abs(to.y - from.y - 35)).toBeLessThan(6);
+  // A drag is not a click: nothing got selected.
+  expect(await page.evaluate(() => window.view().selected)).toBeNull();
+});

@@ -5,7 +5,7 @@
 
 import { TICKS_PER_SOL, TILE } from '../engine/constants.ts';
 import type { Game } from '../engine/game.ts';
-import { PX } from './render.ts';
+import { PX } from './view.ts';
 
 type Kind = 'b' | 'r' | 'a';
 
@@ -212,55 +212,55 @@ export class Fx {
     return Math.max(0, 1 - (now - t) / FLASH_MS);
   }
 
-  /** Debris marks on the ground; draw right after the terrain, in map space. */
-  drawGround(ctx: CanvasRenderingContext2D, tick: number): void {
-    for (const d of this.debris) {
-      const a = 1 - (tick - d.tick) / DEBRIS_TICKS;
-      ctx.globalAlpha = Math.max(0, Math.min(1, a)) * 0.85;
-      ctx.fillStyle = d.shade;
-      ctx.fillRect(d.x - d.w / 2, d.y - d.h / 2, d.w, d.h);
-    }
-    ctx.globalAlpha = 1;
+  /** Debris on the ground, oldest first; positions and sizes in map pixels. */
+  debrisItems(): readonly Readonly<Debris>[] {
+    return this.debris;
   }
 
-  /** Flicker, sparks and numbers; draw after the night overlay so they stay readable. */
-  drawTop(ctx: CanvasRenderingContext2D, now: number): void {
+  /**
+   * Flicker, sparks and numbers, drawn over the scene in CSS pixels. `at` turns
+   * a map-pixel point into a screen point; `k` is the scale of the marks.
+   */
+  drawTop(ctx: CanvasRenderingContext2D, now: number, at: (x: number, y: number) => { x: number; y: number; front: boolean }, k: number): void {
     for (const f of this.flickers) {
+      const p = at(f.x, f.y);
+      if (!p.front) continue;
       const t = (now - f.born) / FLICKER_MS;
       const on = Math.floor((now - f.born) / 60) % 2 === 0;
       ctx.globalAlpha = (1 - t) * (on ? 0.9 : 0.35);
       ctx.strokeStyle = on ? '#ffffff' : '#ffb347';
-      ctx.lineWidth = 1.5;
-      if (f.round) {
-        ctx.beginPath();
-        ctx.arc(f.x, f.y, f.size / 2 + t * 3, 0, Math.PI * 2);
-        ctx.stroke();
-      } else {
-        const h = f.size / 2 + t * 3;
-        ctx.strokeRect(f.x - h, f.y - h, h * 2, h * 2);
-      }
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y, (f.size * 1.2 + t * 30) * k, (f.size * 0.8 + t * 20) * k, 0, 0, Math.PI * 2);
+      ctx.stroke();
     }
     for (const s of this.sparks) {
       const t = (now - s.born) / s.life;
       const dt = (now - s.born) / 1000;
+      const p = at(s.x + s.vx * dt, s.y + s.vy * dt);
+      if (!p.front) continue;
+      const r = 4 * k;
       ctx.globalAlpha = 1 - t;
       ctx.fillStyle = s.color;
-      ctx.fillRect(s.x + s.vx * dt - 0.75, s.y + s.vy * dt - 0.75, 1.5, 1.5);
+      // Sparks hop: up, then back down.
+      ctx.fillRect(p.x - r / 2, p.y - Math.sin(t * Math.PI) * 18 * k - r / 2, r, r);
     }
     ctx.textAlign = 'center';
     ctx.textBaseline = 'bottom';
-    ctx.font = 'bold 7px system-ui';
+    ctx.font = `bold ${Math.round(17 * k)}px system-ui`;
     ctx.lineJoin = 'round';
     for (const f of this.floats) {
+      const p = at(f.x, f.y);
+      if (!p.front) continue;
       const t = (now - f.born) / FLOAT_MS;
-      const y = f.y - 2 - t * 9;
+      const y = p.y - (6 + t * 26) * k;
       ctx.globalAlpha = t < 0.6 ? 1 : 1 - (t - 0.6) / 0.4;
       const text = (f.value > 0 ? '+' : '−') + Math.abs(f.value);
       ctx.strokeStyle = 'rgba(0,0,0,0.85)';
-      ctx.lineWidth = 2;
-      ctx.strokeText(text, f.x, y);
+      ctx.lineWidth = 4;
+      ctx.strokeText(text, p.x, y);
       ctx.fillStyle = f.color;
-      ctx.fillText(text, f.x, y);
+      ctx.fillText(text, p.x, y);
     }
     ctx.globalAlpha = 1;
   }

@@ -118,7 +118,7 @@ accessibility scan.
   centi-tiles, ticks). No DOM, no `Math.random`. A double-entry ledger holds every unit of
   energy and material; `ledger.audit()` proves nothing appears or disappears.
   The same seed and order log replay to identical per-sol hashes.
-- `web/` — canvas renderer and HTML panels; it reads state and sends orders.
+- `web/` — the client: a 3D board (Three.js, `web/scene/`) and HTML panels; it reads state and sends orders.
 - `cli/` — headless runner, scripted player archetypes (`cli/strategies.ts`: careful,
   greedy-eco, turtle, no-storm-prep, idle, rush-habitat, aggressive) and the balance sweep
   (`npx tsx cli/sweep.ts --seeds 1-100 --strategies all`, report in `reports/BALANCE.md`).
