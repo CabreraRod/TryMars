@@ -24,6 +24,9 @@ import {
   MJ,
   NEST_HP,
   ROBOT_BATTERY,
+  OUTPOST_LOW,
+  OUTPOST_STORAGE_J,
+  OUTPOST_UPKEEP,
   ROBOT_BAY_PARTS,
   TICKS_PER_SOL,
   TILE,
@@ -369,7 +372,7 @@ function renderSelection() {
     return;
   }
   if (!sel) {
-    setHtml(el, `<h3>Selection</h3><div class="muted">Click a building or robot. Keys: <kbd>1</kbd>–<kbd>9</kbd>, <kbd>0</kbd> build (Act 2 adds <kbd>C</kbd> <kbd>G</kbd> <kbd>R</kbd> <kbd>P</kbd> <kbd>K</kbd>), <kbd>Space</kbd> pause, <kbd>Tab</kbd> next robot, <kbd>F</kbd> focus selection, <kbd>Home</kbd> lander.</div>`);
+    setHtml(el, `<h3>Selection</h3><div class="muted">Click a building or robot. Keys: <kbd>1</kbd>–<kbd>9</kbd>, <kbd>0</kbd> build (Act 2 adds <kbd>C</kbd> <kbd>G</kbd> <kbd>R</kbd> <kbd>P</kbd> <kbd>K</kbd> <kbd>O</kbd>), <kbd>Space</kbd> pause, <kbd>Tab</kbd> next robot, <kbd>F</kbd> focus selection, <kbd>Home</kbd> lander.</div>`);
     return;
   }
   if (sel.k === 'b') {
@@ -392,6 +395,13 @@ function renderSelection() {
       if (b.kind === 'fueldepot') {
         const kg = DEPOT_CAPACITY_KG - game.depotRoom(b);
         html += `<div class="row"><span class="label">Tanks</span>${pctBar(kg / DEPOT_CAPACITY_KG)}<span class="val">${kg}/${DEPOT_CAPACITY_KG} kg</span></div>`;
+      }
+      if (b.kind === 'outpost') {
+        const n = game.stock(b, 'parts');
+        const what = game.depositAt(b.tx, b.ty);
+        html += `<div class="row"><span class="label">Supplies</span>${pctBar(n / OUTPOST_LOW)}<span class="val">${n} part${n === 1 ? '' : 's'} · ${((n * OUTPOST_UPKEEP) / TICKS_PER_SOL).toFixed(1)} sols</span></div>`;
+        html += `<div class="row"><span class="label">Battery</span>${pctBar(game.stock(b, 'J') / OUTPOST_STORAGE_J)}<span class="val">${mj(game.stock(b, 'J'))}</span></div>`;
+        html += `<div class="row"><span class="label">Drill</span><span class="val">${!n ? 'Stopped: no supplies' : b.powered ? `Digging ${what ? MATERIAL_NAMES[what].toLowerCase() : 'nothing'}` : 'Waiting for power or room'}</span></div>`;
       }
       if (b.kind === 'habitat') {
         const cr = game.state.crew;

@@ -139,7 +139,8 @@ export type BuildingKind =
   | 'sabatier'
   | 'fueldepot'
   | 'armory'
-  | 'berm';
+  | 'berm'
+  | 'outpost';
 
 export interface BuildingSpec {
   name: string;
@@ -226,6 +227,8 @@ export const BUILDINGS: Record<BuildingKind, BuildingSpec> = {
   },
   turret: { name: 'Laser turret', parts: 8, buildTicks: 50, hp: 200, power: 300, key: '8', help: 'Steady beam, 7-tile range. 0.3 kW idle, 2.5 kW firing.' },
   robotbay: { name: 'Robot bay', parts: 12, buildTicks: 80, hp: 150, power: 3000, key: '9', help: 'Assembles a new robot from 10 parts.' },
+  // Off the grid: its own panel and battery (OUTPOST_*), so it has no power, solar or storage here.
+  outpost: { name: 'Outpost', parts: 12, buildTicks: 80, hp: 150, power: 0, act: 2, key: 'o', help: 'A forward base beside distant ice or minerals. It digs them by itself, charges robots and mends fallen ones, off the grid. It uses up parts as supplies: robots bring them, and without them it shuts down.' },
   // Heaped from the ground it stands on: robot time, no parts (and nothing for the ledger to move).
   berm: { name: 'Earth berm', parts: 0, buildTicks: 24, hp: 80, power: 0, key: 'b', help: 'A bank of regolith: drag to draw a line. Aliens go round it or dig through it; robots next to it take half damage, and spit has to clear it. Costs robot time, no parts.' },
   lab: {
@@ -304,7 +307,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingSpec> = {
 
 export const BUILDABLE: BuildingKind[] = [
   'solar', 'battery', 'pad', 'waterplant', 'printer', 'electrolyzer', 'habitat', 'turret', 'berm', 'robotbay', 'lab',
-  'co2capture', 'greenhouse', 'sabatier', 'fueldepot', 'armory',
+  'co2capture', 'greenhouse', 'sabatier', 'fueldepot', 'armory', 'outpost',
 ];
 
 export const TURRET_FIRE_W = 2500;
@@ -416,6 +419,28 @@ export const RECOVER_HP = 40;
 export const DRAG_PCT = 60;
 /** Unarmed robots leave a fallen one alone while hostile creatures are this close to it, tiles. */
 export const RECOVER_DANGER = 5;
+
+// ---------- outposts ----------
+
+/** Outposts a colony may have, sites included. */
+export const OUTPOST_MAX = 3;
+/** An outpost stands at least this far from the lander, and from another outpost, tiles. */
+export const OUTPOST_MIN_DIST = 10;
+export const OUTPOST_SPACING = 8;
+/** Supplies: one part every OUTPOST_UPKEEP ticks; robots bring more when fewer than OUTPOST_LOW are left... */
+export const OUTPOST_UPKEEP = 250;
+export const OUTPOST_LOW = 4;
+/** ...as long as the lander keeps this many for the colony. */
+export const OUTPOST_PARTS_KEEP = 8;
+/** Its own panel (peak W), battery (J), drill draw (W) and robot charger (W). */
+export const OUTPOST_SOLAR_W = 3000;
+export const OUTPOST_STORAGE_J = 80 * MJ;
+export const OUTPOST_DRILL_W = 400;
+export const OUTPOST_CHARGE_W = 4000;
+/** What the drill brings up per cycle, kg, the cycle's length, and how much it stores before it stops. */
+export const OUTPOST_DIG_KG = 15;
+export const OUTPOST_DIG_TICKS = 100;
+export const OUTPOST_STORE_KG = 120;
 
 // ---------- the rover prologue (Act 0) ----------
 // Time runs from -PROLOGUE_TICKS to 0; tick 0 is the cargo ship's touchdown,

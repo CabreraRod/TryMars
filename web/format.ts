@@ -19,6 +19,8 @@ export function taskText(g: Game, r: Robot): string {
     const b = g.building(id);
     return b ? BUILDINGS[b.kind].name.toLowerCase() : 'site';
   };
+  const supplies = t.type === 'haul' && t.material === 'parts' && g.building(t.to)?.kind === 'outpost';
+  if (supplies) return 'Supplying the outpost';
   switch (t.type) {
     case 'build': return g.building(t.site)?.kind === 'berm' ? 'Raising an earth berm' : t.phase === 'work' ? `Building ${name(t.site)}` : `Bringing parts to ${name(t.site)}`;
     case 'repair': return `Repairing ${name(t.target)}`;

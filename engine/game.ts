@@ -124,6 +124,19 @@ import {
   ROBOT_BATTERY,
   ROBOT_BAY_PARTS,
   ROBOT_BAY_START_J,
+  OUTPOST_CHARGE_W,
+  OUTPOST_DIG_KG,
+  OUTPOST_DIG_TICKS,
+  OUTPOST_DRILL_W,
+  OUTPOST_LOW,
+  OUTPOST_MAX,
+  OUTPOST_MIN_DIST,
+  OUTPOST_PARTS_KEEP,
+  OUTPOST_SOLAR_W,
+  OUTPOST_SPACING,
+  OUTPOST_STORAGE_J,
+  OUTPOST_STORE_KG,
+  OUTPOST_UPKEEP,
   ROBOT_BAY_TICKS,
   ROBOT_FULL,
   ROBOT_HP,
@@ -189,7 +202,7 @@ export type Task =
   | { type: 'haul'; from: number; to: number; material: Material; phase: 'pickup' | 'deliver' }
   | { type: 'rescue'; target: number }
   /** Drag a robot that is out of action to the lander and put it back on its feet. */
-  | { type: 'recover'; target: number; phase: 'go' | 'drag' | 'mend'; work: number }
+  | { type: 'recover'; target: number; phase: 'go' | 'drag' | 'mend'; work: number; /** Where it is mended: the lander or an outpost. */ at: number }
   | { type: 'charge'; at: number }
   | { type: 'arm' }
   | { type: 'fit'; tool: Tool }
@@ -351,6 +364,8 @@ export interface State {
     robotsBuilt: number;
     repairs: number;
     bermsBuilt: number;
+    /** Ice and minerals brought up by outposts, kg. */
+    outpostKg: number;
     robotsRecovered: number;
     observersSeen: number;
     raids: number;
@@ -536,7 +551,7 @@ export function robotSpeed(r: Robot): number {
  * Version of the simulation rules. Bump it whenever a change can alter the
  * outcome of an existing order log (balance, rules, RNG use); saves record it.
  */
-export const GAME_VERSION = '0.6.0';
+export const GAME_VERSION = '0.7.0';
 
 export class Game {
   state: State;
@@ -590,7 +605,7 @@ export class Game {
       outcome: null,
       outcomeReason: '',
       waveIndex: 0,
-      stats: { waterMade: 0, o2Made: 0, partsPrinted: 0, mineralsMined: 0, toolsFitted: 0, aliensKilled: 0, robotsBuilt: 0, repairs: 0, bermsBuilt: 0, robotsRecovered: 0, observersSeen: 0, raids: 0, specimens: 0, nestsDestroyed: 0, co2Captured: 0, ch4Made: 0, foodMade: 0, modulesMade: 0 },
+      stats: { waterMade: 0, o2Made: 0, partsPrinted: 0, mineralsMined: 0, toolsFitted: 0, aliensKilled: 0, robotsBuilt: 0, repairs: 0, bermsBuilt: 0, outpostKg: 0, robotsRecovered: 0, observersSeen: 0, raids: 0, specimens: 0, nestsDestroyed: 0, co2Captured: 0, ch4Made: 0, foodMade: 0, modulesMade: 0 },
       objectivesDone: [],
       hashes: [],
       explored: new Array<number>(MAP_W * MAP_H).fill(0),
@@ -918,7 +933,45 @@ export class Game {
     if (kind === 'lander') return 'Cannot build a lander';
     if (kind === 'berm' && this.state.buildings.filter((b) => b.kind === 'berm').length >= BERM_MAX) return `At most ${BERM_MAX} berm segments`;
     if ((BUILDINGS[kind].act ?? 1) > this.state.act) return 'Available in Act 2, once the crew assault is beaten';
+    if (kind === 'outpost') return this.outpostWhy(tx, ty);
     return null;
+  }
+  /** Why an outpost cannot stand on tile (tx, ty), or null. */
+  private outpostWhy(tx: number, ty: number): string | null {
+    const all = this.state.buildings.filter((b) => b.kind === 'outpost');
+    if (all.length >= OUTPOST_MAX) return `At most ${OUTPOST_MAX} outposts`;
+    if (tileDist(tx, ty, this.cx, this.cy) < OUTPOST_MIN_DIST) return `Too close to the lander: at least ${OUTPOST_MIN_DIST} tiles`;
+    if (all.some((b) => tileDist(tx, ty, b.tx, b.ty) < OUTPOST_SPACING)) return 'Too close to another outpost';
+    if (!this.depositAt(tx, ty)) return 'Needs ice or a mineral vein right beside it';
+    return null;
+  }
+  /** What an outpost on tile (tx, ty) digs: the commoner of ice and minerals on it and around it (ice on ties). */
+  depositAt(tx: number, ty: number): 'ice' | 'regolith' | null {
+    let ice = 0;
+    let ore = 0;
+    for (let y = ty - 1; y <= ty + 1; y++) {
+      for (let x = tx - 1; x <= tx + 1; x++) {
+        if (!this.isExplored(x, y)) continue;
+        if (this.isIce(x, y)) ice++;
+        else if (this.world.minerals[y * MAP_W + x]) ore++;
+      }
+    }
+    return ice + ore === 0 ? null : ice >= ore ? 'ice' : 'regolith';
+  }
+  /** A built outpost with supplies left: the only kind that works. */
+  supplied(b: Building): boolean {
+    return b.kind === 'outpost' && b.built && b.enabled && this.stock(b, 'parts') > 0;
+  }
+  /** The way a robot walks between two buildings, as corner points in centi-tiles. */
+  route(from: Building, to: Building): { x: number; y: number }[] {
+    const a = buildingCenter(from);
+    const b = buildingCenter(to);
+    return this.paths.route(a.x, a.y, b.x, b.y);
+  }
+  /** True while hostile creatures are within RECOVER_DANGER tiles of a point. */
+  private danger(x: number, y: number): boolean {
+    const near = RECOVER_DANGER * TILE;
+    return this.state.aliens.some((a) => a.role !== 'observer' && a.hp > 0 && dist2(a.x, a.y, x, y) < near * near);
   }
   /** Why `tool` cannot be bought for this robot now, or null if it can. */
   canFit(r: Robot, tool: Tool): string | null {
@@ -1210,6 +1263,7 @@ export class Game {
     this.chooseTargets();
     for (const r of s.robots) this.robotStep(r);
     this.dispatchPower();
+    this.runOutposts();
     this.runFactories();
     this.lifeSupport();
     this.combat();
@@ -1666,9 +1720,9 @@ export class Game {
       let score = dist2(a.x, a.y, c.x, c.y);
       const k = b.kind;
       if (a.role === 'raid' && a.lvl <= 2) {
-        if (k === 'waterplant' || k === 'printer') score = Math.floor((score * 3) / 10);
+        if (k === 'waterplant' || k === 'printer' || k === 'outpost') score = Math.floor((score * 3) / 10);
       } else if (a.role === 'raid' && a.lvl === 3) {
-        if (k === 'waterplant' || k === 'printer' || k === 'electrolyzer' || k === 'robotbay' || k === 'solar' || k === 'battery') score = Math.floor((score * 3) / 10);
+        if (k === 'waterplant' || k === 'printer' || k === 'electrolyzer' || k === 'robotbay' || k === 'outpost' || k === 'solar' || k === 'battery') score = Math.floor((score * 3) / 10);
       } else if (a.role === 'raid') {
         if (k === 'solar' || k === 'battery') score = Math.floor((score * 2) / 10);
         else if (k === 'habitat') score = Math.floor((score * 4) / 10);
@@ -2071,6 +2125,39 @@ export class Game {
     this.power = { generatedJ: gen, demandJ, servedJ, curtailedJ: surplus, storedJ, capacityJ, shortfall };
   }
 
+  /** Outposts live off their own panel, and work only while they have supplies. */
+  private runOutposts(): void {
+    const s = this.state;
+    const L = this.ledger;
+    for (const b of s.buildings) {
+      if (b.kind !== 'outpost' || !b.built) continue;
+      const acc = bAcc(b);
+      const sun = joulesPerTick(Math.floor((OUTPOST_SOLAR_W * sunFactor(s.tick) * dustFactor(s.tick)) / 1_000_000));
+      L.post('J', 'sun', acc, Math.max(0, Math.min(sun, OUTPOST_STORAGE_J - L.get(acc, 'J'))));
+      if (!this.supplied(b)) continue;
+      if ((s.tick + b.id) % OUTPOST_UPKEEP === 0) {
+        L.post('parts', acc, 'embodied', 1);
+        if (this.stock(b, 'parts') === 0) this.event('bad', `The outpost to the ${this.dir(b.tx * TILE, b.ty * TILE)} has run out of supplies and shut down.`);
+      }
+      for (const r of s.robots) {
+        if (!r.charging || r.task?.type !== 'charge' || r.task.at !== b.id) continue;
+        L.post('J', acc, rAcc(r), Math.min(joulesPerTick(OUTPOST_CHARGE_W), ROBOT_BATTERY - this.battery(r), L.get(acc, 'J')));
+      }
+      const what = this.depositAt(b.tx, b.ty);
+      const need = joulesPerTick(OUTPOST_DRILL_W);
+      if (!what || L.get(acc, 'J') < need || this.stock(b, what) >= OUTPOST_STORE_KG) continue;
+      L.post('J', acc, 'used', need);
+      b.powered = true;
+      b.work++;
+      if (b.work < OUTPOST_DIG_TICKS) continue;
+      b.work = 0;
+      L.post(what, 'ground', acc, OUTPOST_DIG_KG);
+      s.stats.outpostKg += OUTPOST_DIG_KG;
+      if (what === 'regolith') s.stats.mineralsMined += OUTPOST_DIG_KG;
+      for (const n of s.nests) if (n.hp > 0 && tileDist(b.tx, b.ty, n.tx, n.ty) <= NEST_TERRITORY) this.addHostility(n, HOST_MINE);
+    }
+  }
+
   private outputKg(b: Building): number {
     const rec = BUILDINGS[b.kind].recipe!;
     let kg = 0;
@@ -2205,7 +2292,8 @@ export class Game {
   }
 
   private chargers(): Building[] {
-    return this.state.buildings.filter((b) => b.built && b.enabled && BUILDINGS[b.kind].chargeW);
+    // An outpost charges from its own battery: worth the walk only while it holds a good part of a charge.
+    return this.state.buildings.filter((b) => b.built && b.enabled && (BUILDINGS[b.kind].chargeW || (this.supplied(b) && this.stock(b, 'J') > Math.floor(ROBOT_BATTERY / 2))));
   }
 
   private chooseTask(r: Robot): Task | null {
@@ -2230,7 +2318,8 @@ export class Game {
       if (d) return { type: 'rescue', target: d.id };
       const fallen = this.state.robots.filter((x) => x.down && x !== r && this.canRecover(r, x) && !this.reservedBy((t) => t.type === 'recover' && t.target === x.id));
       const f = this.nearest(r, fallen, (x) => x);
-      if (f) return { type: 'recover', target: f.id, phase: 'go', work: 0 };
+      const at = f && this.mendingPlace(f);
+      if (f && at) return { type: 'recover', target: f.id, phase: 'go', work: 0, at: at.id };
     }
     const cats = JOB_CATEGORIES.filter((c) => this.state.priorities[c] > 0)
       .map((c, i) => ({ c, score: this.state.priorities[c] * 10 + (skilled(r, c) ? 20 : 0) - i }))
@@ -2244,10 +2333,11 @@ export class Game {
 
   /** Is it worth going for a fallen robot now? Not without parts to mend it, nor unarmed into a fight. */
   private canRecover(r: Robot, fallen: Robot): boolean {
-    const l = this.lander();
-    if (!l || this.stock(l, 'parts') < RECOVER_PARTS) return false;
-    const near = RECOVER_DANGER * TILE;
-    return r.armed || !this.state.aliens.some((a) => a.role !== 'observer' && dist2(a.x, a.y, fallen.x, fallen.y) < near * near);
+    return !!this.mendingPlace(fallen) && (r.armed || !this.danger(fallen.x, fallen.y));
+  }
+  /** The nearest place that can mend a fallen robot now: the lander or a supplied outpost, with the parts for it. */
+  private mendingPlace(fallen: Robot): Building | undefined {
+    return this.nearest(fallen, this.state.buildings.filter((b) => (b.kind === 'lander' || this.supplied(b)) && this.stock(b, 'parts') >= RECOVER_PARTS), buildingCenter);
   }
 
   private findJob(c: JobCategory, r: Robot): Task | null {
@@ -2449,6 +2539,14 @@ export class Game {
     if (this.stock(l, 'ch4') >= 4) add(l, ch4Dest(), 'ch4');
     if (this.stock(l, 'co2') >= 10) add(l, co2Dest(), 'co2');
     if (this.stock(l, 'food') >= 10) add(l, foodDest(), 'food');
+    for (const b of built) {
+      if (b.kind !== 'outpost' || !b.enabled) continue;
+      const c = buildingCenter(b);
+      if (this.danger(c.x, c.y)) continue; // nobody walks into a raid: this is how an outpost gets cut off
+      if (this.stock(b, 'parts') < OUTPOST_LOW && this.stock(l, 'parts') >= OUTPOST_PARTS_KEEP) add(l, b, 'parts');
+      if (this.stock(b, 'ice') >= 20) add(b, plants[0] ?? l, 'ice');
+      if (this.stock(b, 'regolith') >= 20) add(b, printers[0] ?? l, 'regolith');
+    }
     const lab = built.find((b) => b.kind === 'lab' && this.stock(b, 'specimen') < LAB_SPECIMEN_CAP);
     if (this.stock(l, 'specimen') >= 1 && lab) jobs.push({ from: l.id, to: lab.id, material: 'specimen' });
     return jobs;
@@ -2481,7 +2579,8 @@ export class Game {
           if (this.goTo(r, c)) r.charging = true;
           return;
         }
-        if (this.batteryPct(r) >= ROBOT_FULL) this.dropTask(r);
+        // Full, or the outpost has no more to give: try elsewhere.
+        if (this.batteryPct(r) >= ROBOT_FULL || (c.kind === 'outpost' && (!this.supplied(c) || this.stock(c, 'J') === 0))) this.dropTask(r);
         return;
       }
       case 'arm': {
@@ -2521,7 +2620,8 @@ export class Game {
       }
       case 'recover': {
         const d = this.robot(t.target);
-        if (!d || !d.down || !l) return this.dropTask(r);
+        const place = this.building(t.at);
+        if (!d || !d.down || !place) return this.dropTask(r);
         if (t.phase === 'go') {
           if (!this.canRecover(r, d)) return this.dropTask(r);
           r.active = true;
@@ -2530,7 +2630,7 @@ export class Game {
         }
         d.down++; // in good hands: its time stops running out
         if (t.phase === 'drag') {
-          const c = buildingCenter(l);
+          const c = buildingCenter(place);
           r.active = true;
           const there = this.walk(r, c.x, c.y + 60, Math.floor((speed * DRAG_PCT) / 100));
           d.x = r.x;
@@ -2541,8 +2641,8 @@ export class Game {
         r.active = true;
         t.work += fast('repair') ? 2 : 1;
         if (t.work < RECOVER_TICKS) return;
-        if (this.stock(l, 'parts') < RECOVER_PARTS) return; // wait for the printer
-        L.post('parts', bAcc(l), 'embodied', RECOVER_PARTS);
+        if (this.stock(place, 'parts') < RECOVER_PARTS) return this.dropTask(r); // used up meanwhile: pick a place again
+        L.post('parts', bAcc(place), 'embodied', RECOVER_PARTS);
         d.down = 0;
         d.hp = RECOVER_HP;
         this.state.stats.robotsRecovered++;

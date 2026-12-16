@@ -628,6 +628,26 @@ export function bermPlan(from: number): Controller {
 }
 /** Diagnostic: 'careful' that also raises a berm in front of its first turret. */
 export const carefulBerms: Strategy = (g) => { const base = careful(g); const berms = bermPlan(2000); return (gg) => [...base(gg), ...berms(gg)]; };
+/** From `after` ticks into Act 2: an outpost at the nearest free ice outside known territory, then one at minerals. */
+export function outpostPlan(after: number): Controller {
+  return (g) => {
+    const s = g.state;
+    if (s.act < 2 || s.tick < s.act2Tick + after || s.tick % 100 !== 0) return [];
+    const have = s.buildings.filter((b) => b.kind === 'outpost');
+    if (have.length >= 2 || have.some((b) => !b.built)) return [];
+    const tiles = have.length === 0 ? g.world.iceTiles : g.world.mineralTiles;
+    let best: { tx: number; ty: number } | null = null;
+    let bd = Infinity;
+    for (const t of tiles) {
+      if (g.territoryAt(t.tx, t.ty) || g.canPlace('outpost', t.tx, t.ty) !== null) continue;
+      const d = (t.tx - g.cx) * (t.tx - g.cx) + (t.ty - g.cy) * (t.ty - g.cy);
+      if (d < bd) { bd = d; best = t; }
+    }
+    return best ? [{ type: 'place', kind: 'outpost', ...best }] : [];
+  };
+}
+/** Diagnostic: 'careful' that founds outposts in Act 2. */
+export const carefulOutposts: Strategy = (g) => { const base = careful(g); const out = outpostPlan(1500); return (gg) => [...base(gg), ...out(gg)]; };
 export const rushHabitatNaive: Strategy = (g) =>
   compose(fitPlan(KIT_TOOLS), timetable(g, RUSH_HABITAT_NAIVE, { avoid: true }), shedFactoriesForStorm, armRobots, act2Plan());
 
@@ -652,6 +672,7 @@ export const VARIANTS: Record<string, Strategy> = {
   'no-storm-shed': noStormShed,
   'careful-no-lab': carefulNoLab,
   'careful-berms': carefulBerms,
+  'careful-outposts': carefulOutposts,
 };
 
 /**

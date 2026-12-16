@@ -189,6 +189,24 @@ export class Overlay {
       else if (work !== null && close) { this.bar(top.x, y, w, work, '#ffd257'); y -= 9; }
     }
     if (b.hp < (b.built ? spec.hp : Math.floor(spec.hp / 4))) { this.bar(top.x, y, w, b.hp / spec.hp, '#ff6b5e'); y -= 9; }
+    if (b.built && b.kind === 'outpost') {
+      // Supplies left; a crossed crate once it is cut off.
+      const n = g.stock(b, 'parts');
+      const r = 10 * this.k;
+      this.hex(top.x, y - r, r, n ? '#1d5f9c' : '#8c1f22', n ? '#cfeaff' : '#ffb3a6');
+      const { ctx } = this;
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 1.6;
+      ctx.strokeRect(top.x - r * 0.42, y - r * 1.35, r * 0.84, r * 0.7);
+      if (n) this.text(String(n), top.x, y - r + 1, 12 * this.k, '#fff');
+      else {
+        ctx.beginPath();
+        ctx.moveTo(top.x - r * 0.65, y - r * 1.6);
+        ctx.lineTo(top.x + r * 0.65, y - r * 0.4);
+        ctx.stroke();
+      }
+      y -= r * 2 + 2;
+    }
     // State badge: shape carries the meaning, not the colour.
     if (b.built && spec.power > 0) {
       const r = 9 * this.k;

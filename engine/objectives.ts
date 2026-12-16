@@ -20,6 +20,7 @@ import {
   MAP_SURVEY_PCT,
   MAP_SURVEY_RADIUS,
   MAX_TOOLS,
+  OUTPOST_MIN_DIST,
   SITE_MOUNTAIN_DIST,
   SITE_NEST_DIST,
   TOOLS,
@@ -62,7 +63,7 @@ export interface Objective {
 const SUGGEST = [
   'rover', 'site', 'touchdown', 'power', 'minerals', 'tool', 'ice', 'battery', 'pad', 'water', 'parts', 'nest', 'turret', 'berm', 'habitat', 'oxygen',
   'reserve', 'stock', 'map', 'observer', 'repair', 'specimen', 'research', 'landing', 'crew',
-  'greenhouse', 'co2', 'sabatier', 'depot', 'habitat2', 'food', 'armory', 'propellant', 'ship2', 'assault2',
+  'greenhouse', 'co2', 'sabatier', 'depot', 'habitat2', 'food', 'armory', 'outpost', 'propellant', 'ship2', 'assault2',
 ];
 
 /** Act 2: the food reserve Operation 05 asks for, kg in the habitat. */
@@ -234,6 +235,13 @@ export function operations(g: Game): Operation[] {
           text: `Build up a reserve of ${PARTS_RESERVE} parts at the lander (${parts})`,
           hint: 'Repairs and rebuilding need parts on hand. Let the printer run; lower the build priority for a while if the stock never grows.',
           done: count(g, 'printer') >= 1 && s.stats.partsPrinted >= PARTS_RESERVE && parts >= PARTS_RESERVE,
+        },
+        {
+          id: 'outpost',
+          act2: true,
+          text: `Found an outpost at a distant deposit (${s.stats.outpostKg} kg dug)`,
+          hint: `An outpost (key O, ${BUILDINGS.outpost.parts} parts) stands beside ice or minerals at least ${OUTPOST_MIN_DIST} tiles from the lander and digs by itself. Robots bring it parts as supplies along the line on the map; raiders know the way too, so guard it with a turret or berms.`,
+          done: s.stats.outpostKg >= 45,
         },
       ],
     },

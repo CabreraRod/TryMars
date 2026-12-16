@@ -266,11 +266,11 @@ describe('operations', () => {
     const end = Object.fromEntries(operations(g).map((o) => [o.id, o.status]));
     for (const [id, st] of Object.entries(end)) seen[id].add(st);
     expect(end['02']).toBe('done');
-    expect(end['03']).toBe('done');
-    // Act 2 reopens 05 and 06 with new missions and unlocks 04.
+    // Act 2 reopens 03, 05 and 06 with new missions and unlocks 04.
+    expect(end['03']).toBe('active');
     expect(end['04']).toBe('active');
     expect(end['06']).toBe('active');
-    for (const id of ['03', '05']) expect([...seen[id]]).toEqual(['locked', 'active', 'done']);
+    for (const id of ['03', '05']) expect([...seen[id]].slice(0, 3)).toEqual(['locked', 'active', 'done']);
     expect([...seen['04']]).toEqual(['locked', 'active']);
     // Latched: losing buildings does not undo a mission.
     g.state.buildings = g.state.buildings.filter((b) => b.kind !== 'solar');

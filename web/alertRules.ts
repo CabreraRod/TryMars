@@ -19,6 +19,7 @@ import {
   ROBOT_BAY_PARTS,
   TICKS_PER_SOL,
   TILE,
+  OUTPOST_PARTS_KEEP,
 } from '../engine/constants.ts';
 import { buildingCenter, inDustStorm, levelOf, nestCenter, sunFactor, threatName, type Building, type Game } from '../engine/game.ts';
 
@@ -28,6 +29,7 @@ export type AlertKind =
   | 'raid'
   | 'aliensInside'
   | 'robotDown'
+  | 'outpostCut'
   | 'stranded'
   | 'nightBattery'
   | 'unpowered'
@@ -46,7 +48,7 @@ export type AlertKind =
 
 /** Display and tie-break order inside one severity (more urgent first). */
 export const ALERT_ORDER: AlertKind[] = [
-  'raid', 'aliensInside', 'colonists', 'robotDown', 'stranded', 'nightBattery', 'unpowered', 'crew', 'ship2', 'habitat', 'food', 'buildingDamaged',
+  'raid', 'aliensInside', 'colonists', 'robotDown', 'outpostCut', 'stranded', 'nightBattery', 'unpowered', 'crew', 'ship2', 'habitat', 'food', 'buildingDamaged',
   'hostility', 'dust', 'robotLow', 'robotDamaged', 'sitesNoParts', 'factoriesOff',
 ];
 
@@ -55,6 +57,7 @@ export const ALERT_ICONS: Record<AlertKind, string> = {
   raid: '➤',
   aliensInside: '✸',
   robotDown: '☓',
+  outpostCut: '⛌',
   stranded: '⊘',
   nightBattery: '☾',
   unpowered: '⚡',
@@ -234,6 +237,14 @@ export function deriveAlerts(g: Game, mem?: AlertMemory): Alert[] {
 
   // Robots.
   const robots = [...s.robots].sort((a, b) => a.id - b.id);
+  const cut = built.filter((b) => b.kind === 'outpost' && b.enabled && !g.supplied(b));
+  if (cut.length) {
+    add({
+      kind: 'outpostCut', severity: 'bad', title: cut.length > 1 ? `Outposts without supplies: ${cut.length}` : 'Outpost without supplies',
+      detail: lander && g.stock(lander, 'parts') < OUTPOST_PARTS_KEEP ? 'The lander has no parts to spare' : 'Shut down until robots bring parts',
+      count: cut.length, targets: cut.map(bTarget),
+    });
+  }
   const down = robots.filter((r) => r.down > 0);
   if (down.length) {
     const left = Math.min(...down.map((r) => r.down - s.tick));

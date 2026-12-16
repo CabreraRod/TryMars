@@ -67,7 +67,7 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
   (parts, buildTicks, hp, power W; optional solar W, storage J, chargeW, `recipe`,
   `outputCap`, `act` (first act it can be placed in, default 1), hotkey `key`, `help`),
   and to `BUILDABLE` if the player can place it. Hotkeys: digits are Act 1, Act 2 uses
-  lowercase letters (`c g r p k`), the berm is `b`; never `w a s d f m` (pan, focus, minimap). Recipes
+  lowercase letters (`c g r p k`), the berm is `b`, the outpost `o`; never `w a s d f m` (pan, focus, minimap). Recipes
   must balance by mass: write the chemistry and its integer scaling in a comment. Then
   handle any special behaviour in `engine/game.ts` (power demand in `dispatchPower`,
   production in `runFactories`, routing in `haulJobs`) and its model in `web/scene/models.ts`
@@ -98,6 +98,10 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
   creatures only: they move with `Game.alienWalk` (routes in `alienPaths`, rebuilt when the berms
   change), robots with `Game.walk`. It is never a target, adds no hostility and may be levelled with
   `cancel`. Keep it a way to shape a fight, not a maze: going through costs about a six-tile detour.
+- **Outposts**: `OUTPOST_*`; rules in `Game.outpostWhy`, work in `Game.runOutposts`. They are off the
+  grid on purpose (no `power`, `solar` or `storage` in the spec, so `dispatchPower` never sees them)
+  and work only while `Game.supplied(b)`. Their stock of parts is the supply; `haulJobs` refills it
+  unless creatures are near, which is how one gets cut off.
 - **Robots out of action**: integrity 0 sets `Robot.down` (the tick it is lost at), not destruction;
   the `recover` task brings it back (`DOWN_TICKS`, `RECOVER_*`, `DRAG_PCT`). Anything that loops over
   working robots must skip `r.down` as well as `r.dead`.

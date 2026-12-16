@@ -87,8 +87,12 @@ Open http://localhost:5173. Add `?seed=123` to replay a map.
   parts; 40 segments at most). Creatures go round a short line and dig through a long one, so it
   decides where the fight happens. Robots beside a berm take half damage, and spit that crosses
   one does half.
-- A robot at 0 integrity is down, not destroyed. Another one drags it to the lander and mends it
-  with 2 parts; left for 0.8 sol it is lost. Unarmed robots wait until the creatures have gone.
+- Act 2 adds `O`, the outpost: a forward base beside ice or minerals at least 10 tiles from the
+  lander (3 at most). It digs by itself, charges robots and mends fallen ones, with its own panel
+  and battery. It uses up 4 parts a sol, which robots carry along the dashed line on the map. They
+  stay away while creatures are near it, and at 0 parts it shuts down, so guard it.
+- A robot at 0 integrity is down, not destroyed. Another one drags it to the lander (or a nearer
+  outpost) and mends it with 2 parts; left for 0.8 sol it is lost. Unarmed robots wait until the creatures have gone.
 - Minerals feed the parts printer. Robots dig them anywhere, but the gold veins along the
   mountain's foot yield 2.5 times as much.
 - `1`–`9` and `0` pick a building, click to place (Shift-click keeps placing), right-click or `Esc` cancels.

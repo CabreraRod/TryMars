@@ -241,6 +241,16 @@ function building(kind: BuildingKind, pad = true): Model {
       k.cyl(0.022, 0.022, 0.5, STEEL, 0, 0.12, 0, [H, 0.9, 0]).box(0.12, 0.1, 0.02, '#9fc4ff', -0.25, 0.14, 0.35, undefined, 'glow').box(0.2, 0.2, 0.12, GREY, -0.25, 0.14, 0.28);
       return { ...k.done(), top: 0.8 };
     }
+    case 'outpost': {
+      // A field camp: an orange pressure tent, a drill mast, a small panel and a lit beacon on a pole.
+      base(k);
+      k.dome(0.3, '#e8792b', -0.14, 0.06, 0.12, undefined, 0.85).ring(0.3, 0.025, WHITE, -0.14, 0.07, 0.12).box(0.14, 0.17, 0.08, WHITE, -0.14, 0.14, 0.4).box(0.08, 0.1, 0.02, WARM, -0.14, 0.14, 0.445, undefined, 'glow');
+      for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) k.cyl(0.012, 0.018, 0.74, STEEL, 0.25 + x * 0.06, 0.42, -0.24 + z * 0.06, [-z * 0.12, 0, x * 0.12]);
+      k.cyl(0.025, 0.025, 0.8, DARK, 0.25, 0.4, -0.24).box(0.14, 0.07, 0.14, ORANGE, 0.25, 0.8, -0.24);
+      k.box(0.34, 0.02, 0.24, '#173a78', -0.22, 0.36, -0.3, [0.5, 0, 0]).cyl(0.015, 0.015, 0.3, STEEL, -0.22, 0.2, -0.3);
+      k.box(0.16, 0.14, 0.14, '#f3e6cf', 0.28, 0.13, 0.2).box(0.14, 0.12, 0.12, '#d9c8a8', 0.3, 0.26, 0.21).cyl(0.01, 0.012, 0.9, DARK, 0.4, 0.5, 0.4).ball(0.04, '#ff6b4a', 0.4, 0.97, 0.4, 'glow');
+      return { ...k.done(), top: 1.05 };
+    }
     case 'berm': {
       // Heaped regolith and rock, wide enough to run into the next segment, so a line reads as one bank.
       k.add(heap(0.72, 0.6, 1), '#8a4a33', [0, -0.06, 0]).add(heap(0.42, 0.72, 2), '#985740', [-0.2, 0.06, 0.14]).add(heap(0.38, 0.75, 3), '#7d412d', [0.26, 0.05, -0.12]);

@@ -88,6 +88,17 @@ export class Paths {
     return f;
   }
 
+  /** The whole way from one point to another, as the corners a walker turns at (both ends included). */
+  route(ax: number, ay: number, bx: number, by: number): { x: number; y: number }[] {
+    const out = [{ x: ax, y: ay }];
+    for (let k = 0; k < 60; k++) {
+      const at = out[out.length - 1];
+      if (at.x === bx && at.y === by) break;
+      out.push(this.heading(at.x, at.y, bx, by));
+    }
+    return out;
+  }
+
   /** Where to head now to get from (ax, ay) to (bx, by): the target itself, or a point on the way round. */
   heading(ax: number, ay: number, bx: number, by: number): { x: number; y: number } {
     const target = { x: bx, y: by };

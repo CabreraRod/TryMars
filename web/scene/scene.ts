@@ -287,7 +287,7 @@ export class Scene3D {
         this.buildings.set(b.id, p);
       }
       p.seen = this.frameNo;
-      const lit = b.built && b.enabled && (spec.power === 0 || b.powered);
+      const lit = b.built && b.enabled && (b.kind === 'outpost' ? g.supplied(b) : spec.power === 0 || b.powered);
       p.halo.visible = lit && b.kind !== 'solar' && b.kind !== 'berm';
       p.inst.setLook(fx.flash('b' + b.id, now) > 0.4 ? 'flash' : lit || !b.built ? 'normal' : 'unlit');
       if (!b.built) {
@@ -543,6 +543,23 @@ export class Scene3D {
     const iceMark = this.marks.get('ice');
     if (iceMark) (iceMark.mesh.material as THREE.MeshBasicMaterial).opacity = 0.4 + pulse * 0.5;
     this.terrain!.uniforms.uIce.value = obj === 'water' ? pulse * 0.35 : 0;
+
+    // Supply lines: the way robots walk to each outpost, blue while it has supplies, red once cut off.
+    for (const b of g.state.buildings) {
+      if (b.kind !== 'outpost' || !l) continue;
+      const on = g.supplied(b);
+      this.mark('supply' + b.id, `${on || !b.built}`, () => {
+        const corners = g.route(l, b).map((p) => [p.x / TILE, p.y / TILE] as [number, number]);
+        const pts: [number, number][] = [];
+        for (let i = 0; i + 1 < corners.length; i++) {
+          const n = Math.max(1, Math.round(Math.hypot(corners[i + 1][0] - corners[i][0], corners[i + 1][1] - corners[i][1]) * 4));
+          for (let j = 0; j < n; j++) pts.push([corners[i][0] + ((corners[i + 1][0] - corners[i][0]) * j) / n, corners[i][1] + ((corners[i + 1][1] - corners[i][1]) * j) / n]);
+        }
+        pts.push(corners[corners.length - 1]);
+        return this.markMesh(pts, 0.1, on || !b.built ? '#7fd0ff' : '#ff6a5a', 0.7, true);
+      });
+    }
+    for (const name of [...this.marks.keys()]) if (name.startsWith('supply') && !g.building(Number(name.slice(6)))) this.mark(name, null, () => null as never);
 
     // Selection: a ring under the robot or building.
     let sx = 0;
