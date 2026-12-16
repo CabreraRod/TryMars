@@ -229,7 +229,7 @@ export class Minimap {
     const k = (v: number) => (v * T) / TILE;
     c.drawImage(this.layer, 0, 0);
     for (const r of g.state.robots) {
-      c.fillStyle = r.dead ? '#777' : r.tools.length ? ROBOT_COLORS[r.tools[0]] : '#f4f7fa';
+      c.fillStyle = r.dead || r.down ? '#777' : r.tools.length ? ROBOT_COLORS[r.tools[0]] : '#f4f7fa';
       c.strokeStyle = '#000';
       c.lineWidth = 1.5;
       c.beginPath();

@@ -3,7 +3,7 @@
 // top of the scene, so they stay sharp and readable at night and in dust.
 // Reads the state; never changes it.
 
-import { ALIEN_KIND_SPECS, BUILDINGS, CO2_CAPTURE_TICKS, DEPOT_CAPACITY_KG, MAP_W, NEST_HP, ROBOT_BATTERY, TILE, TURRET_RANGE } from '../../engine/constants.ts';
+import { ALIEN_KIND_SPECS, BUILDINGS, CO2_CAPTURE_TICKS, DEPOT_CAPACITY_KG, DOWN_TICKS, MAP_W, NEST_HP, ROBOT_BATTERY, TILE, TURRET_RANGE } from '../../engine/constants.ts';
 import { buildingCenter, levelOf, nestCenter, type Building, type Game } from '../../engine/game.ts';
 import type { Fx } from '../fx.ts';
 import { LEVEL_COLORS, PX, type View } from '../view.ts';
@@ -176,7 +176,7 @@ export class Overlay {
     const w = Math.min((b.kind === 'lander' ? 52 : 30) * this.k, this.scene.tilePx() * (b.kind === 'lander' ? 1.4 : 0.8));
     let y = top.y;
     if (!b.built) {
-      const parts = b.partsDelivered / spec.parts;
+      const parts = spec.parts ? b.partsDelivered / spec.parts : 1;
       this.bar(top.x, y, w, parts < 1 ? parts : b.progress / spec.buildTicks, parts < 1 ? '#c9d6e2' : '#ffd257');
       y -= 9;
     } else {
@@ -216,15 +216,22 @@ export class Overlay {
         y -= r * 2 + 2;
       }
     }
-    if (selected || hovered || (view.zoom >= 4 && b.kind !== 'solar')) this.text(spec.name, top.x, y - 6 * this.k, 14 * this.k, '#fff');
+    if (selected || hovered || (view.zoom >= 4 && b.kind !== 'solar' && b.kind !== 'berm')) this.text(spec.name, top.x, y - 6 * this.k, 14 * this.k, '#fff');
   }
 
   private robots(g: Game, view: View): void {
     for (const r of g.state.robots) {
       const pct = g.battery(r) / ROBOT_BATTERY;
       const selected = view.selected?.k === 'r' && view.selected.id === r.id;
-      if (!selected && !r.dead && pct >= 0.5 && view.zoom < 4) continue;
+      if (!selected && !r.dead && !r.down && pct >= 0.5 && view.zoom < 4) continue;
       const p = this.scene.project(px(r.x), px(r.y), 1.05);
+      if (r.down && p.front) {
+        // Time left to recover it.
+        this.hex(p.x, p.y - 12 * this.k, 11 * this.k, '#8c1f22', '#ffb3a6');
+        this.text('✚', p.x, p.y - 11 * this.k, 15 * this.k, '#fff');
+        this.bar(p.x, p.y + 2, 26 * this.k, (r.down - g.state.tick) / DOWN_TICKS, '#ff8577');
+        continue;
+      }
       if (!p.front) continue;
       this.bar(p.x, p.y, 22 * this.k, pct, pct < 0.25 ? '#ff6b5e' : pct < 0.5 ? '#ffd257' : '#7fe3a4');
       if (r.dead) this.text('!', p.x, p.y - 11 * this.k, 20 * this.k, '#ff8577');
@@ -275,7 +282,7 @@ export class Overlay {
       ctx.moveTo(c.x + s, c.y - s); ctx.lineTo(c.x - s, c.y + s);
       ctx.stroke();
     }
-    const note = why ?? (terr ? (terr.inside ? 'Inside alien territory: raises hostility' : 'Near alien territory: raises hostility') : null);
+    const note = why ?? (terr && view.placing !== 'berm' ? (terr.inside ? 'Inside alien territory: raises hostility' : 'Near alien territory: raises hostility') : null);
     if (note) this.text(note, p.x, p.y, 17, why ? '#ffc0b5' : terr?.inside ? '#ffa05a' : '#ffd257');
   }
 

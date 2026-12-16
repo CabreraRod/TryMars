@@ -9,7 +9,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { BUILDABLE, BUILDINGS, DESCENT_TICKS, LAB_TICKS, MAP_H, MAP_SURVEY_RADIUS, MAP_W, NEST_TERRITORY, TICKS_PER_SOL, TILE, TOOL_IDS, TURRET_RANGE, type BuildingKind, type Tool } from '../../engine/constants.ts';
 import { buildingCenter, inDustStorm, levelOf, nestCenter, sunFactor, timeOfDay, type Building, type Game, type Nest } from '../../engine/game.ts';
 import type { Fx } from '../fx.ts';
-import { LEVEL_COLORS, MAP_PX, PX, nearestIceDeposit, type View } from '../view.ts';
+import { LEVEL_COLORS, MAP_PX, PX, lineTiles, nearestIceDeposit, type View } from '../view.ts';
 import { Instance, MATERIALS, buildingModel, creatureModel, nestModel, robotModel, roverModel, ruinModel, shipModel, specimenModel, type Model } from './models.ts';
 import { Terrain } from './terrain.ts';
 
@@ -55,6 +55,7 @@ export class Scene3D {
   private beams: THREE.Mesh[] = [];
   private beamGeo = new THREE.CylinderGeometry(1, 1, 1, 6, 1, true).rotateX(Math.PI / 2);
   private marks = new Map<string, { mesh: THREE.Mesh; key: string }>();
+  private line: Instance[] = [];
   private ghost: { kind: BuildingKind; inst: Instance } | null = null;
   private debris: THREE.InstancedMesh;
   private dust: THREE.Points;
@@ -259,6 +260,7 @@ export class Scene3D {
     for (const m of [this.buildings, this.robots, this.rover, this.aliens, this.drops, this.nests, this.crates, this.armed, this.marks]) m.clear();
     this.beams = [];
     this.ghost = null;
+    this.line = [];
     this.ship = null;
     this.mood.ready = false;
   }
@@ -286,7 +288,7 @@ export class Scene3D {
       }
       p.seen = this.frameNo;
       const lit = b.built && b.enabled && (spec.power === 0 || b.powered);
-      p.halo.visible = lit && b.kind !== 'solar';
+      p.halo.visible = lit && b.kind !== 'solar' && b.kind !== 'berm';
       p.inst.setLook(fx.flash('b' + b.id, now) > 0.4 ? 'flash' : lit || !b.built ? 'normal' : 'unlit');
       if (!b.built) {
         // A site is the building's hologram, filling up from the ground as it is assembled.
@@ -396,8 +398,11 @@ export class Scene3D {
       const m = this.move(this.robots, r.id, robotModel(r.tools, r.armed), r.x, r.y, dt, to);
       const working = r.active && m.gait < 0.15 && r.task !== null;
       m.inst.pose(m.stride, m.gait, working ? now / 130 + r.id : 0);
-      m.inst.setLook(fx.flash('r' + r.id, now) > 0.4 ? 'flash' : r.dead ? 'unlit' : 'normal');
-      m.inst.root.rotation.x = r.dead ? 0.35 : 0; // slumped
+      m.inst.setLook(fx.flash('r' + r.id, now) > 0.4 ? 'flash' : r.dead || r.down ? 'unlit' : 'normal');
+      // Flat on its back when out of action, slumped when only the battery is empty.
+      m.inst.root.rotation.order = 'YXZ';
+      m.inst.root.rotation.x = r.down ? -Math.PI / 2 : r.dead ? 0.35 : 0;
+      if (r.down) m.inst.root.position.y += 0.12;
       const p = m.inst.root.position;
       if (to) this.beam(beams++, p.x, p.y + 0.75, p.z, to.x, this.height(to.x, to.z) + 0.25, to.z, '#5cf4ff', 0.022);
       // What it carries rides on top.
@@ -582,6 +587,16 @@ export class Scene3D {
       this.mark('tile', null, () => null as never);
       this.terrain!.uniforms.uGrid.value.z = 0;
     }
+    // A berm line being dragged: one ghost per segment.
+    const tiles = view.lineFrom && view.hover && view.placing === 'berm' ? lineTiles(view.lineFrom, view.hover) : [];
+    while (this.line.length < tiles.length) this.line.push(this.instance(buildingModel('berm')));
+    this.line.forEach((inst, i) => {
+      const t = tiles[i];
+      inst.root.visible = !!t;
+      if (!t) return;
+      inst.setLook(g.canPlace('berm', t.tx, t.ty) === null ? 'ok' : 'no');
+      inst.root.position.set(t.tx + 0.5, this.height(t.tx + 0.5, t.ty + 0.5) + 0.06, t.ty + 0.5);
+    });
     this.mark('range', range || null, () => {
       const [x, z] = range.split(',').map(Number);
       return this.markMesh(this.circle(x, z, TURRET_RANGE / TILE), 0.08, '#ff8ae0', 0.85, true);

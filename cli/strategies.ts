@@ -379,7 +379,7 @@ export function researchPlan(wanted: Upgrade[]): Controller {
 export function attackPlan(minArmed: number, act2Tools: Tool[] = ['construction'], act2KeepHome = 2): Controller {
   return (g) => {
     if (g.state.tick % 50 !== 0) return [];
-    let armed = g.state.robots.filter((r) => r.armed && !r.dead && (g.state.act < 2 || r.tools.some((t) => act2Tools.includes(t))));
+    let armed = g.state.robots.filter((r) => r.armed && !r.dead && !r.down && (g.state.act < 2 || r.tools.some((t) => act2Tools.includes(t))));
     // Act 2: the first `act2KeepHome` of them (lowest ids) stay to build and repair.
     if (g.state.act >= 2) armed = armed.slice(act2KeepHome);
     if (armed.length < minArmed) return [];
@@ -605,6 +605,29 @@ export const noStormShed: Strategy = (g) =>
 /** Diagnostic: 'careful' without the lab and research (the 0.2 careful colony). */
 export const carefulNoLab: Strategy = (g) =>
   compose(fitPlan(KIT_TOOLS), scoutPlan(3, 1), timetable(g, CAREFUL, { avoid: true }), legacyStormToggle, armRobots, act2Plan());
+/**
+ * A bank of five berms across the line to the nearest known burrow, two tiles
+ * beyond the first turret; gaps are raised again every 200 ticks.
+ */
+export function bermPlan(from: number): Controller {
+  return (g) => {
+    const t = g.state.tick;
+    const n = g.nearestKnownNest();
+    if (!n || t < from || t % 200 !== 0) return [];
+    const vx = n.tx - g.cx;
+    const vy = n.ty - g.cy;
+    const d = Math.max(1, Math.round(Math.sqrt(vx * vx + vy * vy)));
+    const out: Order[] = [];
+    for (let k = -2; k <= 2; k++) {
+      const tx = g.cx + Math.round((vx * 6 - vy * k) / d);
+      const ty = g.cy + Math.round((vy * 6 + vx * k) / d);
+      if (g.canPlace('berm', tx, ty) === null) out.push({ type: 'place', kind: 'berm', tx, ty });
+    }
+    return out;
+  };
+}
+/** Diagnostic: 'careful' that also raises a berm in front of its first turret. */
+export const carefulBerms: Strategy = (g) => { const base = careful(g); const berms = bermPlan(2000); return (gg) => [...base(gg), ...berms(gg)]; };
 export const rushHabitatNaive: Strategy = (g) =>
   compose(fitPlan(KIT_TOOLS), timetable(g, RUSH_HABITAT_NAIVE, { avoid: true }), shedFactoriesForStorm, armRobots, act2Plan());
 
@@ -628,6 +651,7 @@ export const VARIANTS: Record<string, Strategy> = {
   'rush-habitat-naive': rushHabitatNaive,
   'no-storm-shed': noStormShed,
   'careful-no-lab': carefulNoLab,
+  'careful-berms': carefulBerms,
 };
 
 /**

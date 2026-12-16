@@ -138,7 +138,8 @@ export type BuildingKind =
   | 'greenhouse'
   | 'sabatier'
   | 'fueldepot'
-  | 'armory';
+  | 'armory'
+  | 'berm';
 
 export interface BuildingSpec {
   name: string;
@@ -224,7 +225,9 @@ export const BUILDINGS: Record<BuildingKind, BuildingSpec> = {
     help: `Home for the crew. Needs power, ${HABITAT_WATER_KG} kg water and ${HABITAT_O2_KG} kg oxygen when they land.`,
   },
   turret: { name: 'Laser turret', parts: 8, buildTicks: 50, hp: 200, power: 300, key: '8', help: 'Steady beam, 7-tile range. 0.3 kW idle, 2.5 kW firing.' },
-  robotbay: { name: 'Robot bay', parts: 12, buildTicks: 80, hp: 150, power: 3000, key: '9', help: 'Assembles a new robot from 15 parts.' },
+  robotbay: { name: 'Robot bay', parts: 12, buildTicks: 80, hp: 150, power: 3000, key: '9', help: 'Assembles a new robot from 10 parts.' },
+  // Heaped from the ground it stands on: robot time, no parts (and nothing for the ledger to move).
+  berm: { name: 'Earth berm', parts: 0, buildTicks: 24, hp: 80, power: 0, key: 'b', help: 'A bank of regolith: drag to draw a line. Aliens go round it or dig through it; robots next to it take half damage, and spit has to clear it. Costs robot time, no parts.' },
   lab: {
     name: 'Research lab',
     parts: 12,
@@ -300,7 +303,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingSpec> = {
 };
 
 export const BUILDABLE: BuildingKind[] = [
-  'solar', 'battery', 'pad', 'waterplant', 'printer', 'electrolyzer', 'habitat', 'turret', 'robotbay', 'lab',
+  'solar', 'battery', 'pad', 'waterplant', 'printer', 'electrolyzer', 'habitat', 'turret', 'berm', 'robotbay', 'lab',
   'co2capture', 'greenhouse', 'sabatier', 'fueldepot', 'armory',
 ];
 
@@ -396,6 +399,23 @@ export const WAVES2: WaveSpec[] = [
 ];
 /** Every scripted assault wave in tick order; state.waveIndex counts through it. */
 export const ALL_WAVES: WaveSpec[] = [...WAVES, ...WAVES2];
+
+// ---------- field works and recovery ----------
+
+/** Berm segments a colony may have, planned ones included: field works, not a maze. */
+export const BERM_MAX = 40;
+/** Damage (%) that gets through to a robot beside a berm, and of spit that crosses one. */
+export const COVER_PCT = 50;
+/** A robot brought to 0 integrity is out of action, not destroyed: it can be recovered for this long. */
+export const DOWN_TICKS = 800;
+/** Parts and work it takes to put a recovered robot back on its feet, and the integrity it wakes with. */
+export const RECOVER_PARTS = 2;
+export const RECOVER_TICKS = 20;
+export const RECOVER_HP = 40;
+/** Walking speed (%) while dragging another robot. */
+export const DRAG_PCT = 60;
+/** Unarmed robots leave a fallen one alone while hostile creatures are this close to it, tiles. */
+export const RECOVER_DANGER = 5;
 
 // ---------- the rover prologue (Act 0) ----------
 // Time runs from -PROLOGUE_TICKS to 0; tick 0 is the cargo ship's touchdown,

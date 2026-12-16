@@ -49,7 +49,7 @@ import '@fontsource/barlow-condensed/500.css';
 import '@fontsource/barlow-condensed/600.css';
 import { Overlay } from './scene/overlay.ts';
 import { Scene3D, thumbnails } from './scene/scene.ts';
-import { LEVEL_COLORS, MAP_PX, PX, clampCamera, type View } from './view.ts';
+import { LEVEL_COLORS, MAP_PX, PX, clampCamera, lineTiles, type View } from './view.ts';
 import { PICK_R, siteHtml, tooltipHtml } from './tooltip.ts';
 
 const TICKS_PER_SECOND_AT_1X = 10;
@@ -347,7 +347,7 @@ function renderBuild() {
       // Act 2 buildings stay listed (so the player sees what is coming) but cannot be picked yet.
       const locked = (sp.act ?? 1) > act;
       const title = locked ? `Act 2: ${sp.help}` : sp.help;
-      return `<button data-act="place" data-k="${k}" class="${view.placing === k ? 'on' : ''}${locked ? ' locked' : ''}" title="${esc(title)}" ${locked ? 'disabled' : ''}><img src="${thumbs.buildings[k]}" alt="" draggable="false" /><kbd>${sp.key.toUpperCase()}</kbd> <span class="bname">${esc(sp.name)}</span><small>${locked ? 'Act 2 · ' : ''}${sp.parts} parts${sp.power ? ' · ' + (sp.power / 1000).toFixed(1) + ' kW' : ''}</small></button>`;
+      return `<button data-act="place" data-k="${k}" class="${view.placing === k ? 'on' : ''}${locked ? ' locked' : ''}" title="${esc(title)}" ${locked ? 'disabled' : ''}><img src="${thumbs.buildings[k]}" alt="" draggable="false" /><kbd>${sp.key.toUpperCase()}</kbd> <span class="bname">${esc(sp.name)}</span><small>${locked ? 'Act 2 · ' : ''}${sp.parts ? `${sp.parts} parts` : 'No parts · drag a line'}${sp.power ? ' · ' + (sp.power / 1000).toFixed(1) + ' kW' : ''}</small></button>`;
     }).join('') + '</div>');
 }
 
@@ -379,9 +379,11 @@ function renderSelection() {
     let html = `<h3>${esc(sp.name)}</h3><div class="muted">${esc(sp.help)}</div>`;
     html += `<div class="row"><span class="label">Integrity</span>${pctBar(b.hp / sp.hp)}<span class="val">${b.hp}/${sp.hp}</span></div>`;
     if (!b.built) {
-      html += `<div class="row"><span class="label">Parts</span>${pctBar(b.partsDelivered / sp.parts)}<span class="val">${b.partsDelivered}/${sp.parts}</span></div>`;
+      if (sp.parts) html += `<div class="row"><span class="label">Parts</span>${pctBar(b.partsDelivered / sp.parts)}<span class="val">${b.partsDelivered}/${sp.parts}</span></div>`;
       html += `<div class="row"><span class="label">Assembly</span>${pctBar(b.progress / sp.buildTicks)}<span class="val">${Math.floor((b.progress * 100) / sp.buildTicks)}%</span></div>`;
-      html += `<div class="actions"><button data-act="cancel" data-id="${b.id}">Cancel site (parts back to lander)</button></div>`;
+      html += `<div class="actions"><button data-act="cancel" data-id="${b.id}">${sp.parts ? 'Cancel site (parts back to lander)' : 'Cancel'}</button></div>`;
+    } else if (b.kind === 'berm') {
+      html += `<div class="actions"><button data-act="cancel" data-id="${b.id}">Level it</button></div>`;
     } else {
       if (sp.power) html += `<div class="row"><span class="label">Power</span><span class="val">${b.enabled ? (b.powered ? 'On' : 'Waiting for power or input') : 'Switched off'}</span></div>`;
       if (sp.storage) html += `<div class="row"><span class="label">Stored</span>${pctBar(game.stock(b, 'J') / sp.storage)}<span class="val">${mj(game.stock(b, 'J'))}</span></div>`;
@@ -514,8 +516,8 @@ function renderRobots() {
   setHtml($('robots'), rover.concat(game.state.robots.map((r) => {
     const sel = view.selected?.k === 'r' && view.selected.id === r.id;
     const pct = game.batteryPct(r);
-    const level = r.dead || pct < 25 ? 'low' : pct < 50 ? 'mid' : '';
-    const badge = r.dead ? '!' : r.charging ? '⚡' : r.armed ? '⚔' : '';
+    const level = r.dead || r.down || pct < 25 ? 'low' : pct < 50 ? 'mid' : '';
+    const badge = r.down ? '✖' : r.dead ? '!' : r.charging ? '⚡' : r.armed ? '⚔' : '';
     const name = `Robot #${r.id}${r.tools.length ? ` (${r.tools.map((t) => TOOLS[t].name.toLowerCase()).join(', ')})` : ''}`;
     const label = `${name}${r.armed ? ', armed' : ''}: ${taskText(game, r)}. Battery ${pct}%`;
     return `<button class="hex ${sel ? 'sel' : ''}" data-act="selrobot" data-id="${r.id}" aria-pressed="${sel}" aria-label="${esc(label)}" title="${esc(label)}">` +
@@ -666,7 +668,7 @@ let drag: { x: number; y: number; camX: number; camY: number; moved: boolean } |
 canvas.addEventListener('mousemove', (ev) => {
   const t = tileAt(ev);
   view.hover = t.tx >= 0 && t.ty >= 0 && t.tx < MAP_W && t.ty < MAP_H ? t : null;
-  if (drag) {
+  if (drag && !view.lineFrom) {
     const r = canvas.getBoundingClientRect();
     const dx = ev.clientX - drag.x;
     const dy = ev.clientY - drag.y;
@@ -689,6 +691,7 @@ canvas.addEventListener('mousemove', (ev) => {
 });
 canvas.addEventListener('mouseleave', () => {
   view.hover = null;
+  view.lineFrom = null;
   drag = null;
   mouse = null;
   updateTooltip();
@@ -697,6 +700,7 @@ canvas.addEventListener('contextmenu', (ev) => {
   ev.preventDefault();
   view.placing = null;
   view.siting = false;
+  view.lineFrom = null;
   renderPanels();
 });
 canvas.addEventListener('wheel', (ev) => {
@@ -709,13 +713,29 @@ canvas.addEventListener('wheel', (ev) => {
   view.camY += before.y - after.y;
   clampCamera(view);
 }, { passive: false });
+// A berm line keeps going when the drag crosses the minimap, a card or the edge of the map.
+canvas.addEventListener('pointerdown', (ev) => {
+  if (ev.button === 0 && view.placing === 'berm') canvas.setPointerCapture(ev.pointerId);
+});
 canvas.addEventListener('mousedown', (ev) => {
+  // With the berm picked, a drag draws a line instead of moving the camera.
+  if (ev.button === 0 && view.placing === 'berm') view.lineFrom = tileAt(ev);
   if (ev.button === 0) drag = { x: ev.clientX, y: ev.clientY, camX: view.camX, camY: view.camY, moved: false };
 });
 canvas.addEventListener('mouseup', (ev) => {
   if (ev.button !== 0 || !drag) return;
   const moved = drag.moved;
   drag = null;
+  if (view.lineFrom) {
+    const line = lineTiles(view.lineFrom, tileAt(ev)).filter((t) => game.canPlace('berm', t.tx, t.ty) === null);
+    for (const t of line) game.order({ type: 'place', kind: 'berm', tx: t.tx, ty: t.ty });
+    view.lineFrom = null;
+    // Stays picked after a line, so a bank of several lines takes one pick; a single segment works like any building.
+    if (line.length === 1 && !ev.shiftKey) view.placing = null;
+    if (line.length && speed === 0) stepGame();
+    renderPanels();
+    return;
+  }
   if (moved) return;
   if (view.siting) {
     const { tx, ty } = tileAt(ev);
@@ -863,7 +883,7 @@ document.addEventListener('keydown', (ev) => {
   else if (ev.key === ' ') { speed = speed === 0 ? 1 : 0; ev.preventDefault(); }
   else if (ev.key === 'm' || ev.key === 'M') { minimap.toggle(); return; }
   else if (ev.key === '.') { alertsPanel.jumpToMostSevere(); return; }
-  else if (ev.key === 'Escape') { view.placing = null; view.siting = false; view.selected = null; }
+  else if (ev.key === 'Escape') { view.placing = null; view.siting = false; view.lineFrom = null; view.selected = null; }
   else if (ev.key === '+' || ev.key === '=') speed = Math.min(4, speed === 0 ? 1 : speed * 2);
   else if (ev.key === '-') speed = speed <= 1 ? 0 : speed / 2;
   else if (PAN[ev.key]) {

@@ -27,6 +27,7 @@ export type Severity = 'bad' | 'warn' | 'info';
 export type AlertKind =
   | 'raid'
   | 'aliensInside'
+  | 'robotDown'
   | 'stranded'
   | 'nightBattery'
   | 'unpowered'
@@ -45,7 +46,7 @@ export type AlertKind =
 
 /** Display and tie-break order inside one severity (more urgent first). */
 export const ALERT_ORDER: AlertKind[] = [
-  'raid', 'aliensInside', 'colonists', 'stranded', 'nightBattery', 'unpowered', 'crew', 'ship2', 'habitat', 'food', 'buildingDamaged',
+  'raid', 'aliensInside', 'colonists', 'robotDown', 'stranded', 'nightBattery', 'unpowered', 'crew', 'ship2', 'habitat', 'food', 'buildingDamaged',
   'hostility', 'dust', 'robotLow', 'robotDamaged', 'sitesNoParts', 'factoriesOff',
 ];
 
@@ -53,6 +54,7 @@ export const ALERT_ORDER: AlertKind[] = [
 export const ALERT_ICONS: Record<AlertKind, string> = {
   raid: '➤',
   aliensInside: '✸',
+  robotDown: '☓',
   stranded: '⊘',
   nightBattery: '☾',
   unpowered: '⚡',
@@ -232,21 +234,29 @@ export function deriveAlerts(g: Game, mem?: AlertMemory): Alert[] {
 
   // Robots.
   const robots = [...s.robots].sort((a, b) => a.id - b.id);
-  const stranded = robots.filter((r) => r.dead);
+  const down = robots.filter((r) => r.down > 0);
+  if (down.length) {
+    const left = Math.min(...down.map((r) => r.down - s.tick));
+    add({
+      kind: 'robotDown', severity: 'bad', title: `Robots down: ${down.length}`,
+      detail: `Recover within ${sols(left)} sol or lose it`, count: down.length, targets: down.map(rTarget),
+    });
+  }
+  const stranded = robots.filter((r) => r.dead && !r.down);
   if (stranded.length) {
     add({
       kind: 'stranded', severity: 'bad', title: `Robots stranded: ${stranded.length}`,
       detail: 'Battery empty: another robot must bring a charge', count: stranded.length, targets: stranded.map(rTarget),
     });
   }
-  const low = robots.filter((r) => !r.dead && !r.charging && g.batteryPct(r) < ROBOT_LOW_PCT);
+  const low = robots.filter((r) => !r.dead && !r.down && !r.charging && g.batteryPct(r) < ROBOT_LOW_PCT);
   if (low.length) {
     add({
       kind: 'robotLow', severity: 'warn', title: `Robots low on battery: ${low.length}`,
       detail: `Below ${ROBOT_LOW_PCT}%: they head for a charger`, count: low.length, targets: low.map(rTarget),
     });
   }
-  const hurt = robots.filter((r) => r.hp * 100 < ROBOT_HP * DAMAGED_PCT);
+  const hurt = robots.filter((r) => !r.down && r.hp * 100 < ROBOT_HP * DAMAGED_PCT);
   if (hurt.length) {
     add({
       kind: 'robotDamaged', severity: 'warn', title: `Robots damaged: ${hurt.length}`,

@@ -6,6 +6,14 @@ import {
   ACT2_PARTS,
   ALL_WAVES,
   ARMORY_MODULE_STOCK,
+  BERM_MAX,
+  COVER_PCT,
+  DOWN_TICKS,
+  DRAG_PCT,
+  RECOVER_DANGER,
+  RECOVER_HP,
+  RECOVER_PARTS,
+  RECOVER_TICKS,
   ARMORY_PARTS_KEEP,
   CHARGE_RESERVE,
   CO2_CAPTURE_CAP,
@@ -180,6 +188,8 @@ export type Task =
   | { type: 'mine'; what: 'ice' | 'regolith'; dest: number; x: number; y: number; phase: 'go' | 'dig' | 'deliver'; work: number }
   | { type: 'haul'; from: number; to: number; material: Material; phase: 'pickup' | 'deliver' }
   | { type: 'rescue'; target: number }
+  /** Drag a robot that is out of action to the lander and put it back on its feet. */
+  | { type: 'recover'; target: number; phase: 'go' | 'drag' | 'mend'; work: number }
   | { type: 'charge'; at: number }
   | { type: 'arm' }
   | { type: 'fit'; tool: Tool }
@@ -204,6 +214,8 @@ export interface Robot {
   task: Task | null;
   /** Battery empty: the robot stands still until another robot brings a charge. */
   dead: boolean;
+  /** Out of action (integrity 0): the tick at which it is lost unless recovered. 0 = on its feet. */
+  down: number;
   /** At a charger and drawing power this tick. */
   charging: boolean;
   firing: number;
@@ -338,6 +350,8 @@ export interface State {
     aliensKilled: number;
     robotsBuilt: number;
     repairs: number;
+    bermsBuilt: number;
+    robotsRecovered: number;
     observersSeen: number;
     raids: number;
     /** Specimens analysed by labs. */
@@ -522,7 +536,7 @@ export function robotSpeed(r: Robot): number {
  * Version of the simulation rules. Bump it whenever a change can alter the
  * outcome of an existing order log (balance, rules, RNG use); saves record it.
  */
-export const GAME_VERSION = '0.5.2';
+export const GAME_VERSION = '0.6.0';
 
 export class Game {
   state: State;
@@ -535,6 +549,9 @@ export class Game {
   private pending: Order[] = [];
   /** Derived from the map (not state). */
   private paths: Paths;
+  /** The same for creatures, which berms stop; rebuilt when the berms change (derived from the buildings). */
+  private alienPaths: Paths;
+  private bermKey = '';
   /** Derived from state.explored (not state): unexplored tiles next to explored ones, rebuilt after each reveal. */
   private frontierCache: number[] | null = null;
   /** Derived from state.explored: exploredPct results by radius, cleared after each reveal. */
@@ -547,6 +564,7 @@ export class Game {
   constructor(seed: number, opts: { prologue?: boolean } = {}) {
     this.world = generateWorld(seed);
     this.paths = new Paths(this.world.ground);
+    this.alienPaths = this.paths;
     this.rng = new Rng(seed);
     this.ledger = new Ledger();
     this.state = {
@@ -572,7 +590,7 @@ export class Game {
       outcome: null,
       outcomeReason: '',
       waveIndex: 0,
-      stats: { waterMade: 0, o2Made: 0, partsPrinted: 0, mineralsMined: 0, toolsFitted: 0, aliensKilled: 0, robotsBuilt: 0, repairs: 0, observersSeen: 0, raids: 0, specimens: 0, nestsDestroyed: 0, co2Captured: 0, ch4Made: 0, foodMade: 0, modulesMade: 0 },
+      stats: { waterMade: 0, o2Made: 0, partsPrinted: 0, mineralsMined: 0, toolsFitted: 0, aliensKilled: 0, robotsBuilt: 0, repairs: 0, bermsBuilt: 0, robotsRecovered: 0, observersSeen: 0, raids: 0, specimens: 0, nestsDestroyed: 0, co2Captured: 0, ch4Made: 0, foodMade: 0, modulesMade: 0 },
       objectivesDone: [],
       hashes: [],
       explored: new Array<number>(MAP_W * MAP_H).fill(0),
@@ -615,6 +633,48 @@ export class Game {
     const h = this.paths.heading(e.x, e.y, tx, ty);
     const there = moveToward(e, h.x, h.y, speed);
     return there && h.x === tx && h.y === ty;
+  }
+
+  /** Brings the creatures' routes up to date with the berms standing now. */
+  private updateBerms(): void {
+    const berms = this.state.buildings.filter((b) => b.kind === 'berm' && b.built);
+    const key = berms.map((b) => b.ty * MAP_W + b.tx).join(',');
+    if (key === this.bermKey) return;
+    this.bermKey = key;
+    if (!berms.length) {
+      this.alienPaths = this.paths;
+      return;
+    }
+    const walls = new Uint8Array(MAP_W * MAP_H);
+    for (const b of berms) walls[b.ty * MAP_W + b.tx] = 1;
+    this.alienPaths = new Paths(this.world.ground, walls);
+  }
+
+  /** A creature walks toward a point; a berm in its way has to be dug through first. */
+  private alienWalk(a: Alien, tx: number, ty: number, speed: number): boolean {
+    const h = this.alienPaths.heading(a.x, a.y, tx, ty);
+    const to = { x: a.x, y: a.y };
+    const there = moveToward(to, h.x, h.y, speed);
+    const cx = Math.floor(to.x / TILE);
+    const cy = Math.floor(to.y / TILE);
+    if (this.alienPaths.wall(cx, cy) && (cx !== Math.floor(a.x / TILE) || cy !== Math.floor(a.y / TILE))) {
+      const b = this.occupied(cx, cy);
+      if (b && b.hp > 0) {
+        b.hp -= Math.max(1, Math.floor((a.dmg * ALIEN_KIND_SPECS[a.kind].bldPct) / 100));
+        return false;
+      }
+    }
+    a.x = to.x;
+    a.y = to.y;
+    return there && h.x === tx && h.y === ty;
+  }
+
+  /** True when a berm stands on or right next to the tile a robot is on. */
+  inCover(r: { x: number; y: number }): boolean {
+    const tx = Math.floor(r.x / TILE);
+    const ty = Math.floor(r.y / TILE);
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (this.alienPaths.wall(tx + dx, ty + dy)) return true;
+    return false;
   }
 
   // ---------- setup ----------
@@ -682,7 +742,7 @@ export class Game {
   }
 
   private addRobot(x: number, y: number): Robot {
-    const r: Robot = { id: this.state.nextId++, tools: [], fitPending: null, x, y, hp: ROBOT_HP, armed: false, armPending: false, task: null, dead: false, charging: false, firing: 0, firingNest: 0, active: false };
+    const r: Robot = { id: this.state.nextId++, tools: [], fitPending: null, x, y, hp: ROBOT_HP, armed: false, armPending: false, task: null, dead: false, down: 0, charging: false, firing: 0, firingNest: 0, active: false };
     this.state.robots.push(r);
     return r;
   }
@@ -856,6 +916,7 @@ export class Game {
     if (this.occupied(tx, ty)) return 'Tile already in use';
     if (this.state.nests.some((n) => Math.abs(n.tx - tx) <= 1 && Math.abs(n.ty - ty) <= 1)) return 'Too close to an alien burrow';
     if (kind === 'lander') return 'Cannot build a lander';
+    if (kind === 'berm' && this.state.buildings.filter((b) => b.kind === 'berm').length >= BERM_MAX) return `At most ${BERM_MAX} berm segments`;
     if ((BUILDINGS[kind].act ?? 1) > this.state.act) return 'Available in Act 2, once the crew assault is beaten';
     return null;
   }
@@ -863,6 +924,7 @@ export class Game {
   canFit(r: Robot, tool: Tool): string | null {
     const spec = TOOLS[tool];
     if (!spec) return 'Unknown upgrade';
+    if (r.down) return 'This robot is out of action';
     if (r.tools.includes(tool)) return 'Already fitted';
     if (r.fitPending) return 'Another upgrade is on its way';
     if (r.tools.length >= MAX_TOOLS) return `No room: ${MAX_TOOLS} upgrades per robot`;
@@ -1027,7 +1089,8 @@ export class Game {
       }
       case 'cancel': {
         const b = this.building(o.id);
-        if (!b || b.built) return;
+        // A berm can be levelled at any time; other buildings only while they are sites.
+        if (!b || (b.built && b.kind !== 'berm')) return;
         const l = this.lander();
         if (l) this.ledger.transferAll(bAcc(b), bAcc(l));
         else this.ledger.transferAll(bAcc(b), 'wreck');
@@ -1047,7 +1110,7 @@ export class Game {
         return;
       case 'arm': {
         const r = this.robot(o.robotId);
-        if (!r || r.armed) return;
+        if (!r || r.armed || r.down) return;
         const l = this.lander();
         if (!l || this.stock(l, 'module') < 1) return this.event('warn', 'No weapon modules at the lander.');
         r.armPending = true;
@@ -1094,7 +1157,7 @@ export class Game {
       case 'attack': {
         const r = this.robot(o.robotId);
         const n = this.nest(o.nestId);
-        if (!r) return;
+        if (!r || r.down) return;
         if (!r.armed) return this.event('warn', 'Only a robot with a weapon module can attack a burrow.');
         if (!n || !n.discovered || n.hp <= 0) return this.event('warn', 'No standing burrow there to attack.');
         this.dropTask(r);
@@ -1105,7 +1168,7 @@ export class Game {
       }
       case 'recall': {
         const r = this.robot(o.robotId);
-        if (!r) return;
+        if (!r || r.down) return;
         this.dropTask(r);
         r.firingNest = 0;
         r.task = { type: 'return' };
@@ -1139,6 +1202,7 @@ export class Game {
     this.roverStep();
     if (s.act === 0) return this.prologueStep();
 
+    this.updateBerms();
     if (s.tick % REVEAL_EVERY === 0) this.updateFog();
     if (s.tick > 0 && s.tick % HOSTILITY_PERIOD === 0) this.updateHostility();
     this.nestActivity();
@@ -1360,7 +1424,7 @@ export class Game {
   expansionHostility(): number {
     if (this.state.act < 2) return 0;
     let built = 0;
-    for (const b of this.state.buildings) if (b.built) built++;
+    for (const b of this.state.buildings) if (b.built && b.kind !== 'berm') built++;
     return Math.max(0, built - HOST_EXPANSION_FREE) * HOST_EXPANSION;
   }
 
@@ -1368,7 +1432,7 @@ export class Game {
   buildingPressure(n: Nest): number {
     let p = 0;
     for (const b of this.state.buildings) {
-      if (!b.built) continue;
+      if (!b.built || b.kind === 'berm') continue; // heaped earth is nothing to them
       const bx = b.kind === 'lander' ? b.tx + 1 : b.tx;
       const by = b.kind === 'lander' ? b.ty + 1 : b.ty;
       const d = tileDist(bx, by, n.tx, n.ty);
@@ -1528,7 +1592,7 @@ export class Game {
     }
     if (!pos) {
       // Nothing worth attacking within reach: go home.
-      if (this.walk(a, a.wx, a.wy, k.speed)) {
+      if (this.alienWalk(a, a.wx, a.wy, k.speed)) {
         a.hp = 0;
         a.timer = -1; // went home (not a kill)
       }
@@ -1536,15 +1600,21 @@ export class Game {
     }
     const d2 = dist2(a.x, a.y, pos.x, pos.y);
     if (d2 > k.range * k.range) {
-      this.walk(a, pos.x, pos.y, k.speed);
+      this.alienWalk(a, pos.x, pos.y, k.speed);
       return;
     }
     if (a.target!.k === 'b') {
       const b = this.building(a.target!.id);
-      if (b) b.hp -= Math.max(1, Math.floor((a.dmg * k.bldPct) / 100));
+      // Spit flies in an arc from range; a berm on the way stops half of it.
+      const pct = a.kind === 'spitter' && !this.alienPaths.clear(a.x, a.y, pos.x, pos.y) ? COVER_PCT : 100;
+      if (b) b.hp -= Math.max(1, Math.floor((a.dmg * k.bldPct * pct) / 10_000));
     } else {
       const r = this.robot(a.target!.id);
-      if (r) r.hp -= Math.max(1, Math.floor((a.dmg * k.dmgPct) / 100));
+      if (!r) return;
+      const dmg = Math.max(1, Math.floor((a.dmg * k.dmgPct) / 100));
+      // In cover every other blow lands (halving a blow of 1 would round to nothing).
+      if (this.inCover(r) && ((s.tick + a.id) * COVER_PCT) % 100 >= COVER_PCT) return;
+      r.hp -= dmg;
     }
   }
 
@@ -1571,7 +1641,7 @@ export class Game {
       return b ? buildingCenter(b) : null;
     }
     const r = this.robot(a.target.id);
-    return r ? { x: r.x, y: r.y } : null;
+    return r && !r.down ? { x: r.x, y: r.y } : null;
   }
 
   /**
@@ -1590,6 +1660,7 @@ export class Game {
     let best: Alien['target'] = null;
     let bestScore = Infinity;
     for (const b of this.state.buildings) {
+      if (b.kind === 'berm') continue; // an obstacle, never a goal
       const c = buildingCenter(b);
       if (!inReach(c.x, c.y)) continue;
       let score = dist2(a.x, a.y, c.x, c.y);
@@ -1609,6 +1680,7 @@ export class Game {
     }
     for (const r of this.state.robots) {
       if (a.kind === 'spitter') break; // spitters only attack buildings
+      if (r.down) continue; // they lose interest in what no longer moves
       if (!inReach(r.x, r.y)) continue;
       let d = dist2(a.x, a.y, r.x, r.y);
       // Defenders go for the robots attacking their burrow; runners hunt robots
@@ -1648,7 +1720,7 @@ export class Game {
     for (const r of this.state.robots) {
       r.firing = 0;
       r.firingNest = 0;
-      if (!r.armed || r.dead) continue;
+      if (!r.armed || r.dead || r.down) continue;
       const a = this.nearestAlien(r.x, r.y, range);
       if (a) {
         r.firing = a.id; // creatures first, also on the way to a burrow
@@ -1671,7 +1743,7 @@ export class Game {
     }
     const dps = this.armedDps();
     for (const r of s.robots) {
-      if (r.dead) continue;
+      if (r.dead || r.down) continue;
       if (r.firing) {
         const a = s.aliens.find((x) => x.id === r.firing);
         if (a) a.hp -= this.damageTo(a, dps);
@@ -1729,9 +1801,20 @@ export class Game {
     }
     for (const r of [...s.robots]) {
       if (r.hp > 0) continue;
+      if (!r.down) {
+        // Out of action where it fell; whatever it carried stays with it.
+        this.dropTask(r);
+        r.hp = 0;
+        r.down = s.tick + DOWN_TICKS;
+        r.firing = 0;
+        r.firingNest = 0;
+        this.event('bad', `Robot #${r.id} is down. Another robot can bring it back to the lander within ${DOWN_TICKS} ticks.`);
+        continue;
+      }
+      if (s.tick < r.down) continue;
       this.ledger.transferAll(rAcc(r), 'wreck');
       s.robots = s.robots.filter((x) => x !== r);
-      this.event('bad', `Robot #${r.id} destroyed by aliens.`);
+      this.event('bad', `Robot #${r.id} was not recovered in time and is lost.`);
     }
   }
 
@@ -2060,7 +2143,7 @@ export class Game {
 
   private drainRobots(): void {
     for (const r of this.state.robots) {
-      if (r.dead) continue;
+      if (r.dead || r.down) continue;
       let w = r.active ? ROBOT_ACTIVE_W : ROBOT_IDLE_W;
       if (r.firing || r.firingNest) w += ROBOT_ARMED_FIRE_W;
       const need = joulesPerTick(w);
@@ -2085,7 +2168,7 @@ export class Game {
 
   private robotStep(r: Robot): void {
     r.active = false;
-    if (r.dead) return;
+    if (r.dead || r.down) return;
     // Critically low while besieging a burrow: break off and go charge, or the robot
     // drains to zero in front of the burrow and every rescue walks into the defenders.
     if (r.firingNest && r.task?.type === 'attack' && this.batteryPct(r) < ROBOT_LOW / 2) {
@@ -2142,9 +2225,12 @@ export class Game {
       return { type: 'arm' };
     }
     if (pct > 50) {
-      const dead = this.state.robots.filter((x) => x.dead && x !== r && !this.reservedBy((t) => t.type === 'rescue' && t.target === x.id));
+      const dead = this.state.robots.filter((x) => x.dead && !x.down && x !== r && !this.reservedBy((t) => t.type === 'rescue' && t.target === x.id));
       const d = this.nearest(r, dead, (x) => x);
       if (d) return { type: 'rescue', target: d.id };
+      const fallen = this.state.robots.filter((x) => x.down && x !== r && this.canRecover(r, x) && !this.reservedBy((t) => t.type === 'recover' && t.target === x.id));
+      const f = this.nearest(r, fallen, (x) => x);
+      if (f) return { type: 'recover', target: f.id, phase: 'go', work: 0 };
     }
     const cats = JOB_CATEGORIES.filter((c) => this.state.priorities[c] > 0)
       .map((c, i) => ({ c, score: this.state.priorities[c] * 10 + (skilled(r, c) ? 20 : 0) - i }))
@@ -2154,6 +2240,14 @@ export class Game {
       if (t) return t;
     }
     return null;
+  }
+
+  /** Is it worth going for a fallen robot now? Not without parts to mend it, nor unarmed into a fight. */
+  private canRecover(r: Robot, fallen: Robot): boolean {
+    const l = this.lander();
+    if (!l || this.stock(l, 'parts') < RECOVER_PARTS) return false;
+    const near = RECOVER_DANGER * TILE;
+    return r.armed || !this.state.aliens.some((a) => a.role !== 'observer' && dist2(a.x, a.y, fallen.x, fallen.y) < near * near);
   }
 
   private findJob(c: JobCategory, r: Robot): Task | null {
@@ -2168,9 +2262,8 @@ export class Game {
       if (site) return { type: 'build', site: site.id, phase: site.partsDelivered === BUILDINGS[site.kind].parts ? 'work' : 'fetch' };
     }
     if (c === 'repair') {
-      if (lp < 1) return null;
       const hurt = this.state.buildings.filter(
-        (b) => b.built && b.hp < BUILDINGS[b.kind].hp && !this.reservedBy((t) => t.type === 'repair' && t.target === b.id),
+        (b) => b.built && (lp > 0 || b.kind === 'berm') && b.hp < BUILDINGS[b.kind].hp && !this.reservedBy((t) => t.type === 'repair' && t.target === b.id),
       );
       const b = this.nearest(r, hurt, buildingCenter);
       if (b) return { type: 'repair', target: b.id, phase: 'fetch', work: 0 };
@@ -2426,6 +2519,36 @@ export class Game {
         }
         return this.dropTask(r);
       }
+      case 'recover': {
+        const d = this.robot(t.target);
+        if (!d || !d.down || !l) return this.dropTask(r);
+        if (t.phase === 'go') {
+          if (!this.canRecover(r, d)) return this.dropTask(r);
+          r.active = true;
+          if (this.walk(r, d.x, d.y, speed)) t.phase = 'drag';
+          return;
+        }
+        d.down++; // in good hands: its time stops running out
+        if (t.phase === 'drag') {
+          const c = buildingCenter(l);
+          r.active = true;
+          const there = this.walk(r, c.x, c.y + 60, Math.floor((speed * DRAG_PCT) / 100));
+          d.x = r.x;
+          d.y = r.y;
+          if (there) t.phase = 'mend';
+          return;
+        }
+        r.active = true;
+        t.work += fast('repair') ? 2 : 1;
+        if (t.work < RECOVER_TICKS) return;
+        if (this.stock(l, 'parts') < RECOVER_PARTS) return; // wait for the printer
+        L.post('parts', bAcc(l), 'embodied', RECOVER_PARTS);
+        d.down = 0;
+        d.hp = RECOVER_HP;
+        this.state.stats.robotsRecovered++;
+        this.event('good', `Robot #${r.id} brought robot #${d.id} back and mended it.`);
+        return this.dropTask(r);
+      }
       case 'build': {
         const site = this.building(t.site);
         if (!site || site.built || !l) return this.dropTask(r);
@@ -2453,7 +2576,8 @@ export class Game {
           site.built = true;
           site.hp = BUILDINGS[site.kind].hp;
           L.post('parts', bAcc(site), 'embodied', this.stock(site, 'parts'));
-          this.event('good', `${BUILDINGS[site.kind].name} complete.`);
+          if (site.kind === 'berm') this.state.stats.bermsBuilt++;
+          else this.event('good', `${BUILDINGS[site.kind].name} complete.`);
           this.dropTask(r);
         }
         return;
@@ -2462,7 +2586,7 @@ export class Game {
         const b = this.building(t.target);
         if (!b || !l) return this.dropTask(r);
         if (t.phase === 'fetch') {
-          if (L.get(rAcc(r), 'parts') < 1) {
+          if (b.kind !== 'berm' && L.get(rAcc(r), 'parts') < 1) {
             if (!this.goTo(r, l)) return;
             if (this.stock(l, 'parts') < 1) return this.dropTask(r);
             L.post('parts', bAcc(l), rAcc(r), 1);
@@ -2473,9 +2597,11 @@ export class Game {
         if (!this.goTo(r, b)) return;
         t.work += fast('repair') ? 2 : 1;
         if (t.work >= REPAIR_TICKS) {
-          L.post('parts', rAcc(r), 'embodied', 1);
           b.hp = Math.min(BUILDINGS[b.kind].hp, b.hp + REPAIR_HP);
-          this.state.stats.repairs++;
+          if (b.kind !== 'berm') {
+            L.post('parts', rAcc(r), 'embodied', 1);
+            this.state.stats.repairs++;
+          }
           this.dropTask(r);
         }
         return;

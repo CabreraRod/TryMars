@@ -59,7 +59,7 @@ export function tooltipHtml(g: Game, mx: number, my: number): string {
     const sp = BUILDINGS[b.kind];
     let html = `<b>${esc(sp.name)}</b>`;
     if (!b.built) {
-      html += `<div>Site · parts ${b.partsDelivered}/${sp.parts} · assembly ${Math.floor((b.progress * 100) / sp.buildTicks)}%</div>`;
+      html += sp.parts === 0 ? `<div>Planned · ${Math.floor((b.progress * 100) / sp.buildTicks)}% raised</div>` : `<div>Site · parts ${b.partsDelivered}/${sp.parts} · assembly ${Math.floor((b.progress * 100) / sp.buildTicks)}%</div>`;
     } else if (sp.power > 0) {
       const st = !b.enabled
         ? '⏻ Switched off'
