@@ -117,7 +117,7 @@ export function operations(g: Game): Operation[] {
   const nestDir = known ? g.dir(nestCenter(known).x, nestCenter(known).y) : '';
   const damaged = s.buildings.some((b) => b.built && b.hp < BUILDINGS[b.kind].hp);
   const hasLab = count(g, 'lab') > 0;
-  const cheapest = Math.min(...UPGRADE_ORDER.filter((u) => !UPGRADES[u].requires).map((u) => UPGRADES[u].cost));
+  const cheapest = Math.min(...UPGRADE_ORDER.filter((u) => !UPGRADES[u].requires && (!UPGRADES[u].crew || s.crewLanded)).map((u) => UPGRADES[u].cost));
   const act2 = s.act >= 2;
   const hab1 = g.habitat();
   const food = hab1 ? g.stock(hab1, 'food') : 0;

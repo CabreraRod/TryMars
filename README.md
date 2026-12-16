@@ -26,7 +26,7 @@ frail, they hunt robots) and spitters (they hit buildings from 2.5 tiles) join t
 level 4 and in the crew assault, brutes (slow, armoured, they smash buildings). Each kind has
 its own shape on the map. Every creature killed leaves a specimen: build a research lab
 (key `0`) and haulers bring the specimens to it, 10 research points each. Points buy
-upgrades in the colony panel: Weapons I and II for armed robots, turret capacitors, weak
+upgrades in the colony panel: Weapons I and II for armed robots (once the crew lands), turret capacitors, weak
 points (+25% damage, no more brute armour) and tracking (earlier raid warnings; a watcher
 you see gives its burrow away).
 

@@ -106,7 +106,7 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
   index, no RNG), handle special targeting in `Game.retarget`, then give it its own
   **shape** in `web/scene/models.ts` (`creature`; never colour alone) and a tooltip line.
 - **Upgrade**: add to `Upgrade`, `UPGRADES` (name, cost in research points, optional
-  `requires`, help) and `UPGRADE_ORDER` (display order; `engine/persist.ts` validates
+  `requires`, `crew` (only after the crew lands; every weapon upgrade has it), help) and `UPGRADE_ORDER` (display order; `engine/persist.ts` validates
   upgrade ids against it). Apply the effect through a `Game` helper (`armedDps`,
   `armedRange`, `turretFireW`, `raidWarning`, `damageTo`) with an integer percentage
   constant (`WEAPONS_*`, `CAPACITOR_PCT`, `WEAK_POINTS_PCT`, `TRACKING_WARNING`).

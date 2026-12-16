@@ -521,7 +521,7 @@ export function robotSpeed(r: Robot): number {
  * Version of the simulation rules. Bump it whenever a change can alter the
  * outcome of an existing order log (balance, rules, RNG use); saves record it.
  */
-export const GAME_VERSION = '0.5.0';
+export const GAME_VERSION = '0.5.1';
 
 export class Game {
   state: State;
@@ -775,6 +775,7 @@ export class Game {
     const spec = UPGRADES[u];
     if (!spec) return 'Unknown upgrade';
     if (this.hasUpgrade(u)) return 'Already researched';
+    if (spec.crew && !this.state.crewLanded) return 'Available once the crew lands';
     if (spec.requires && !this.hasUpgrade(spec.requires)) return `Needs ${UPGRADES[spec.requires].name} first`;
     if (!this.state.buildings.some((b) => b.kind === 'lab' && b.built)) return 'Needs a research lab';
     if (this.state.research.points < spec.cost) return `Needs ${spec.cost} research points`;

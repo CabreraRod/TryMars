@@ -593,11 +593,13 @@ export interface UpgradeSpec {
   cost: number;
   /** Must be researched first. */
   requires?: Upgrade;
+  /** Only once the human crew has landed: weapons arrive with them. */
+  crew?: boolean;
   help: string;
 }
 export const UPGRADES: Record<Upgrade, UpgradeSpec> = {
-  'weapons-1': { name: 'Weapons I', cost: 30, help: 'Armed robots deal 50% more damage.' },
-  'weapons-2': { name: 'Weapons II', cost: 60, requires: 'weapons-1', help: 'Armed robots deal double damage and reach one tile further.' },
+  'weapons-1': { name: 'Weapons I', cost: 30, crew: true, help: 'Armed robots deal 50% more damage.' },
+  'weapons-2': { name: 'Weapons II', cost: 60, requires: 'weapons-1', crew: true, help: 'Armed robots deal double damage and reach one tile further.' },
   'turret-capacitor': { name: 'Turret capacitors', cost: 40, help: 'Turrets draw 30% less power while firing.' },
   'weak-points': { name: 'Weak points', cost: 40, help: 'All damage to aliens +25%; brutes lose their armour.' },
   tracking: { name: 'Tracking', cost: 20, help: 'Raid warnings come 300 ticks earlier, and a watcher you see gives away its burrow.' },
