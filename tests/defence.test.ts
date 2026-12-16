@@ -50,7 +50,7 @@ function quiet(g: Game): void {
 
 /** A robot armed in place (the module bookkeeping is not what these tests are about). */
 function armedRobot(g: Game, x: number, y: number): Robot {
-  const r = g.state.robots.find((x) => x.kind === 'builder' && !x.armed)!;
+  const r = g.state.robots.find((x) => !x.armed)!;
   r.armed = true;
   r.x = x;
   r.y = y;
@@ -171,7 +171,7 @@ describe('attacking a burrow', () => {
     const g = new Game(1);
     quiet(g);
     const n = g.state.nests[0];
-    const plain = g.state.robots.find((x) => x.kind === 'hauler')!;
+    const plain = g.state.robots.find((x) => !x.armed && x.id === Math.max(...g.state.robots.map((q) => q.id)))!;
     g.order({ type: 'attack', robotId: plain.id, nestId: n.id });
     g.step();
     expect(plain.task?.type).not.toBe('attack');

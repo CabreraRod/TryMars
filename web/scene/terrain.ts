@@ -1,6 +1,6 @@
-// The Martian ground, generated from the match's seed: gentle relief and shallow
-// craters on the playable map, terraced canyon walls to the north, east and
-// west, and a drop to the south so nothing stands between the camera and the
+// The Martian ground, from the match's seed and world: gentle relief, the world's
+// craters and its mountain on the playable map, canyon walls to the north, east
+// and west (highest behind the mountain), and a drop to the south so nothing stands between the camera and the
 // colony. Purely visual: the engine's map stays flat.
 //
 // World units are tiles: x = east, z = south, y = up.
@@ -8,7 +8,7 @@
 import * as THREE from 'three';
 import { MAP_H, MAP_W } from '../../engine/constants.ts';
 import type { Game } from '../../engine/game.ts';
-import { LANDER_CX, LANDER_CY } from '../../engine/world.ts';
+import { LANDER_CX, LANDER_CY, MOUNTAIN, type World } from '../../engine/world.ts';
 import { SECTOR_TILES } from '../view.ts';
 
 /** Tiles of scenery around the playable map. */
@@ -69,13 +69,17 @@ interface Crater { x: number; z: number; r: number; d: number }
 export class Heights {
   private craters: Crater[] = [];
 
-  constructor(readonly seed: number) {
-    for (let i = 0; i < 60 && this.craters.length < 7; i++) {
-      const x = hash(i, 1, seed) * MAP_W;
-      const z = hash(i, 2, seed) * MAP_H;
-      const r = 1.8 + hash(i, 3, seed) * 3;
-      if (Math.hypot(x - LANDER_CX, z - LANDER_CY) < r + 5) continue;
-      this.craters.push({ x, z, r, d: 0.22 + r * 0.085 });
+  /** How far inside the mountain each tile is (0 = outside), in tiles. */
+  private inside = new Float32Array(MAP_W * MAP_H);
+
+  constructor(readonly seed: number, private world: World) {
+    for (const c of world.craters) this.craters.push({ x: c.x / 100, z: c.y / 100, r: c.r / 100, d: 0.22 + (c.r / 100) * 0.085 });
+    for (const t of world.mountainTiles) {
+      let d = 12;
+      for (let z = Math.max(0, t.ty - 12); z < Math.min(MAP_H, t.ty + 13); z++)
+        for (let x = Math.max(0, t.tx - 12); x < Math.min(MAP_W, t.tx + 13); x++)
+          if (world.ground[z * MAP_W + x] !== MOUNTAIN) d = Math.min(d, Math.hypot(x - t.tx, z - t.ty));
+      this.inside[t.ty * MAP_W + t.tx] = d;
     }
     for (let i = 0; i < 12; i++) {
       const side = i % 3; // west, east, north
@@ -84,6 +88,21 @@ export class Heights {
       const r = 3 + hash(i, 6, seed) * 4;
       this.craters.push({ x: side === 0 ? -out : side === 1 ? MAP_W + out : along, z: side === 2 ? -out : along, r, d: r * 0.22 });
     }
+  }
+
+  /** The mountain's height at (x, z); it carries on past the map's edge and fades out there. */
+  private mountain(x: number, z: number): number {
+    const cx = Math.max(0.5, Math.min(MAP_W - 0.5, x)) - 0.5;
+    const cz = Math.max(0.5, Math.min(MAP_H - 0.5, z)) - 0.5;
+    const x0 = Math.min(MAP_W - 2, Math.floor(cx));
+    const z0 = Math.min(MAP_H - 2, Math.floor(cz));
+    const at = (i: number, j: number) => this.inside[j * MAP_W + i];
+    const d = mix(mix(at(x0, z0), at(x0 + 1, z0), cx - x0), mix(at(x0, z0 + 1), at(x0 + 1, z0 + 1), cx - x0), cz - z0);
+    if (d <= 0) return 0;
+    const rough = fbm(x / 3.1, z / 3.1, this.seed + 83, 4);
+    const h = d * (0.75 + rough * 0.75) + smooth(0, 1.6, d) * 0.9;
+    const out = Math.hypot(Math.max(0, -x, x - MAP_W), Math.max(0, -z, z - MAP_H));
+    return (terrace(h, 1.5) * 0.6 + h * 0.4) * (1 - smooth(8, 24, out) * 0.7);
   }
 
   /** Ground height at (x, z). */
@@ -99,13 +118,18 @@ export class Heights {
     // Level ground under the lander.
     h *= 0.15 + 0.85 * smooth(2, 7, Math.hypot(x - LANDER_CX, z - LANDER_CY));
 
+    h += this.mountain(x, z);
+
     const ox = Math.max(0, -x, x - MAP_W);
     const oz = Math.max(0, -z, z - MAP_H);
     const d = Math.hypot(ox, oz);
     if (d > 0) {
       const wob = (fbm(x / 8, z / 8, s + 31, 4) - 0.5) * 15;
       const rise = smooth(1.5, 17, d + wob * smooth(0, 5, d));
-      const peaks = 5 + fbm(x / 15, z / 15, s + 47, 4) * 10;
+      const side = this.world.mountainSide;
+      const behind = side === 'north' ? -z : side === 'west' ? -x : x - MAP_W;
+      // Low walls elsewhere, so the mountain is the landmark.
+      const peaks = (5 + fbm(x / 15, z / 15, s + 47, 4) * 10) * (0.55 + 0.5 * smooth(0, 6, behind));
       const wall = terrace(rise * peaks, 2.3) + rise * (fbm(x / 2.6, z / 2.6, s + 61, 3) - 0.5) * 1.5;
       // South: the same cliffs, going down.
       const south = smooth(MAP_H - 12, MAP_H + 5, z);
@@ -181,6 +205,7 @@ export class Terrain {
   readonly heights: Heights;
   private mask: THREE.DataTexture;
   private maskKey = '';
+  private ore: THREE.InstancedMesh;
   private owned: { dispose(): void }[] = [];
   readonly uniforms = {
     uMask: { value: null as THREE.Texture | null },
@@ -188,10 +213,16 @@ export class Terrain {
     uGrid: { value: new THREE.Vector3(0, 0, 0) },
     /** Extra glow on known ice, while the guidance asks for a water plant. */
     uIce: { value: 0 },
+    /** 1 while choosing a landing site: valid ground glows green. */
+    uSites: { value: 0 },
   };
 
-  constructor(readonly seed: number, low: boolean) {
-    this.heights = new Heights(seed);
+  readonly seed: number;
+  private siteKey = '';
+
+  constructor(private world: World, seed: number, low: boolean) {
+    this.seed = seed;
+    this.heights = new Heights(seed, world);
     const W = MAP_W * MASK_K;
     const H = MAP_H * MASK_K;
     this.mask = new THREE.DataTexture(new Uint8Array(W * H * 4), W, H);
@@ -208,7 +239,15 @@ export class Terrain {
     ground.receiveShadow = true;
     ground.castShadow = true;
     this.owned.push(mat, ground.geometry);
-    this.group.add(ground, this.rocks(low));
+    // Ore: rust-gold crystals on the known mineral veins.
+    const oreGeo = new THREE.OctahedronGeometry(1, 0);
+    const oreMat = new THREE.MeshStandardMaterial({ color: '#f0b040', roughness: 0.3, metalness: 0.55, flatShading: true, emissive: '#6a3c08', emissiveIntensity: 0.6 });
+    this.ore = new THREE.InstancedMesh(oreGeo, oreMat, Math.max(1, world.mineralTiles.length * 3));
+    this.ore.count = 0;
+    this.ore.frustumCulled = false;
+    this.ore.castShadow = true;
+    this.owned.push(oreGeo, oreMat, this.ore);
+    this.group.add(ground, this.rocks(low), this.ore);
   }
 
   dispose(): void {
@@ -325,6 +364,7 @@ export class Terrain {
           uniform sampler2D uMask;
           uniform vec3 uGrid;
           uniform float uIce;
+          uniform float uSites;
           float marsLine(vec2 p, float px) {
             vec2 w = max(fwidth(p), vec2(1e-5));
             vec2 d = abs(fract(p - 0.5) - 0.5) / w;
@@ -338,7 +378,8 @@ export class Terrain {
           float marsIceK = ${ground ? 'smoothstep(0.3, 0.75, marsMask.g + (diffuseColor.r - 0.35) * 0.5)' : '0.0'};
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.3, 0.52, 0.66) * (0.55 + 1.1 * diffuseColor.r), marsIceK * 0.85);
           diffuseColor.rgb += vec3(0.1, 0.3, 0.4) * marsIceK * uIce;
-          diffuseColor.rgb *= mix(vec3(0.5, 0.43, 0.47), vec3(1.0), max(marsMask.r, (1.0 - marsIn) * 0.75));`)
+          ${ground ? 'diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.36, 0.08), smoothstep(0.25, 0.7, marsMask.b) * 0.6);\n          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.1, 0.75, 0.3), marsMask.a * uSites * 0.45);' : ''}
+          diffuseColor.rgb *= mix(vec3(0.36, 0.31, 0.36), vec3(1.0), max(marsMask.r, (1.0 - marsIn) * 0.75));`)
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.4, marsIceK);');
       if (ground) {
         sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', `
@@ -391,12 +432,48 @@ export class Terrain {
     };
     const ex = channel((i) => (g.state.explored[i] ? 255 : 0));
     const ice = channel((i) => (g.state.explored[i] && g.world.ice[i] ? 255 : 0));
+    const min = channel((i) => (g.state.explored[i] && g.world.minerals[i] ? 255 : 0));
     const data = this.mask.image.data as Uint8Array;
     for (let i = 0; i < W * H; i++) {
       data[i * 4] = ex[i];
       data[i * 4 + 1] = ice[i];
-      data[i * 4 + 3] = 255;
+      data[i * 4 + 2] = min[i];
     }
+    this.mask.needsUpdate = true;
+
+    const m = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    let n = 0;
+    for (const t of this.world.mineralTiles) {
+      if (!g.isExplored(t.tx, t.ty)) continue;
+      for (let k = 0; k < 3; k++) {
+        const x = t.tx + 0.15 + hash(t.tx, t.ty, k + 5) * 0.7;
+        const z = t.ty + 0.15 + hash(t.tx, t.ty, k + 25) * 0.7;
+        const r = 0.05 + hash(t.tx, t.ty, k + 45) * 0.08;
+        q.setFromEuler(new THREE.Euler(hash(k, t.tx, 7), hash(k, t.ty, 8) * 6, hash(k, t.tx, 9)));
+        m.compose(new THREE.Vector3(x, this.heights.at(x, z) + r * 0.5, z), q, new THREE.Vector3(r, r * 1.7, r));
+        this.ore.setMatrixAt(n++, m);
+      }
+    }
+    this.ore.count = n;
+    this.ore.instanceMatrix.needsUpdate = true;
+  }
+
+  /** Marks the ground where the ship could land (only computed while the player is choosing). */
+  updateSites(g: Game, on: boolean): void {
+    this.uniforms.uSites.value = on ? 1 : 0;
+    if (!on || this.siteKey === this.maskKey) return;
+    this.siteKey = this.maskKey;
+    const ok = new Uint8Array(MAP_W * MAP_H);
+    for (let ty = 1; ty < MAP_H - 2; ty++) {
+      for (let tx = 1; tx < MAP_W - 2; tx++) {
+        if (!g.isExplored(tx, ty) || g.siteReport(tx, ty).why) continue;
+        for (const i of [0, 1, MAP_W, MAP_W + 1]) ok[ty * MAP_W + tx + i] = 255;
+      }
+    }
+    const data = this.mask.image.data as Uint8Array;
+    const W = MAP_W * MASK_K;
+    for (let y = 0; y < MAP_H * MASK_K; y++) for (let x = 0; x < W; x++) data[(y * W + x) * 4 + 3] = ok[Math.floor(y / MASK_K) * MAP_W + Math.floor(x / MASK_K)];
     this.mask.needsUpdate = true;
   }
 }

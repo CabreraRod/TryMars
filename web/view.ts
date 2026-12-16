@@ -13,7 +13,10 @@ export const MAX_ZOOM = 6;
 export interface View {
   placing: BuildingKind | null;
   hover: { tx: number; ty: number } | null;
-  selected: { k: 'b' | 'r'; id: number } | null;
+  /** A building, a robot or the rover ('v', id 0). */
+  selected: { k: 'b' | 'r' | 'v'; id: number } | null;
+  /** Prologue: picking where the ship lands. */
+  siting?: boolean;
   /**
    * Camera: zoom factor, and the top-left corner (map pixels) of the square of
    * ground it frames. The 3D camera looks at the centre of that square.

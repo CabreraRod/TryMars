@@ -312,8 +312,28 @@ export const TURRET_DPS = 8; // hp per tick
 export const CHARGE_RESERVE = 25;
 export const FACTORY_RESERVE = 50;
 
-export type RobotKind = 'builder' | 'miner' | 'hauler';
-export const ROBOT_NAMES: Record<RobotKind, string> = { builder: 'Builder', miner: 'Miner', hauler: 'Hauler' };
+/**
+ * Every robot is the same humanoid. What sets them apart is the upgrades
+ * bought for them (parts from the lander), each good at certain jobs.
+ */
+export type Tool = 'construction' | 'mining' | 'cargo' | 'servos';
+export interface ToolSpec {
+  name: string;
+  /** Parts it costs at the lander. */
+  parts: number;
+  help: string;
+}
+export const TOOLS: Record<Tool, ToolSpec> = {
+  construction: { name: 'Construction arms', parts: 5, help: 'Builds and repairs twice as fast, and takes those jobs first. Scouts when there is nothing to build.' },
+  mining: { name: 'Mining drill', parts: 5, help: 'Digs twice as much per trip, and takes mining jobs first.' },
+  cargo: { name: 'Cargo frame', parts: 5, help: 'Hauls four times the load, and takes hauling jobs first.' },
+  servos: { name: 'Servo legs', parts: 5, help: 'Walks 40% faster on every job, and scouts first.' },
+};
+export const TOOL_IDS: Tool[] = ['construction', 'mining', 'cargo', 'servos'];
+/** Upgrades one robot can carry (the weapon module is separate). */
+export const MAX_TOOLS = 2;
+/** Walking speed with servo legs, centi-tiles per tick. */
+export const SERVO_SPEED = 35;
 export const ROBOT_BATTERY = 40 * MJ;
 export const ROBOT_IDLE_W = 50;
 export const ROBOT_ACTIVE_W = 300;
@@ -325,17 +345,26 @@ export const ROBOT_FULL = 95; // percent: leave the charger above this
 export const ROBOT_CARRY_KG = 30;
 export const MINE_KG = 25;
 export const MINE_TICKS = 25;
+/** Yield (%) of digging on a mineral deposit instead of plain ground. */
+export const DEPOSIT_PCT = 250;
+/** Miners walk to a known deposit up to this far (tiles) from where the minerals are needed. */
+export const DEPOSIT_REACH = 9;
+/** Before there is a printer, robots stockpile this much at the lander, kg. */
+export const MINERAL_STOCKPILE = 100;
 export const ARMED_RANGE = 4 * TILE;
 export const ARMED_DPS = 3;
 export const RESCUE_J = 10 * MJ;
-export const ROBOT_BAY_PARTS = 15;
+/** A bare robot; its upgrades are bought separately. */
+export const ROBOT_BAY_PARTS = 10;
 export const ROBOT_BAY_TICKS = 100;
 export const ROBOT_BAY_START_J = 15 * MJ;
 export const REPAIR_TICKS = 20;
 export const REPAIR_HP = 40;
 
 /** Starting kit delivered by the cargo lander. */
-export const KIT_PARTS = 60;
+/** Includes enough for one upgrade on each of the four robots. */
+export const KIT_PARTS = 80;
+export const KIT_ROBOTS = 4;
 export const KIT_LANDER_J = 40 * MJ;
 export const KIT_ROBOT_CHARGE = 80; // percent
 export const CREW_MODULES = 4;
@@ -367,6 +396,22 @@ export const WAVES2: WaveSpec[] = [
 ];
 /** Every scripted assault wave in tick order; state.waveIndex counts through it. */
 export const ALL_WAVES: WaveSpec[] = [...WAVES, ...WAVES2];
+
+// ---------- the rover prologue (Act 0) ----------
+// Time runs from -PROLOGUE_TICKS to 0; tick 0 is the cargo ship's touchdown,
+// so every Act 1 date counts from the landing however long the search took.
+
+/** The cargo ship lands by itself this long after the rover does. */
+export const PROLOGUE_TICKS = 2 * TICKS_PER_SOL;
+/** From the landing order to touchdown. */
+export const DESCENT_TICKS = 80;
+export const ROVER_SPEED = 35; // centi-tiles per tick
+/** Tiles the rover reveals around itself (its mast sees further than a robot). */
+export const REVEAL_ROVER = 5;
+/** A landing site must have a mountain within this many tiles (shelter and minerals for the base). */
+export const SITE_MOUNTAIN_DIST = 8;
+/** ...and no burrow closer than this. */
+export const SITE_NEST_DIST = 11;
 
 // ---------- exploration ----------
 

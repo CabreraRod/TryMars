@@ -151,7 +151,7 @@ export function playMatch(seed: number, strategy: string): MatchResult {
   let landerMinHp = BUILDINGS.lander.hp;
   let aliensKilledPreLanding = 0;
   const research: { upgrade: string; tick: number }[] = [];
-  let prevRobots = new Map(s.robots.map((r) => [r.id, r.kind]));
+  let prevRobots = new Map(s.robots.map((r) => [r.id, r.tools[0] ?? 'bare']));
   let prevBuildings = new Map(s.buildings.map((b) => [b.id, b.kind]));
   let ship2ReadyTick: number | null = null;
 
@@ -181,7 +181,7 @@ export function playMatch(seed: number, strategy: string): MatchResult {
     if (ship2ReadyTick === null && s.act === 2 && t < CREW2_TICK && gg.ship2Status().ok) ship2ReadyTick = t;
     // Losses: anything that vanished this tick (only aliens remove robots and buildings).
     const ph = phase(t);
-    const nowRobots = new Map(s.robots.map((r) => [r.id, r.kind]));
+    const nowRobots = new Map(s.robots.map((r) => [r.id, r.tools[0] ?? 'bare']));
     for (const [id, kind] of prevRobots) {
       if (nowRobots.has(id)) continue;
       robotsLost++;

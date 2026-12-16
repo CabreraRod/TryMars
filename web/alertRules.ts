@@ -20,7 +20,7 @@ import {
   TICKS_PER_SOL,
   TILE,
 } from '../engine/constants.ts';
-import { buildingCenter, compassDir, inDustStorm, levelOf, nestCenter, sunFactor, threatName, type Building, type Game } from '../engine/game.ts';
+import { buildingCenter, inDustStorm, levelOf, nestCenter, sunFactor, threatName, type Building, type Game } from '../engine/game.ts';
 
 export type Severity = 'bad' | 'warn' | 'info';
 
@@ -174,6 +174,7 @@ export class AlertMemory {
 export function deriveAlerts(g: Game, mem?: AlertMemory): Alert[] {
   const s = g.state;
   const out: Alert[] = [];
+  if (g.inPrologue()) return out; // no colony yet, nothing to warn about
   const add = (a: Alert) => out.push(a);
   const lander = g.lander();
   const bTarget = (b: Building): AlertTarget => {
@@ -198,7 +199,7 @@ export function deriveAlerts(g: Game, mem?: AlertMemory): Alert[] {
       kind: 'raid',
       severity: 'bad',
       title: raids.length > 1 ? `Raids incoming: ${raids.length}` : 'Raid incoming',
-      detail: `From the ${compassDir(c.x, c.y)} burrow in ${sols(first.left)} sol`,
+      detail: `From the ${g.dir(c.x, c.y)} burrow in ${sols(first.left)} sol`,
       count: raids.length,
       // Only burrows the colony has found are shown; an unknown one is not revealed.
       targets: raids.filter((r) => r.nest.discovered).map((r) => nestCenter(r.nest)),
@@ -320,7 +321,7 @@ export function deriveAlerts(g: Game, mem?: AlertMemory): Alert[] {
       add({
         kind: 'hostility', severity: lvl >= 3 ? 'bad' : 'warn',
         title: rose.length > 1 ? `Hostility rising: ${rose.length} burrows` : 'Hostility rising',
-        detail: `The ${compassDir(c.x, c.y)} burrow is now level ${lvl} · ${threatName(lvl)}`,
+        detail: `The ${g.dir(c.x, c.y)} burrow is now level ${lvl} · ${threatName(lvl)}`,
         count: rose.length, targets: rose.map((q) => nestCenter(q)),
       });
     }

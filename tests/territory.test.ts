@@ -168,7 +168,7 @@ describe('hostility', () => {
     quiet(g);
     const n = g.state.nests[0];
     const l = g.lander()!;
-    const r = g.state.robots.find((x) => x.kind === 'miner')!;
+    const r = g.state.robots[2];
     const c = nestCenter(n);
     r.x = c.x + 2 * TILE;
     r.y = c.y;

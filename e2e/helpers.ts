@@ -34,9 +34,9 @@ export function collectErrors(page: Page): string[] {
   return errors;
 }
 
-/** Opens the game on a fixed seed at low graphics quality (several browsers share the machine), waits for the debug hook and pauses it. */
+/** Opens the game on a fixed seed, with the ship already down (no rover prologue), at low graphics quality (several browsers share the machine), waits for the debug hook and pauses it. */
 export async function openGame(page: Page, seed: number): Promise<void> {
-  await page.goto(`/?seed=${seed}&quality=low`);
+  await page.goto(`/?seed=${seed}&rover=0&quality=low`);
   await page.waitForFunction(() => typeof window.game === 'function' && typeof window.view === 'function');
   await pause(page);
 }

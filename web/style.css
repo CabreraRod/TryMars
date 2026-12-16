@@ -253,6 +253,18 @@ kbd { color: var(--ice); }
 .hex-val.low { color: #ffb3a6; }
 .hex-badge { position: absolute; right: 2px; top: -7px; width: 22px; height: 19px; display: flex; align-items: center; justify-content: center; clip-path: var(--hex); background: #10304f; color: var(--accent); font-size: 12px; font-weight: 700; pointer-events: none; }
 
+/* Robot upgrades: the same cards as the build menu, two by two. */
+.tools { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin: 4px 0; }
+.tools button { display: grid; grid-template-columns: 44px 1fr; column-gap: 6px; align-items: center; text-align: left; padding: 3px 6px; line-height: 1.15; background: linear-gradient(#1b4368, #0e2a47); }
+.tools button.has, .tools button.has:disabled { opacity: 1; border-color: var(--good); background: linear-gradient(#14503f, #0c2f2c); }
+.tools img { grid-row: 1 / 3; width: 44px; height: 44px; object-fit: cover; }
+.tools small { font: 11px system-ui, 'Segoe UI', sans-serif; letter-spacing: 0; color: var(--muted); }
+.tools button.has small { color: var(--good); }
+.sitehint { margin-top: 6px; }
+#tooltip .tt-bad { color: #ffb3a6; margin-bottom: 3px; }
+/* Prologue: no colony yet, so its panels stay away. */
+body[data-stage='0'] #colony { display: none; }
+
 @media (max-width: 900px) {
   #goal { display: none; }
   #mapwrap { flex-direction: column; }
