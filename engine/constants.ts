@@ -355,6 +355,8 @@ export const MINE_TICKS = 25;
 export const DEPOSIT_PCT = 250;
 /** Miners walk to a known deposit up to this far (tiles) from where the minerals are needed. */
 export const DEPOSIT_REACH = 9;
+/** With every plant (or printer) full, miners pile up at most this much at the lander, kg, then dig something else. */
+export const MINE_PILE_KG = 200;
 /** Before there is a printer, robots stockpile this much at the lander, kg. */
 export const MINERAL_STOCKPILE = 100;
 export const ARMED_RANGE = 4 * TILE;
@@ -369,7 +371,7 @@ export const REPAIR_HP = 40;
 
 /** Starting kit delivered by the cargo lander. */
 /** Includes enough for one upgrade on each of the four robots. */
-export const KIT_PARTS = 80;
+export const KIT_PARTS = 70;
 export const KIT_ROBOTS = 4;
 export const KIT_LANDER_J = 40 * MJ;
 export const KIT_ROBOT_CHARGE = 80; // percent
@@ -392,8 +394,8 @@ export interface WaveSpec {
   arrival: boolean;
 }
 export const WAVES: WaveSpec[] = [
-  { tick: 10200, count: 13, hp: 100, dmg: 3, arrival: true },
-  { tick: 10600, count: 11, hp: 120, dmg: 4, arrival: true },
+  { tick: 10200, count: 15, hp: 100, dmg: 3, arrival: true },
+  { tick: 10600, count: 13, hp: 120, dmg: 4, arrival: true },
 ];
 /** The second arrival's assault (Act 2), after the second ship lands at CREW2_TICK. Same scaling as WAVES. */
 export const WAVES2: WaveSpec[] = [

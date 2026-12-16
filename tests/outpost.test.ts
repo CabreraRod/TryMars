@@ -139,6 +139,22 @@ describe('the supply line', () => {
   });
 });
 
+describe('mining', () => {
+  it('does not pile up ice nobody needs: the miners dig minerals, then stop', () => {
+    const g = camp();
+    const l = g.lander()!;
+    g.order({ type: 'priority', category: 'mine', value: 5 });
+    g.ledger.post('ice', 'ground', bAcc(l), 5000);
+    for (let i = 0; i < 1500; i++) { for (const r of g.state.robots) if (g.batteryPct(r) < 60) g.ledger.post('J', 'earth', rAcc(r), 10_000_000); g.step(); }
+    expect(g.stock(l, 'ice')).toBe(5000);
+    expect(g.stock(l, 'regolith')).toBeGreaterThanOrEqual(200);
+    expect(g.stock(l, 'regolith')).toBeLessThan(500);
+    g.order({ type: 'minerMode', mode: 'ice' });
+    g.step();
+    expect(g.state.robots.every((r) => r.task?.type !== 'mine' || r.task.phase === 'deliver')).toBe(true);
+  });
+});
+
 describe('a whole campaign with outposts', () => {
   it('keeps the ledger closed and replays exactly', () => {
     const g = new Game(3);

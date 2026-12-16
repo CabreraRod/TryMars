@@ -93,6 +93,8 @@ Open http://localhost:5173. Add `?seed=123` to replay a map.
   stay away while creatures are near it, and at 0 parts it shuts down, so guard it.
 - A robot at 0 integrity is down, not destroyed. Another one drags it to the lander (or a nearer
   outpost) and mends it with 2 parts; left for 0.8 sol it is lost. Unarmed robots wait until the creatures have gone.
+- Miners stop once nobody needs what they dig: with the water plants full they turn to minerals,
+  and the other way round.
 - Minerals feed the parts printer. Robots dig them anywhere, but the gold veins along the
   mountain's foot yield 2.5 times as much.
 - `1`–`9` and `0` pick a building, click to place (Shift-click keeps placing), right-click or `Esc` cancels.

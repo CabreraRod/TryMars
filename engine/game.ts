@@ -83,6 +83,7 @@ import {
   MAP_W,
   MAX_TOOLS,
   MINERAL_STOCKPILE,
+  MINE_PILE_KG,
   PROLOGUE_TICKS,
   REVEAL_ROVER,
   ROVER_SPEED,
@@ -551,7 +552,7 @@ export function robotSpeed(r: Robot): number {
  * Version of the simulation rules. Bump it whenever a change can alter the
  * outcome of an existing order log (balance, rules, RNG use); saves record it.
  */
-export const GAME_VERSION = '0.7.0';
+export const GAME_VERSION = '0.7.1';
 
 export class Game {
   state: State;
@@ -646,8 +647,13 @@ export class Game {
   /** One tick of walking toward a point, around the mountain if it is in the way. True on arrival. */
   private walk(e: { x: number; y: number }, tx: number, ty: number, speed: number): boolean {
     const h = this.paths.heading(e.x, e.y, tx, ty);
-    const there = moveToward(e, h.x, h.y, speed);
-    return there && h.x === tx && h.y === ty;
+    const to = { x: e.x, y: e.y };
+    const there = moveToward(to, h.x, h.y, speed) && h.x === tx && h.y === ty;
+    // (Arriving is arriving, even at a spot on a slope.)
+    const at = there ? to : this.paths.settle(e, to);
+    e.x = at.x;
+    e.y = at.y;
+    return there;
   }
 
   /** Brings the creatures' routes up to date with the berms standing now. */
@@ -679,9 +685,11 @@ export class Game {
         return false;
       }
     }
-    a.x = to.x;
-    a.y = to.y;
-    return there && h.x === tx && h.y === ty;
+    const done = there && h.x === tx && h.y === ty;
+    const at = done ? to : this.paths.settle(a, to);
+    a.x = at.x;
+    a.y = at.y;
+    return done;
   }
 
   /** True when a berm stands on or right next to the tile a robot is on. */
@@ -1300,9 +1308,8 @@ export class Game {
     const bx = v.x;
     const by = v.y;
     const there = this.walk(v, v.to.x, v.to.y, ROVER_SPEED);
-    if (this.world.ground[Math.floor(v.y / TILE) * MAP_W + Math.floor(v.x / TILE)] === MOUNTAIN) {
-      v.x = bx;
-      v.y = by;
+    // Barely moving: it is pressed against the slope its target is on.
+    if (!there && dist2(v.x, v.y, bx, by) * 16 < ROVER_SPEED * ROVER_SPEED) {
       v.to = null;
       this.event('warn', 'The rover stopped: the ground ahead is too steep.');
     } else if (there) v.to = null;
@@ -2423,13 +2430,21 @@ export class Game {
       else if (printers.length) what = 'regolith';
       else what = 'ice';
     }
-    const pool = what === 'ice' ? plants : printers;
     const capKg = 60;
-    const dests = pool.filter((b) => this.stock(b, what) < capKg);
+    const room = (m: 'ice' | 'regolith') => (m === 'ice' ? plants : printers).filter((b) => this.stock(b, m) < capKg);
+    if (!room(what).length && this.stock(l, what) >= MINE_PILE_KG) {
+      // Nobody needs more of it: dig the other, unless the player chose, or that is piled up too.
+      const other = what === 'ice' ? 'regolith' : 'ice';
+      if (s.minerMode !== 'auto' || (!room(other).length && this.stock(l, other) >= MINE_PILE_KG)) return null;
+      what = other;
+    }
+    const dests = room(what);
     const dest = this.nearest(r, dests, buildingCenter) ?? l;
     const dc = buildingCenter(dest);
-    let x = dc.x;
-    let y = dc.y + 150;
+    // Plain ground beside where it is needed: the first side that is not a slope.
+    const sides = [[0, 150], [150, 0], [-150, 0], [0, -150]].map(([dx, dy]) => ({ x: dc.x + dx, y: dc.y + dy }));
+    const flat = sides.find((p) => p.x >= 0 && p.y >= 0 && p.x < MAP_W * TILE && p.y < MAP_H * TILE && this.world.ground[Math.floor(p.y / TILE) * MAP_W + Math.floor(p.x / TILE)] !== MOUNTAIN);
+    let { x, y } = flat ?? sides[0];
     if (what === 'ice') {
       // Dig at the explored ice tile closest to where it will be delivered,
       // avoiding known alien territory unless it is four times closer.

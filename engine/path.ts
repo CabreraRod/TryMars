@@ -88,6 +88,18 @@ export class Paths {
     return f;
   }
 
+  /**
+   * Rounding can carry a step a hair over the edge of a slope at a corner. Returns `to`, or the
+   * same step slid along the edge when it would go from open ground onto the mountain.
+   */
+  settle(from: { x: number; y: number }, to: { x: number; y: number }): { x: number; y: number } {
+    const on = (x: number, y: number) => this.steep(Math.floor(x / TILE), Math.floor(y / TILE));
+    if (!on(to.x, to.y) || on(from.x, from.y)) return to;
+    if (!on(from.x, to.y)) return { x: from.x, y: to.y };
+    if (!on(to.x, from.y)) return { x: to.x, y: from.y };
+    return from;
+  }
+
   /** The whole way from one point to another, as the corners a walker turns at (both ends included). */
   route(ax: number, ay: number, bx: number, by: number): { x: number; y: number }[] {
     const out = [{ x: ax, y: ay }];
