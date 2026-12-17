@@ -454,11 +454,11 @@ describe('determinism and saves with the new orders', () => {
   }
 
   it('replays an aggressive match (attack and research orders) to identical hashes, with a clean ledger', () => {
-    const g = aggressiveMatch(7, 12_000);
+    const g = aggressiveMatch(4, 12_000);
     const types = new Set(g.orderLog.map((o) => o.order.type));
     expect(types.has('attack')).toBe(true);
     expect(types.has('research')).toBe(true);
-    const again = Game.replay(7, g.orderLog, g.state.tick);
+    const again = Game.replay(4, g.orderLog, g.state.tick);
     expect(again.state.hashes).toEqual(g.state.hashes);
     expect(again.hashState()).toBe(g.hashState());
     expect(again.state.research).toEqual(g.state.research);

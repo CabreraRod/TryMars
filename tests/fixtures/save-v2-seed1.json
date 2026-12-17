@@ -2,7 +2,7 @@
  "format": "mars-colony-save",
  "version": 2,
  "prologue": false,
- "gameVersion": "0.7.0",
+ "gameVersion": "0.7.1",
  "seed": 1,
  "tick": 5500,
  "orderLog": [
@@ -140,8 +140,8 @@
    "order": {
     "type": "place",
     "kind": "turret",
-    "tx": 22,
-    "ty": 22
+    "tx": 23,
+    "ty": 27
    }
   },
   {
@@ -239,8 +239,8 @@
    "order": {
     "type": "place",
     "kind": "battery",
-    "tx": 21,
-    "ty": 21
+    "tx": 22,
+    "ty": 22
    }
   }
  ],
@@ -251,12 +251,12 @@
    "value": 4
   }
  ],
- "hash": "4624936d",
+ "hash": "b2f96fad",
  "savedHashes": [
-  "eea7e467",
-  "9e08681e",
-  "81e0e71a",
-  "86ae52ed",
-  "069ec7ea"
+  "423dd76e",
+  "2cff2196",
+  "7d87454a",
+  "1b008bdd",
+  "0f828fb9"
  ]
 }
