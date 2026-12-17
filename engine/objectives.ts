@@ -61,7 +61,7 @@ export interface Objective {
 
 /** Order in which missions are suggested (the guidance the panel highlights). */
 const SUGGEST = [
-  'inspect', 'rover', 'site', 'touchdown', 'power', 'minerals', 'tool', 'battery', 'pad', 'ore', 'ice', 'water', 'oxygen', 'smelter', 'parts', 'missing', 'anomaly', 'nest', 'turret', 'habitat', 'berm',
+  'inspect', 'rover', 'site', 'touchdown', 'power', 'minerals', 'tool', 'battery', 'pad', 'ice', 'vein', 'ore', 'water', 'oxygen', 'smelter', 'parts', 'missing', 'anomaly', 'nest', 'turret', 'habitat', 'berm',
   'reserve', 'stock', 'map', 'observer', 'repair', 'specimen', 'research', 'landing', 'crew',
   'greenhouse', 'co2', 'sabatier', 'depot', 'habitat2', 'food', 'armory', 'tunnel', 'outpost', 'propellant', 'ship2', 'assault2',
 ];
@@ -176,9 +176,15 @@ export function operations(g: Game): Operation[] {
         },
         {
           id: 'ice',
-          text: 'Locate water ice',
-          hint: 'Ice deposits lie beyond what you can see at first. Let the robots scout until one shows up as pale blue tiles.',
+          text: `Prove water ice with a soil sample (${s.stats.coresAnalysed} analysed)`,
+          hint: 'Frost on the ground may be water ice or only frozen CO2. A robot or the rover drills a core, takes it to the lander, and the analysis tells. Robots do it on their own; press "Sample" on a sign to send one there first.',
           done: s.iceFound.length > 0,
+        },
+        {
+          id: 'vein',
+          text: 'Prove iron ore with a soil sample',
+          hint: 'Dark, rusty patches may be rich ore or just dust. Most of the real ones lie along the foot of the mountain.',
+          done: s.oreFound.length > 0,
         },
       ],
     },
@@ -191,7 +197,7 @@ export function operations(g: Game): Operation[] {
         {
           id: 'power',
           text: 'Build 3 solar panels',
-          hint: 'Everything runs on electricity, robots included. Place panels near the lander (key 1). Robots fetch parts from the lander and assemble them.',
+          hint: 'Everything runs on electricity, robots included. The robots will see to it. To place one yourself, open the Build tab (key 1).',
           done: count(g, 'solar') >= 3,
         },
         {
@@ -223,13 +229,13 @@ export function operations(g: Game): Operation[] {
     {
       id: '03',
       title: 'Resource extraction',
-      lockedHint: 'Find ice or an ore vein first (Operation 01).',
-      unlocked: s.iceFound.length > 0 || g.world.veins.some((v) => g.isExplored(v.tx, v.ty)),
+      lockedHint: 'Prove ice or iron ore with a sample first (Operation 01).',
+      unlocked: s.iceFound.length > 0 || s.oreFound.length > 0,
       missions: [
         {
           id: 'ore',
           text: `Mine ${FIRST_ORE_KG} kg of iron ore (${Math.min(FIRST_ORE_KG, s.stats.oreMined)} kg)`,
-          hint: 'Mars is red with iron oxide, and the richest veins, the gold patches, lie along the foot of the mountain. Robots dig the nearest one they know of and lay the ore by at the lander until there is a smelter.',
+          hint: 'Robots dig the nearest vein a core has proved, and lay the ore by at the lander until there is a smelter.',
           done: s.stats.oreMined >= FIRST_ORE_KG,
         },
         {

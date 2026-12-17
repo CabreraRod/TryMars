@@ -579,6 +579,11 @@ function drag(): Model {
   for (const s of [-1, 1]) k.box(0.07, 0.012, 0.5, '#5a2c1f', s * 0.1, 0.02, 0).box(0.03, 0.02, 0.46, '#a8674a', s * 0.155, 0.022, 0);
   return { ...k.ball(0.018, LIFE, 0.03, 0.03, 0.1, 'glow').done(), top: 0.1 };
 }
+/** A marker where a core was taken: a pole with a pennant, pale for frost and rust-red for iron. */
+function flag(color: string): Model {
+  const k = new Kit().cyl(0.012, 0.016, 0.55, STEEL, 0, 0.27, 0, undefined, undefined, 6).box(0.2, 0.11, 0.01, color, 0.11, 0.48, 0).cyl(0.06, 0.08, 0.03, DARK, 0, 0.015, 0, undefined, undefined, 10).cyl(0.045, 0.045, 0.02, '#1a1210', 0.2, 0.012, 0.12, undefined, undefined, 10);
+  return { ...k.done(), top: 0.6 };
+}
 /** A pressure tube between two buildings side by side; it runs along x. */
 function tube(): Model {
   const k = new Kit().cyl(0.065, 0.065, 0.5, STEEL, 0, 0.12, 0, [0, 0, H], undefined, 14);
@@ -639,6 +644,7 @@ export const tunnelModel = (open: boolean) => (open ? cached('tunnel', tunnel) :
 export const anomalyModel = (k: AnomalyKind) => cached('n:' + k, { signal, stones, filaments }[k]);
 export const wrapModel = () => cached('wrap', wrap);
 export const dragModel = () => cached('drag', drag);
+export const flagModel = (frost: boolean) => cached('flag' + frost, () => flag(frost ? '#bfe6f5' : '#c2512c'));
 export const tubeModel = () => cached('tube', tube);
 export const ruinModel = () => cached('ruin', ruin);
 export const specimenModel = () => cached('specimen', specimen);

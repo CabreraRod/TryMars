@@ -2,254 +2,15 @@
  "format": "mars-colony-save",
  "version": 2,
  "prologue": false,
- "gameVersion": "0.11.0",
+ "gameVersion": "0.12.0",
  "seed": 1,
  "tick": 5500,
  "orderLog": [
   {
    "tick": 0,
    "order": {
-    "type": "fit",
-    "robotId": 2,
-    "tool": "construction"
-   }
-  },
-  {
-   "tick": 0,
-   "order": {
-    "type": "fit",
-    "robotId": 3,
-    "tool": "construction"
-   }
-  },
-  {
-   "tick": 0,
-   "order": {
-    "type": "fit",
-    "robotId": 4,
-    "tool": "mining"
-   }
-  },
-  {
-   "tick": 0,
-   "order": {
-    "type": "fit",
-    "robotId": 5,
-    "tool": "cargo"
-   }
-  },
-  {
-   "tick": 0,
-   "order": {
-    "type": "priority",
-    "category": "scout",
-    "value": 3
-   }
-  },
-  {
-   "tick": 0,
-   "order": {
-    "type": "place",
-    "kind": "solar",
-    "tx": 21,
-    "ty": 23
-   }
-  },
-  {
-   "tick": 0,
-   "order": {
-    "type": "place",
-    "kind": "solar",
-    "tx": 21,
-    "ty": 24
-   }
-  },
-  {
-   "tick": 0,
-   "order": {
-    "type": "place",
-    "kind": "solar",
-    "tx": 20,
-    "ty": 23
-   }
-  },
-  {
-   "tick": 0,
-   "order": {
-    "type": "place",
-    "kind": "pad",
-    "tx": 26,
-    "ty": 24
-   }
-  },
-  {
-   "tick": 0,
-   "order": {
-    "type": "place",
-    "kind": "battery",
-    "tx": 20,
-    "ty": 24
-   }
-  },
-  {
-   "tick": 300,
-   "order": {
-    "type": "place",
-    "kind": "waterplant",
-    "tx": 28,
-    "ty": 26
-   }
-  },
-  {
-   "tick": 300,
-   "order": {
-    "type": "place",
-    "kind": "electrolyzer",
-    "tx": 26,
-    "ty": 26
-   }
-  },
-  {
-   "tick": 300,
-   "order": {
-    "type": "place",
-    "kind": "smelter",
-    "tx": 28,
-    "ty": 22
-   }
-  },
-  {
-   "tick": 300,
-   "order": {
-    "type": "place",
-    "kind": "printer",
-    "tx": 26,
-    "ty": 22
-   }
-  },
-  {
-   "tick": 471,
-   "order": {
-    "type": "priority",
-    "category": "scout",
-    "value": 1
-   }
-  },
-  {
-   "tick": 600,
-   "order": {
-    "type": "place",
-    "kind": "solar",
-    "tx": 21,
-    "ty": 25
-   }
-  },
-  {
-   "tick": 600,
-   "order": {
-    "type": "place",
-    "kind": "solar",
-    "tx": 20,
-    "ty": 25
-   }
-  },
-  {
-   "tick": 1500,
-   "order": {
-    "type": "place",
-    "kind": "habitat",
-    "tx": 24,
-    "ty": 26
-   }
-  },
-  {
-   "tick": 1720,
-   "order": {
-    "type": "place",
-    "kind": "turret",
-    "tx": 23,
-    "ty": 27
-   }
-  },
-  {
-   "tick": 2000,
-   "order": {
-    "type": "place",
-    "kind": "solar",
-    "tx": 21,
-    "ty": 26
-   }
-  },
-  {
-   "tick": 2000,
-   "order": {
-    "type": "place",
-    "kind": "solar",
-    "tx": 20,
-    "ty": 26
-   }
-  },
-  {
-   "tick": 3000,
-   "order": {
-    "type": "place",
-    "kind": "turret",
-    "tx": 22,
-    "ty": 27
-   }
-  },
-  {
-   "tick": 3200,
-   "order": {
-    "type": "place",
-    "kind": "lab",
-    "tx": 28,
-    "ty": 24
-   }
-  },
-  {
-   "tick": 3500,
-   "order": {
-    "type": "place",
-    "kind": "battery",
-    "tx": 21,
-    "ty": 22
-   }
-  },
-  {
-   "tick": 4000,
-   "order": {
-    "type": "place",
-    "kind": "turret",
-    "tx": 28,
-    "ty": 27
-   }
-  },
-  {
-   "tick": 4500,
-   "order": {
-    "type": "place",
-    "kind": "solar",
-    "tx": 21,
-    "ty": 27
-   }
-  },
-  {
-   "tick": 4500,
-   "order": {
-    "type": "place",
-    "kind": "solar",
-    "tx": 20,
-    "ty": 27
-   }
-  },
-  {
-   "tick": 4600,
-   "order": {
-    "type": "place",
-    "kind": "battery",
-    "tx": 22,
-    "ty": 22
+    "type": "auto",
+    "on": true
    }
   }
  ],
@@ -260,12 +21,12 @@
    "value": 4
   }
  ],
- "hash": "2e7d3a28",
+ "hash": "9e5c1b50",
  "savedHashes": [
-  "2550b843",
-  "7312b308",
-  "25b3aa72",
-  "d767d64e",
-  "451aaa46"
+  "989b97aa",
+  "6f178c5c",
+  "fa9732c3",
+  "d9c230d4",
+  "2591bf43"
  ]
 }

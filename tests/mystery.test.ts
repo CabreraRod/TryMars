@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { careful, roverPilot } from '../cli/strategies.ts';
+import { guided, roverPilot } from '../cli/strategies.ts';
 import { ANOMALIES, BUILDINGS, FIND_DIST, HELD_DIST, SEARCH_DELAY, STUDY_POINTS, STUDY_TICKS, TILE, VANISH_BY, VANISH_FROM } from '../engine/constants.ts';
 import { Game, nestCenter } from '../engine/game.ts';
 import { deriveAlerts } from '../web/alertRules.ts';
@@ -9,7 +9,7 @@ import { journal } from '../web/journal.ts';
 function play(g: Game, stop: (g: Game) => boolean, max = 10_000, each?: (g: Game) => void): Game {
   const pilot = roverPilot();
   while (g.inPrologue()) { for (const o of pilot(g)) g.order(o); g.step(); }
-  const c = careful(g);
+  const c = guided(g);
   while (g.state.tick < max && !g.state.outcome && !stop(g)) { for (const o of c(g)) g.order(o); g.step(); each?.(g); }
   return g;
 }

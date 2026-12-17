@@ -5,12 +5,16 @@
 // TILE and camera map pixels by PX.
 
 import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { BUILDABLE, BUILDINGS, DESCENT_TICKS, LAB_TICKS, MAP_H, MAP_SURVEY_RADIUS, MAP_W, NEST_TERRITORY, TICKS_PER_SOL, TILE, TOOL_IDS, TUNNEL_DIG, TURRET_RANGE, type BuildingKind, type Tool } from '../../engine/constants.ts';
 import { buildingCenter, inDustStorm, levelOf, nestCenter, sunFactor, timeOfDay, type Building, type Game, type Nest } from '../../engine/game.ts';
 import type { Fx } from '../fx.ts';
 import { LEVEL_COLORS, MAP_PX, PX, chasing, lineTiles, nearestIceDeposit, type View } from '../view.ts';
-import { Instance, MATERIALS, anomalyModel, buildingModel, dragModel, tubeModel, wrapModel, creatureModel, nestModel, robotModel, roverModel, ruinModel, shipModel, specimenModel, tunnelModel, type Model } from './models.ts';
+import { Instance, MATERIALS, anomalyModel, buildingModel, dragModel, flagModel, tubeModel, wrapModel, creatureModel, nestModel, robotModel, roverModel, ruinModel, shipModel, specimenModel, tunnelModel, type Model } from './models.ts';
 import { Landing } from './landing.ts';
 import { Terrain } from './terrain.ts';
 
@@ -19,6 +23,9 @@ const DEG = Math.PI / 180;
 /** Debris pieces drawn at once. */
 const MAX_DEBRIS = 160;
 const DUST_COUNT = 700;
+/** Wheel marks the ground remembers, and grains in a dust devil. */
+const TRACKS = 700;
+const DEVIL = 150;
 /** Milliseconds between frames at low quality, so a software renderer leaves the CPU to the game. */
 const LOW_FRAME_MS = 200;
 
@@ -66,6 +73,16 @@ export class Scene3D {
   private drags = new Map<string, Instance>();
   private tubes = new Map<string, Instance>();
   private lifeMat: THREE.MeshBasicMaterial;
+  /** Signs of ice and iron on the ground, and the flag left once a core was taken. */
+  private signs = new Map<number, { patch: THREE.Mesh; flag: Instance | null }>();
+  private frostMat: THREE.MeshBasicMaterial;
+  private rustMat: THREE.MeshBasicMaterial;
+  private tracks: THREE.InstancedMesh;
+  private trackNo = 0;
+  private lastTrack = { x: -99, z: 0 };
+  private devil: THREE.Points;
+  /** Bloom, on machines with a GPU: light sources glow, painted surfaces do not. */
+  private composer: EffectComposer | null = null;
   private armed = new Map<number, THREE.Mesh>();
   private armedGeo = new THREE.RingGeometry(0.38, 0.43, 32).rotateX(-Math.PI / 2).translate(0, 0.08, 0);
   private armedMat = new THREE.MeshBasicMaterial({ color: '#ff5a5a', toneMapped: false });
@@ -153,6 +170,26 @@ export class Scene3D {
 
     this.lifeMat = new THREE.MeshBasicMaterial({ map: soft, color: '#1fd8c4', transparent: true, opacity: 0.4, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
 
+    this.frostMat = new THREE.MeshBasicMaterial({ map: soft, color: '#e6f4ff', transparent: true, opacity: 0.75, depthWrite: false });
+    this.rustMat = new THREE.MeshBasicMaterial({ map: soft, color: '#3a120a', transparent: true, opacity: 0.8, depthWrite: false });
+    this.tracks = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.09, 0.2).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#4a2114', transparent: true, opacity: 0.2, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), TRACKS);
+    this.tracks.count = 0;
+    this.tracks.frustumCulled = false;
+    const grains = new THREE.BufferGeometry();
+    grains.setAttribute('position', new THREE.BufferAttribute(new Float32Array(DEVIL * 3), 3));
+    this.devil = new THREE.Points(grains, new THREE.PointsMaterial({ map: soft, color: '#e8b08a', size: 0.7, transparent: true, opacity: 0.2, depthWrite: false }));
+    this.devil.frustumCulled = false;
+    this.devil.visible = false;
+    this.scene.add(this.tracks, this.devil);
+    if (!this.low) {
+      const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
+      this.composer = new EffectComposer(this.renderer, target);
+      this.composer.addPass(new RenderPass(this.scene, this.camera));
+      this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(256, 256), 0.42, 0.55, 1.15));
+      this.composer.addPass(new OutputPass());
+      MATERIALS.glow.color.setScalar(2.3); // bright enough for the bloom to pick up, and only these are
+    }
+
     this.debris = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: '#4a403b', roughness: 1 }), MAX_DEBRIS);
     this.debris.count = 0;
     this.debris.frustumCulled = false;
@@ -175,6 +212,8 @@ export class Scene3D {
     if (size.x !== w || size.y !== h || this.renderer.getPixelRatio() !== this.ratio) {
       this.renderer.setPixelRatio(this.ratio);
       this.renderer.setSize(w, h, false);
+      this.composer?.setPixelRatio(this.ratio);
+      this.composer?.setSize(w, h);
     }
     this.camera.aspect = w / h;
     const rover = this.rover.get(0);
@@ -337,6 +376,9 @@ export class Scene3D {
     this.things.clear();
     for (const m of [this.buildings, this.robots, this.rover, this.aliens, this.drops, this.nests, this.mouths, this.crates, this.armed, this.marks, this.wraps, this.drags, this.tubes]) m.clear();
     for (const a of this.anomalies.values()) a.halo.geometry.dispose();
+    for (const s of this.signs.values()) s.patch.geometry.dispose();
+    this.signs.clear();
+    this.tracks.count = this.trackNo = 0;
     this.anomalies.clear();
     this.beams = [];
     this.ghost = null;
@@ -695,6 +737,74 @@ export class Scene3D {
     }
   }
 
+  private syncSigns(g: Game): void {
+    for (const p of g.state.prospects) {
+      if (!p.seen) continue;
+      let e = this.signs.get(p.id);
+      const x = p.tx + 0.5;
+      const z = p.ty + 0.5;
+      if (!e) {
+        e = { patch: this.decal(x, z, 2.6, p.sign === 'frost' ? this.frostMat : this.rustMat), flag: null };
+        this.things.add(e.patch);
+        this.signs.set(p.id, e);
+      }
+      // Proved ground is drawn by the terrain; a place with nothing in it fades to its flag.
+      e.patch.visible = p.status !== 'done';
+      const taken = p.status !== 'new';
+      if (taken && !e.flag) {
+        e.flag = this.instance(flagModel(p.sign === 'frost'));
+        e.flag.root.position.set(x, this.height(x, z), z);
+        e.flag.root.rotation.y = p.id;
+      } else if (!taken && e.flag) { this.things.remove(e.flag.root); e.flag = null; }
+    }
+  }
+
+  /** Two lines of marks behind the rover, the oldest ones wiped first. */
+  private layTracks(): void {
+    const v = this.rover.get(0);
+    if (!v || this.mode === 'intro') return;
+    const dx = v.x - this.lastTrack.x;
+    const dz = v.z - this.lastTrack.z;
+    if (dx * dx + dz * dz < 0.04) return;
+    const far = dx * dx + dz * dz > 4;
+    this.lastTrack = { x: v.x, z: v.z };
+    if (far) return;
+    const m = new THREE.Matrix4();
+    for (const s of [-1, 1]) {
+      const x = v.x + Math.cos(v.yaw) * 0.33 * s;
+      const z = v.z - Math.sin(v.yaw) * 0.33 * s;
+      const h = (a: number, b: number) => this.height(x + a, z + b);
+      // Lies on the slope: its normal from the heights around it.
+      const n = new THREE.Vector3(h(-0.1, 0) - h(0.1, 0), 0.2, h(0, -0.1) - h(0, 0.1)).normalize();
+      const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), n).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), v.yaw));
+      this.tracks.setMatrixAt(this.trackNo, m.compose(new THREE.Vector3(x, h(0, 0) + 0.025, z), q, new THREE.Vector3(1, 1, 1)));
+      this.trackNo = (this.trackNo + 1) % TRACKS;
+      this.tracks.count = Math.min(TRACKS, Math.max(this.tracks.count, this.trackNo || TRACKS));
+    }
+    this.tracks.instanceMatrix.needsUpdate = true;
+  }
+
+  /** A dust devil that wanders across the plain by day, when there is no storm. */
+  private spinDevil(now: number): void {
+    const t = now / 1000;
+    const turn = Math.floor(t / 70);
+    const u = (t % 70) / 45; // seen for 45 seconds, gone for 25
+    this.devil.visible = !this.low && u < 1 && this.mood.dark < 0.3 && this.mood.storm < 0.1 && this.mode !== 'intro';
+    if (!this.devil.visible) return;
+    const x = 6 + ((turn * 17) % 36) + u * 10 + Math.sin(t * 0.7) * 1.2;
+    const z = 6 + ((turn * 23) % 32) + Math.cos(t * 0.5) * 1.5;
+    const p = this.devil.geometry.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < DEVIL; i++) {
+      const h = ((i / DEVIL) * 6 + t * (0.5 + (i % 5) * 0.12)) % 6;
+      const r = 0.14 + h * 0.13 + (i % 3) * 0.05;
+      const a = t * (6 - h * 0.5) + i * 2.4;
+      p.setXYZ(i, Math.cos(a) * r + Math.sin(t + h * 0.6) * h * 0.08, h, Math.sin(a) * r);
+    }
+    p.needsUpdate = true;
+    this.devil.position.set(x, this.height(x, z), z);
+    (this.devil.material as THREE.PointsMaterial).opacity = 0.2 * Math.min(1, u * 8, (1 - u) * 8);
+  }
+
   /** Pressure tubes and conduits between buildings that stand side by side. */
   private syncTubes(g: Game): void {
     const live = new Set<string>();
@@ -946,12 +1056,16 @@ export class Scene3D {
     this.syncMouths(g, now);
     this.syncEvidence(g, now);
     this.syncTubes(g);
+    this.syncSigns(g);
+    this.layTracks();
+    this.spinDevil(now);
     this.syncGuides(g, view, now);
     this.syncDebris(fx);
     this.light(g.state.tick, view, dt, now);
     // Shadows are half the cost of a frame and nothing here moves fast: redraw them every other frame.
     this.renderer.shadowMap.needsUpdate = this.frameNo % 2 === 0 || this.frameNo < 4;
-    this.renderer.render(this.scene, this.camera);
+    if (this.composer) this.composer.render();
+    else this.renderer.render(this.scene, this.camera);
     return true;
   }
 

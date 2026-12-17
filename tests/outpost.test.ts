@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { carefulOutposts, runStrategy } from '../cli/strategies.ts';
+import { guidedOutposts, runStrategy } from '../cli/strategies.ts';
 import { BUILDINGS, OUTPOST_DIG_TICKS, OUTPOST_LOW, OUTPOST_MIN_DIST, OUTPOST_SPACING, OUTPOST_STORAGE_J, OUTPOST_STORE_KG, OUTPOST_UPKEEP, ORE_PILE_KG, RECOVER_PARTS, STONE_PILE_KG, TILE } from '../engine/constants.ts';
 import { Game, bAcc, rAcc, type Alien, type Building } from '../engine/game.ts';
 import { deriveAlerts } from '../web/alertRules.ts';
@@ -12,6 +12,9 @@ function camp(opts: { haul?: number } = {}): Game {
   const g = new Game(1);
   g.state.act = 2;
   g.state.explored.fill(1);
+  g.state.iceFound = g.world.iceClusters.map((_, i) => i);
+  g.state.oreFound = g.world.veins.map((_, i) => i);
+  for (const p of g.state.prospects) p.status = 'done';
   for (const n of g.state.nests) n.hp = 0;
   for (const c of ['scout', 'mine', 'build', 'repair'] as const) g.order({ type: 'priority', category: c, value: 0 });
   g.order({ type: 'priority', category: 'haul', value: opts.haul ?? 0 });
@@ -159,7 +162,7 @@ describe('mining', () => {
 describe('a whole campaign with outposts', () => {
   it('keeps the ledger closed and replays exactly', () => {
     const g = new Game(5);
-    runStrategy(g, carefulOutposts, 19_000, (x) => { if (x.state.tick % 250 === 0) expect(x.ledger.audit()).toEqual([]); });
+    runStrategy(g, guidedOutposts, 19_000, (x) => { if (x.state.tick % 250 === 0) expect(x.ledger.audit()).toEqual([]); });
     expect(g.state.stats.outpostKg).toBeGreaterThan(0);
     expect(Game.replay(5, g.orderLog, g.state.tick).hashState()).toBe(g.hashState());
   }, 60_000);

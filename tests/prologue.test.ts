@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { playScripted } from '../cli/plan.ts';
-import { careful, roverPilot, runStrategy } from '../cli/strategies.ts';
+import { guided, roverPilot, runStrategy } from '../cli/strategies.ts';
 import { DEPOSIT_PCT, KIT_PARTS, KIT_ROBOTS, MAX_TOOLS, MINE_KG, MINE_TICKS, PROLOGUE_TICKS, ROBOT_SPEED, SERVO_SPEED, SITE_MOUNTAIN_DIST, SITE_NEST_DIST, STONE_PCT, TILE, TOOLS, TOOL_IDS } from '../engine/constants.ts';
 import { Game, robotSpeed } from '../engine/game.ts';
 import { currentObjective, operations } from '../engine/objectives.ts';
@@ -181,7 +181,7 @@ describe('landing', () => {
 
   it('a scripted player can win Act 1 from a chosen site, with the ledger closed throughout', () => {
     const g = start(3);
-    runStrategy(g, careful, 11_000, (x) => { if (x.state.tick % 250 === 0) expect(x.ledger.audit()).toEqual([]); });
+    runStrategy(g, guided, 11_000, (x) => { if (x.state.tick % 250 === 0) expect(x.ledger.audit()).toEqual([]); });
     expect(g.state.act).toBe(2);
   }, 30_000);
 });

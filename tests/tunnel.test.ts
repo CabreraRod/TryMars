@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { careful, runStrategy } from '../cli/strategies.ts';
+import { guided, runStrategy } from '../cli/strategies.ts';
 import { BUILDINGS, CREW2_TICK, FILL_STONE_KG, HOSTILITY_MAX, TILE, TUNNEL_DIG, TUNNEL_EVERY, TUNNEL_FIRST, TUNNEL_JITTER, TUNNEL_MAX, TUNNEL_MAX_DIST, TUNNEL_MIN_DIST, TUNNEL_SETTLE } from '../engine/constants.ts';
 import { Game, bAcc, rAcc, type Mouth } from '../engine/game.ts';
 import { deriveAlerts } from '../web/alertRules.ts';
@@ -31,7 +31,7 @@ const until = (g: Game, t: number) => { while (g.state.tick < t) tick(g); };
 describe('alien tunnels', () => {
   it('are never dug in Act 1, nor by calm burrows', () => {
     const g = new Game(3);
-    runStrategy(g, careful, 10_000, (x) => expect(x.state.mouths).toEqual([]));
+    runStrategy(g, guided, 10_000, (x) => expect(x.state.mouths).toEqual([]));
     const calm = war();
     for (let i = 0; i < TUNNEL_FIRST + TUNNEL_JITTER + TUNNEL_EVERY; i++) {
       for (const n of calm.state.nests) { n.hostility = 0; n.nextRaid = 1e9; n.nextObserver = 1e9; }
@@ -126,7 +126,7 @@ describe('alien tunnels', () => {
 
   it('a whole campaign with tunnels replays exactly, with the ledger closed', () => {
     const g = new Game(5);
-    runStrategy(g, careful, 19_500, (x) => { if (x.state.tick % 250 === 0) expect(x.ledger.audit()).toEqual([]); });
+    runStrategy(g, guided, 19_500, (x) => { if (x.state.tick % 250 === 0) expect(x.ledger.audit()).toEqual([]); });
     expect(g.state.stats.tunnelsOpened).toBeGreaterThan(0);
     expect(Game.replay(5, g.orderLog, g.state.tick).hashState()).toBe(g.hashState());
   }, 60_000);

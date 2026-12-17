@@ -174,8 +174,8 @@ export class Minimap {
       for (let tx = 0; tx < MAP_W; tx++) {
         const i = ty * MAP_W + tx;
         if (!g.state.explored[i]) c.fillStyle = '#0d0908';
-        else if (g.world.ice[i]) c.fillStyle = '#b4d7e4';
-        else if (g.world.minerals[i]) c.fillStyle = '#e0a43a';
+        else if (g.iceKnown(tx, ty)) c.fillStyle = '#b4d7e4';
+        else if (g.oreKnown(tx, ty)) c.fillStyle = '#e0a43a';
         else if (g.world.ground[i] === MOUNTAIN) c.fillStyle = (tx + ty) % 2 ? '#4a2a22' : '#59352a';
         else c.fillStyle = g.world.shade[i] % 2 ? '#9c4a2c' : '#a4512f';
         c.fillRect(tx * T, ty * T, T, T);
@@ -234,6 +234,20 @@ export class Minimap {
       c.lineWidth = 1.5;
       c.beginPath();
       c.arc(k(r.x), k(r.y), 3.2, 0, Math.PI * 2);
+      c.fill();
+      c.stroke();
+    }
+    // Signs still to be settled: small diamonds, pale for frost and dark for rust.
+    for (const p of g.state.prospects) {
+      if (!p.seen || p.status === 'done') continue;
+      const x = (p.tx + 0.5) * T;
+      const y = (p.ty + 0.5) * T;
+      c.beginPath();
+      c.moveTo(x, y - 5); c.lineTo(x + 5, y); c.lineTo(x, y + 5); c.lineTo(x - 5, y);
+      c.closePath();
+      c.fillStyle = p.sign === 'frost' ? '#d8f0ff' : '#5a1f10';
+      c.strokeStyle = '#fff';
+      c.lineWidth = 1.5;
       c.fill();
       c.stroke();
     }

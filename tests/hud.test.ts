@@ -3,7 +3,7 @@
 // tests poke state fields directly to set up a situation (test-side only).
 
 import { describe, expect, it } from 'vitest';
-import { careful, runStrategy } from '../cli/strategies.ts';
+import { guided, runStrategy } from '../cli/strategies.ts';
 import { CREW_LANDING_TICK, DUST_START, MAP_H, MAP_W, RAID_WARNING, TICKS_PER_SOL, TILE } from '../engine/constants.ts';
 import { Game, nestCenter, type Alien } from '../engine/game.ts';
 import { AlertMemory, DUST_FORECAST, deriveAlerts, projectStock, sortAlerts, type Alert } from '../web/alertRules.ts';
@@ -145,7 +145,7 @@ describe('alert derivation', () => {
   it('a careful colony that stocks its habitat in time is not reported behind schedule at the end', () => {
     const g = new Game(1);
     const mem = new AlertMemory();
-    runStrategy(g, careful, CREW_LANDING_TICK - 50, (q) => { if (q.state.tick % 10 === 0) mem.observe(q); });
+    runStrategy(g, guided, CREW_LANDING_TICK - 50, (q) => { if (q.state.tick % 10 === 0) mem.observe(q); });
     mem.observe(g);
     const hab = g.habitatStatus();
     expect(hab.built).toBe(true);

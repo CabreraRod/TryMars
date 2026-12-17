@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { playScripted } from '../cli/plan.ts';
+import { careful, runStrategy } from '../cli/strategies.ts';
 import { TICKS_PER_SOL } from '../engine/constants.ts';
 import { Game } from '../engine/game.ts';
 import {
@@ -25,7 +26,7 @@ const MATCH_END = 12_000;
 /** Plays the scripted match of `seed` to tick `t` and saves it (through text, like a real save). */
 function savedAt(seed: number, t: number): { g: Game; save: SaveFile } {
   const g = new Game(seed);
-  playScripted(g, t);
+  runStrategy(g, careful, t); // a player who places everything by hand: a long order log
   const save = parseSave(serializeSave(saveGame(g)));
   return { g, save };
 }

@@ -32,7 +32,7 @@ export const HABITAT_CAPACITY = 4;
 /** Food the first crew brings, delivered to the habitat at the landing (kg). */
 export const CREW_FOOD_KG = 120;
 /** Parts unpacked from the crew ship's cargo hold when Act 2 begins. */
-export const ACT2_PARTS = 80;
+export const ACT2_PARTS = 40;
 /** The second ship lands at the start of this sol. */
 export const CREW2_SOL = 20;
 export const CREW2_TICK = CREW2_SOL * TICKS_PER_SOL;
@@ -100,14 +100,16 @@ export function joulesPerTick(watts: number): number {
 
 export const MJ = 1_000_000;
 
-export type Material = 'ice' | 'water' | 'o2' | 'h2' | 'regolith' | 'ore' | 'metal' | 'parts' | 'module' | 'specimen' | 'co2' | 'ch4' | 'food' | 'J';
-export const MATERIALS: Material[] = ['ice', 'water', 'o2', 'h2', 'regolith', 'ore', 'metal', 'parts', 'module', 'specimen', 'co2', 'ch4', 'food', 'J'];
+export type Material = 'ice' | 'water' | 'o2' | 'h2' | 'regolith' | 'ore' | 'metal' | 'parts' | 'module' | 'specimen' | 'core' | 'co2' | 'ch4' | 'food' | 'J';
+export const MATERIALS: Material[] = ['ice', 'water', 'o2', 'h2', 'regolith', 'ore', 'metal', 'parts', 'module', 'specimen', 'core', 'co2', 'ch4', 'food', 'J'];
 /** Mass of one unit of each material, kg. Energy has no mass. */
 export const KG_PER_UNIT: Record<Material, number> = {
   ice: 1,
   water: 1,
   o2: 1,
   h2: 1,
+  /** A drill core from a prospect, on its way to be analysed. */
+  core: 1,
   /** Loose ground, sintered in place into foundations and shielding. Shown as "Stone". */
   regolith: 1,
   /** Iron oxide (Fe2O3), from the veins at the foot of the mountain. */
@@ -422,13 +424,13 @@ export interface WaveSpec {
   arrival: boolean;
 }
 export const WAVES: WaveSpec[] = [
-  { tick: 10200, count: 21, hp: 100, dmg: 3, arrival: true },
-  { tick: 10600, count: 17, hp: 120, dmg: 4, arrival: true },
+  { tick: 10200, count: 32, hp: 100, dmg: 3, arrival: true },
+  { tick: 10600, count: 27, hp: 120, dmg: 4, arrival: true },
 ];
 /** The second arrival's assault (Act 2), after the second ship lands at CREW2_TICK. Same scaling as WAVES. */
 export const WAVES2: WaveSpec[] = [
-  { tick: CREW2_TICK + 200, count: 13, hp: 120, dmg: 4, arrival: true },
-  { tick: CREW2_TICK + 600, count: 11, hp: 140, dmg: 5, arrival: true },
+  { tick: CREW2_TICK + 200, count: 36, hp: 120, dmg: 4, arrival: true },
+  { tick: CREW2_TICK + 600, count: 32, hp: 140, dmg: 5, arrival: true },
 ];
 /** Every scripted assault wave in tick order; state.waveIndex counts through it. */
 export const ALL_WAVES: WaveSpec[] = [...WAVES, ...WAVES2];
@@ -449,6 +451,35 @@ export const RECOVER_HP = 40;
 export const DRAG_PCT = 60;
 /** Unarmed robots leave a fallen one alone while hostile creatures are this close to it, tiles. */
 export const RECOVER_DANGER = 5;
+
+// ---------- prospecting ----------
+// Ice and iron do not show from the surface. Exploring only finds signs of
+// them; a drill core, taken to the lander and analysed, tells which are real.
+
+/** Signs with nothing under them, per map and kind (the map has 3 ice deposits and up to 5 veins). */
+export const DECOYS = 3;
+/** Distance band of the false signs from the map's centre, tiles, and how far apart any two signs are. */
+export const DECOY_MIN = 6;
+export const DECOY_MAX = 17;
+export const SIGN_SPACING = 4;
+/** The rover drills from this close (centi-tiles); a core takes this many ticks, for a robot too. */
+export const CORE_REACH = 130;
+export const CORE_TICKS = 30;
+/** Cores the rover can carry. */
+export const ROVER_CORES = 3;
+/** The rover hands its cores over from this close to the lander's centre, centi-tiles. */
+export const ROVER_UNLOAD = 320;
+/** Analysis of one core on the lander's bench, ticks; with a research lab it takes half. */
+export const ASSAY_TICKS = 80;
+export const ASSAY_W = 500;
+/** With the robots in charge, an idle rover looks for something to do after this long. */
+export const ROVER_IDLE = 150;
+
+// ---------- the colony plans itself ----------
+
+export const PLAN_EVERY = 20;
+/** A building the player cancels is not proposed again for this long. */
+export const VETO_TICKS = 1500;
 
 // ---------- the first act's mystery ----------
 // Until the crew lands nothing attacks. The burrows answer the colony's

@@ -8,6 +8,11 @@
     <link rel="stylesheet" href="/web/style.css" />
   </head>
   <body>
+    <header id="topbar">
+      <div id="topinfo"></div>
+      <div id="stocks" aria-label="Stocks"></div>
+      <div id="topspeed" class="speed"></div>
+    </header>
     <main>
       <div id="mapwrap">
         <div id="board">
@@ -27,12 +32,22 @@
         <div id="overlay" hidden></div>
       </div>
       <aside id="side">
-        <section id="objectives"></section>
-        <section id="build"></section>
-        <section id="selection"></section>
-        <section id="colony"><div id="colony-power"></div><div id="colony-jobs"></div><div id="colony-stocks"></div></section>
-        <section id="journal" hidden></section>
-        <section id="log"></section>
+        <section id="selection" hidden></section>
+        <nav id="tabs" role="tablist" aria-label="Panels"></nav>
+        <div id="tab-plan" class="tab" role="tabpanel" aria-labelledby="tabbtn-plan">
+          <section id="landing" hidden></section>
+          <section id="auto" hidden></section>
+          <section id="signs" hidden></section>
+          <section id="objectives"></section>
+        </div>
+        <div id="tab-build" class="tab" role="tabpanel" aria-labelledby="tabbtn-build" hidden><section id="build"></section></div>
+        <div id="tab-colony" class="tab" role="tabpanel" aria-labelledby="tabbtn-colony" hidden>
+          <section id="colony"><div id="colony-power"></div><div id="colony-jobs"></div><div id="colony-stocks"></div></section>
+        </div>
+        <div id="tab-log" class="tab" role="tabpanel" aria-labelledby="tabbtn-log" hidden>
+          <section id="journal" hidden></section>
+          <section id="log"></section>
+        </div>
       </aside>
     </main>
     <section id="title" aria-labelledby="title-name" hidden>
@@ -52,9 +67,7 @@
       <p id="title-novoice" hidden></p>
     </section>
     <button id="skiplanding" data-act="straight" hidden>Skip <kbd>Esc</kbd></button>
-    <header id="topbar">
-      <div id="topinfo"></div>
-      <div id="topspeed" class="speed"></div>
+    <footer id="botbar">
       <div id="topctl">
         <span class="savebar">
           <button data-act="save" title="Quick save (Ctrl+S)">Save</button>
@@ -80,7 +93,7 @@
           </select>
         </label>
       </div>
-    </header>
+    </footer>
     <script type="module" src="/web/main.ts"></script>
   </body>
 </html>

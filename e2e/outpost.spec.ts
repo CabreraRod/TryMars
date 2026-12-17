@@ -8,7 +8,7 @@ test('an outpost shows its supplies, and an alert once it is cut off', async ({ 
   const tile = await page.evaluate(() => {
     const g = window.game();
     g.state.act = 2;
-    g.state.explored.fill(1);
+    g.state.explored.fill(1); g.state.iceFound = g.world.iceClusters.map((_, n) => n);
     const t = g.world.iceTiles.find((x) => g.canPlace('outpost', x.tx, x.ty) === null)!;
     g.order({ type: 'priority', category: 'haul', value: 0 });
     g.order({ type: 'place', kind: 'outpost', tx: t.tx, ty: t.ty });

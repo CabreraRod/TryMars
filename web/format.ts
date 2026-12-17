@@ -5,8 +5,8 @@ import type { Game, Robot, Task } from '../engine/game.ts';
 
 export const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
-export const MATERIAL_NAMES: Record<Material, string> = { ice: 'Ice', water: 'Water', o2: 'Oxygen', h2: 'Hydrogen', regolith: 'Stone', ore: 'Iron ore', metal: 'Metal', parts: 'Parts', module: 'Weapon modules', specimen: 'Specimens', co2: 'CO2', ch4: 'Methane', food: 'Food', J: 'Energy' };
-export const unit = (m: Material) => (m === 'parts' || m === 'module' || m === 'specimen' ? '' : ' kg');
+export const MATERIAL_NAMES: Record<Material, string> = { ice: 'Ice', water: 'Water', o2: 'Oxygen', h2: 'Hydrogen', regolith: 'Stone', ore: 'Iron ore', metal: 'Metal', parts: 'Parts', module: 'Weapon modules', specimen: 'Specimens', core: 'Drill cores', co2: 'CO2', ch4: 'Methane', food: 'Food', J: 'Energy' };
+export const unit = (m: Material) => (m === 'parts' || m === 'module' || m === 'specimen' || m === 'core' ? '' : ' kg');
 
 export function taskText(g: Game, r: Robot): string {
   if (r.held) return 'Wrapped in filaments, waiting to be cut free';
@@ -34,6 +34,7 @@ export function taskText(g: Game, r: Robot): string {
     case 'arm': return 'Fitting a weapon module';
     case 'fit': return `Getting ${TOOLS[t.tool].name.toLowerCase()} fitted`;
     case 'scout': return 'Scouting unexplored ground';
+    case 'sample': return t.phase === 'go' ? 'Drilling a soil sample' : 'Taking a soil sample to the lander';
     case 'study': return 'Studying an anomaly';
     case 'search': return g.state.missing ? `Following the trail of robot #${g.state.missing.robot.id}` : 'Searching';
     case 'return': return 'Returning cargo to the lander';

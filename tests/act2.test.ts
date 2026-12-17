@@ -4,7 +4,7 @@
 // directly (test-side only); the engine itself is only driven by orders.
 
 import { beforeAll, describe, expect, it } from 'vitest';
-import { careful, runStrategy } from '../cli/strategies.ts';
+import { guided, runStrategy } from '../cli/strategies.ts';
 import {
   ACT2_PARTS,
   ALL_WAVES,
@@ -109,7 +109,7 @@ describe('continuation: Act 1 completes, Act 2 begins', () => {
   let raidsAtAct2 = 0;
   let raidsAtShip2 = 0;
   const audits: string[] = [];
-  beforeAll(() => runStrategy(g, careful, 24_000, (gg) => {
+  beforeAll(() => runStrategy(g, guided, 24_000, (gg) => {
     if (gg.state.tick % 50 === 0) {
       const p = gg.ledger.audit();
       if (p.length) audits.push(`tick ${gg.state.tick}: ${p.join('; ')}`);
@@ -518,7 +518,7 @@ describe('operations in Act 2', () => {
 describe('determinism across the Act 1 -> Act 2 transition', () => {
   it('replays a whole campaign to identical per-sol hashes', () => {
     const a = new Game(WIN_SEED);
-    runStrategy(a, careful, 24_000);
+    runStrategy(a, guided, 24_000);
     expect(a.state.act).toBe(2);
     expect(a.state.hashes.length).toBeGreaterThanOrEqual(20);
     const r = Game.replay(WIN_SEED, a.orderLog, a.state.tick);
@@ -529,17 +529,17 @@ describe('determinism across the Act 1 -> Act 2 transition', () => {
 
   it('a save made just before Act 2 and one made in Act 2 load and play on identically', () => {
     const ref = new Game(WIN_SEED);
-    runStrategy(ref, careful, 24_000);
+    runStrategy(ref, guided, 24_000);
     const t2 = ref.state.act2Tick;
     for (const at of [t2 - 30, t2 + 1, t2 + 1500]) {
       const g = new Game(WIN_SEED);
-      runStrategy(g, careful, at);
+      runStrategy(g, guided, at);
       const save = parseSave(serializeSave(saveGame(g)));
       const loaded = loadGame(save);
       expect(loaded.hashState()).toBe(g.hashState());
       // Both continue with a fresh controller from the same state, so they must stay identical.
-      runStrategy(g, careful, 24_000);
-      runStrategy(loaded, careful, 24_000);
+      runStrategy(g, guided, 24_000);
+      runStrategy(loaded, guided, 24_000);
       expect(loaded.state.act).toBe(2);
       expect(loaded.state.hashes).toEqual(g.state.hashes);
       expect(loaded.state.outcome).toBe(g.state.outcome);

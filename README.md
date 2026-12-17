@@ -25,7 +25,7 @@ there is instead is evidence, gathered in the "What we know" panel:
 - Three anomalies lie on every map: a radio pulse under the ground, a ring of stones, and filaments
   that glow. Drive the rover up to one, or let an idle robot study it, for 15 research points.
 - The more you build and dig near a burrow, the more it is disturbed ("Unexplained activity" in the
-  bottom bar), and then a factory stops on its own for a while. Keep away and it calms down.
+  top bar), and then a factory stops on its own for a while. Keep away and it calms down.
 - Around sol 3 to 5 a robot working far from the lander stops answering. It leaves marks on the
   ground. Follow them with the rover, or wait: after 0.6 sol the other robots go looking too. Once
   found, another robot cuts it free and carries it home (2 parts to mend it, 25 research points).
@@ -102,7 +102,16 @@ Open http://localhost:5173. Add `?seed=123` to replay a map.
   from any burrow. "Let the computer choose" takes the best one surveyed, and after 2 sols the
   ship picks for itself. Sol 0 is the touchdown, so searching costs no colony time. "Skip the
   rover" (or `&rover=0`) starts with the ship already down in the middle of the map.
-- Robots are all alike until you buy them upgrades (select a robot; 5 parts each, two per
+- **The robots run the colony.** They choose what to build, where, and tell you why ("What the robots are
+  doing", in the Plan tab). You steer: pick what they favour (Balanced, Industry, Defence, Science), press
+  "No" on a site you do not want, or place buildings yourself in the Build tab. They are good engineers
+  but hardly think about defence, so turn them to Defence before a landing. They also buy upgrades,
+  research and arm themselves. "Take over the building" leaves every decision to you (`&auto=0` starts that way).
+- **Ice and iron have to be found.** Exploring only shows signs: frost, and dark patches. About half of them have nothing
+  underneath. A robot drills a core, carries it to the lander, and the analysis tells. They do it
+  on their own; click a sign, or "Sample" in the Plan tab, to choose which goes first. The rover drills any
+  sign it parks on, up to three cores, and can start before the ship lands. A research lab halves the analysis time.
+- Robots are all alike until they get upgrades (select a robot; 5 parts each, two per
   robot): construction arms, mining drill, cargo frame or servo legs. Each one shows on the
   robot. The rover stays as a scout car: select it and click where it should go.
 - `B` picks the earth berm: drag to draw a line and robots heap it up from the ground (time, no
@@ -120,7 +129,7 @@ Open http://localhost:5173. Add `?seed=123` to replay a map.
 - A robot at 0 integrity is down, not destroyed. Another one drags it to the lander (or a nearer
   outpost) and mends it with 2 parts; left for 0.8 sol it is lost. Unarmed robots wait until the creatures have gone.
 - Everything past the starting kit is made on Mars. Robots sinter **stone** (any loose ground) into
-  foundations and the habitat's radiation shield. **Iron ore** comes from the gold veins, mostly along
+  foundations and the habitat's radiation shield. **Iron ore** comes from veins a core has proved, mostly along
   the mountain's foot. The **smelter** (`E`) turns 80 kg of ore and 3 kg of hydrogen into 56 kg of
   metal and 27 kg of water, and the printer turns metal into parts. An electrolyzer makes the
   hydrogen from that same water, so a little ice starts the chain; the crew's 500 kg of water and
@@ -130,11 +139,11 @@ Open http://localhost:5173. Add `?seed=123` to replay a map.
 - When parts are short, sites are finished in the order you placed them.
 - `1`–`9` and `0` pick a building, click to place (Shift-click keeps placing), right-click or `Esc` cancels.
   Act 2 adds `C` `G` `R` `P` `K` (CO2 capture, greenhouse, Sabatier reactor, fuel depot, armory).
-- The top bar shows the act, the countdown to the next ship, and the colonists with their
-  health; the colony panel lists food, CO2 and the depots against the second ship's reserve.
+- The top bar shows the act, the countdown to the next ship, the colonists with their health, and the
+  stocks; the Colony tab lists food, CO2 and the depots against the second ship's reserve.
 - Click a robot or building to inspect it. Fit weapon modules on robots after the crew lands;
   an armed robot's panel has Attack (one button per known burrow) and Recall.
-- `0` places a research lab; the colony panel's Research section lists every upgrade with
+- `0` places a research lab; the Colony tab's Research section lists every upgrade with
   its cost and status.
 - Wheel zooms, drag or arrows/WASD pan, `Space` pauses, `+`/`-` change speed.
 - Alert cards over the top-left of the map list what needs attention (unpowered or damaged
@@ -152,7 +161,7 @@ Open http://localhost:5173. Add `?seed=123` to replay a map.
 
 ```
 npm test          # conservation, determinism and playthrough tests
-npm run sim -- 1 20   # headless scripted player on seeds 1–20 (prints act1 N/M and won N/M)
+npm run sim -- 1 20   # headless reference player on seeds 1–20 (prints act1 N/M and won N/M)
 npm run typecheck
 npm run e2e       # browser end-to-end tests (Playwright), see below
 ```

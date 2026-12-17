@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { careful, runStrategy } from '../cli/strategies.ts';
+import { guided, runStrategy } from '../cli/strategies.ts';
 import { MAP_H, MAP_W, TILE } from '../engine/constants.ts';
 import { Game } from '../engine/game.ts';
 import { Paths } from '../engine/path.ts';
@@ -48,7 +48,7 @@ describe('in a match', () => {
       const g = new Game(seed, { prologue: true });
       let steps = 0;
       let climbing = 0;
-      runStrategy(g, careful, 12_000, (x) => {
+      runStrategy(g, guided, 12_000, (x) => {
         for (const e of [...x.state.robots, ...x.state.aliens, ...(x.state.rover ? [x.state.rover] : [])]) {
           steps++;
           if (onMountain(x.world.ground, e.x, e.y)) climbing++;

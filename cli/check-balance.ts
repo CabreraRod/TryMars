@@ -1,4 +1,4 @@
-// Balance smoke test: runs the headless scripted player ('careful', the whole
+// Balance smoke test: runs the headless scripted player ('guided', the whole
 // campaign) over a seed range and fails if either act's count drops below its
 // floor. Catches tuning changes that make the game unwinnable for a competent
 // player.
@@ -14,7 +14,7 @@
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 
-/** Default floor for whole-campaign wins on seeds 1-20 (careful wins 14/20 at GAME_VERSION 0.4.0; 55% is the low end of the Act 2 target). */
+/** Default floor for whole-campaign wins on seeds 1-20 (55% is the low end of the campaign target). */
 export const ACT2_FLOOR = 11;
 
 const seed = Number(process.argv[2] ?? 1);

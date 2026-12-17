@@ -322,9 +322,20 @@ export class Terrain {
   }
 
   private rocks(low: boolean): THREE.InstancedMesh {
-    const count = low ? 250 : 1500;
-    const geo = new THREE.IcosahedronGeometry(1, 0);
-    const mat = new THREE.MeshLambertMaterial({ color: '#8a452d', flatShading: true });
+    const count = low ? 250 : 2600;
+    // A worn boulder: every corner pushed in or out by where it is, so shared corners stay together.
+    const geo = new THREE.IcosahedronGeometry(1, 1);
+    const gp = geo.getAttribute('position');
+    for (let i = 0; i < gp.count; i++) {
+      const [a, b, c] = [gp.getX(i), gp.getY(i), gp.getZ(i)].map((v) => Math.round(v * 100));
+      const k = 0.72 + hash(a, b * 7 + c, 5) * 0.42;
+      gp.setXYZ(i, gp.getX(i) * k, gp.getY(i) * k, gp.getZ(i) * k);
+    }
+    geo.computeVertexNormals();
+    const mat = new THREE.MeshLambertMaterial({ color: '#ffffff', flatShading: true });
+    // From dust-covered to bare dark basalt, close to the ground they lie on.
+    const pale = new THREE.Color('#9c5c3f');
+    const dark = new THREE.Color('#4a2a20');
     this.patch(mat, false);
     const mesh = new THREE.InstancedMesh(geo, mat, count);
     const m = new THREE.Matrix4();
@@ -337,10 +348,11 @@ export class Terrain {
       const z = inside ? hash(i, 2, s) * MAP_H : -25 + hash(i, 2, s) * (MAP_H + 30);
       const onMap = x > -1 && z > -1 && x < MAP_W + 1 && z < MAP_H + 1;
       // Small stones on the map, so they never look like an obstacle; boulders only outside.
-      const r = onMap ? 0.03 + hash(i, 3, s) ** 4 * 0.11 : 0.1 + hash(i, 3, s) ** 3 * 0.8;
+      const r = onMap ? 0.025 + hash(i, 3, s) ** 5 * 0.14 : 0.1 + hash(i, 3, s) ** 3 * 0.8;
       q.setFromEuler(e.set(hash(i, 4, s) * 6, hash(i, 5, s) * 6, hash(i, 6, s) * 6));
       m.compose(new THREE.Vector3(x, this.heights.at(x, z) + r * 0.2, z), q, new THREE.Vector3(r, r * 0.75, r * (0.8 + hash(i, 7, s) * 0.6)));
       mesh.setMatrixAt(i, m);
+      mesh.setColorAt(i, pale.clone().lerp(dark, hash(i, 8, s) ** 1.6));
     }
     mesh.castShadow = true;
     mesh.receiveShadow = true;
@@ -402,7 +414,7 @@ export class Terrain {
   updateMask(g: Game): void {
     let count = 0;
     for (const e of g.state.explored) count += e;
-    const key = `${g.state.seed}|${count}`;
+    const key = `${g.state.seed}|${count}|${g.state.iceFound.length}|${g.state.oreFound.length}`;
     if (key === this.maskKey) return;
     this.maskKey = key;
     const W = MAP_W * MASK_K;
@@ -434,8 +446,8 @@ export class Terrain {
       return a;
     };
     const ex = channel((i) => (g.state.explored[i] ? 255 : 0));
-    const ice = channel((i) => (g.state.explored[i] && g.world.ice[i] ? 255 : 0));
-    const min = channel((i) => (g.state.explored[i] && g.world.minerals[i] ? 255 : 0));
+    const ice = channel((i) => (g.iceKnown(i % MAP_W, Math.floor(i / MAP_W)) ? 255 : 0));
+    const min = channel((i) => (g.oreKnown(i % MAP_W, Math.floor(i / MAP_W)) ? 255 : 0));
     const data = this.mask.image.data as Uint8Array;
     for (let i = 0; i < W * H; i++) {
       data[i * 4] = ex[i];
@@ -448,7 +460,7 @@ export class Terrain {
     const q = new THREE.Quaternion();
     let n = 0;
     for (const t of this.world.mineralTiles) {
-      if (!g.isExplored(t.tx, t.ty)) continue;
+      if (!g.oreKnown(t.tx, t.ty)) continue;
       for (let k = 0; k < 3; k++) {
         const x = t.tx + 0.15 + hash(t.tx, t.ty, k + 5) * 0.7;
         const z = t.ty + 0.15 + hash(t.tx, t.ty, k + 25) * 0.7;
