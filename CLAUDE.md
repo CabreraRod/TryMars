@@ -67,7 +67,7 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
   (parts, buildTicks, hp, power W; optional solar W, storage J, chargeW, `recipe`,
   `outputCap`, `act` (first act it can be placed in, default 1), hotkey `key`, `help`),
   and to `BUILDABLE` if the player can place it. Hotkeys: digits are Act 1, Act 2 uses
-  lowercase letters (`c g r p k`), the berm is `b`, the outpost `o`, the smelter `e`; never `w a s d f m` (pan, focus, minimap). Recipes
+  lowercase letters (`c g r p k`), the berm is `b`, the outpost `o`, the smelter `e`; never `w a s d f m v` (pan and drive, focus, minimap, rover view). Recipes
   must balance by mass: write the chemistry and its integer scaling in a comment. Then
   handle any special behaviour in `engine/game.ts` (power demand in `dispatchPower`,
   production in `runFactories`, routing in `haulJobs`) and its model in `web/scene/models.ts`
@@ -96,6 +96,14 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
   Without it (tests, the balance check, `&rover=0`) the ship is already down at the map's centre.
   The colony's centre is `state.site` (`game.cx`, `game.cy`, `game.dir()`), never `LANDER_*`. Site
   rules are in `Game.siteReport` (`SITE_*`); a site report may only use what has been explored.
+- **Recommended sites**: `state.candidates` (`Game.pickCandidates`, `SITE_NAMES`, `SITE_SPREAD`): two good ones and a
+  trap, judged (`verdict`) only when the rover gets within `SITE_INSPECT_DIST`. The client must not show a verdict
+  before that.
+- **Mission Control**: every line is in `web/control/script.ts`, in English and Spanish, with a pure `when(game)`; it is said
+  once per match. A new mechanic the player has to notice gets a line there. `web/control/control.ts` queues and speaks them with the
+  browser's own voices (some of which run on the browser maker's servers) and always shows the subtitle.
+- **Title and landing**: `web/scene/landing.ts`; `view.intro` is its clock and the match does not step while it plays.
+  `&intro=0` skips both (tests). `view.chase` is the rover view; picking a spot on the map switches to the view from above.
 - **Relief**: `placeRelief` in `engine/world.ts` (mountain, craters, ore veins) has its own random
   stream. Nothing walks over the mountain: move entities with `Game.walk` (routes from
   `engine/path.ts`), never `moveToward` directly. The client draws what it says: a crater or a mountain on screen is one in the engine.
@@ -176,7 +184,7 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
 - Browser e2e tests live in `e2e/` (Playwright). Open the page with a fixed `?seed=N`, pause
   with the pause button, and advance time with `window.game().step()` in `page.evaluate`, never
   with sleeps. Read the camera/selection through the read-only `window.view()` hook, and get a
-  tile's page position from `window.tileOnPage(tx, ty)` (the camera is in perspective). Prefer
+  tile's page position from `window.tileOnPage(tx, ty)` (the camera is in perspective), and what the voice says from `window.control()`. Prefer
   ids and `data-act` selectors; avoid exact balance numbers. A new player-facing flow gets an
   e2e test. Fix accessibility violations; do not add entries to `KNOWN` in `e2e/a11y.spec.ts`
   (it holds the two issues found when the suite was added).

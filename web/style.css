@@ -272,3 +272,67 @@ body[data-stage='0'] #colony { display: none; }
   #side { width: 100%; background: var(--panel); }
   #alerts { width: 270px; }
 }
+
+/* ---------- Mission Control: the subtitles of the voice that guides the player ---------- */
+#control { position: absolute; z-index: 3; left: 50%; bottom: 74px; transform: translateX(-50%); width: min(620px, calc(100% - 400px)); min-width: 280px; display: flex; align-items: center; gap: 14px;
+  padding: 9px 12px 10px 16px; pointer-events: none; background: linear-gradient(90deg, rgba(8, 34, 62, 0.95), rgba(8, 34, 62, 0.86)); border-left: 3px solid var(--accent); }
+#control[hidden] { display: none; }
+#control > div { flex: 1; min-width: 0; }
+#control b { display: block; font: 600 14px var(--display); letter-spacing: 0.03em; color: var(--accent); }
+#control p { margin: 1px 0 0; font-size: 15px; line-height: 1.4; color: #fff; text-wrap: pretty; }
+#control button { pointer-events: auto; flex: none; }
+/* Three bars that move while the voice is speaking. */
+.mc-ico { flex: none; display: flex; align-items: center; gap: 3px; height: 26px; }
+.mc-ico i { width: 4px; height: 8px; background: var(--accent); }
+.mc-ico i:nth-child(2) { height: 16px; }
+#control.talking .mc-ico i { animation: mc-talk 0.5s ease-in-out infinite alternate; }
+#control.talking .mc-ico i:nth-child(2) { animation-duration: 0.37s; }
+#control.talking .mc-ico i:nth-child(3) { animation-duration: 0.61s; }
+@keyframes mc-talk { to { height: 26px; } }
+#notice { bottom: 170px; }
+
+/* ---------- title screen and landing: the scene fills the window ---------- */
+body.cinema #side, body.cinema #topbar, body.cinema #robots, body.cinema #goal, body.cinema #alerts, body.cinema #minimap, body.cinema #toast, body.cinema #tooltip { display: none; }
+body.cinema main { height: 100vh; }
+body.cinema canvas#map { pointer-events: none; }
+body.cinema #control { bottom: 7vh; width: min(680px, calc(100% - 32px)); }
+body.cinema #board::after { background: linear-gradient(transparent 60%, rgba(5, 14, 26, 0.65)); }
+#title { position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start; gap: 14px; padding: 0 0 8vh 7vw; pointer-events: none;
+  background: linear-gradient(90deg, rgba(5, 14, 26, 0.82), rgba(5, 14, 26, 0.35) 48%, transparent 72%); }
+#title[hidden] { display: none; }
+#title > * { pointer-events: auto; }
+#title h2 { margin: 0; font: 600 clamp(56px, 9vw, 124px)/0.9 var(--display); color: #fff; }
+#title p { margin: 0; max-width: 30em; font-size: 18px; line-height: 1.45; color: #f3e2d4; }
+.title-go, .title-voice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.title-go { margin-top: 10px; }
+.title-go button { font-size: 19px; padding: 9px 18px; }
+.title-go .primary { background: var(--accent); color: #1c1500; border-color: var(--accent); font-weight: 600; }
+.title-go .primary:hover:not(:disabled) { background: #ffe08a; }
+.title-voice span { font: 500 16px var(--display); color: #f3e2d4; margin-right: 4px; }
+#skiplanding { position: fixed; z-index: 10; right: 22px; top: 20px; font-size: 16px; padding: 6px 12px; background: var(--glass); }
+#skiplanding[hidden] { display: none; }
+
+/* Recommended landing sites, in the panel. */
+.site b { font: 600 16px var(--display); min-width: 58px; }
+.site .val { flex: 1; color: var(--muted); }
+.site.good .val { color: var(--good); }
+.site.uneven .val, .site.burrow .val, .site.far .val { color: var(--bad); }
+
+@media (max-width: 900px) {
+  #control { width: calc(100% - 16px); bottom: 8px; padding: 7px 9px; }
+  #control p { font-size: 13px; }
+  #notice { bottom: 150px; }
+  body.cinema { overflow: hidden; }
+  body.cinema #mapwrap { flex: 1; }
+  body.cinema #board { height: 100vh; }
+  #title { padding: 0 18px 5vh; background: linear-gradient(transparent 20%, rgba(5, 14, 26, 0.85) 60%); }
+  #title p { font-size: 16px; }
+}
+@media (prefers-reduced-motion: reduce) { #control.talking .mc-ico i { animation: none; } }
+body.cinema #control button { display: none; } /* one way to skip at a time */
+#title #title-novoice { font-size: 14px; }
+#title-novoice[hidden] { display: none; }
+@media (max-width: 900px) {
+  #control { z-index: 4; } /* over the minimap for as long as a message lasts */
+  #topctl { flex-wrap: wrap; }
+}

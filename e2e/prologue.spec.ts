@@ -1,11 +1,13 @@
 import { expect, test } from '@playwright/test';
 import { collectErrors, pause, view } from './helpers.ts';
 
-/** The normal start, rover included (openGame skips it). */
+/** The normal start, rover included (openGame skips it), past the title and the landing scene, seen from above. */
 async function openWithRover(page: import('@playwright/test').Page, seed: number) {
-  await page.goto(`/?seed=${seed}&quality=low`);
+  await page.goto(`/?seed=${seed}&quality=low&intro=0`);
   await page.waitForFunction(() => typeof window.game === 'function' && typeof window.view === 'function');
   await pause(page);
+  await page.keyboard.press('v');
+  expect((await view(page)).chase).toBe(false);
 }
 
 test('a click drives the rover; nothing can be built yet', async ({ page }) => {
@@ -63,4 +65,54 @@ test('the rover can be skipped', async ({ page }) => {
   await page.locator('button[data-act="skiprover"]').click();
   await expect(page.locator('#act')).toHaveText('Act 1');
   await expect(page).toHaveURL(/rover=0/);
+});
+
+test('title, landing with the voice over, then the rover', async ({ page }) => {
+  const errors = collectErrors(page);
+  await page.goto('/?seed=3&quality=low');
+  const begin = page.locator('#title [data-act="begin"]');
+  await expect(begin).toBeFocused();
+  const t0 = await page.evaluate(() => window.game().state.tick);
+
+  // The voice can be changed before starting, and the choice is kept.
+  await page.locator('#title [data-v="es"]').click();
+  await expect(page.locator('#title-line')).toHaveAttribute('lang', 'es');
+  await begin.click();
+  await expect(page.locator('#title')).toBeHidden();
+  await expect(page.locator('#mc-text')).toContainText('centro de control', { timeout: 10_000 });
+  await expect(page.locator('#side')).toBeHidden();
+  expect(await page.evaluate(() => window.game().state.tick)).toBe(t0); // the match waits
+
+  await page.keyboard.press('Escape');
+  await pause(page);
+  const v = await view(page);
+  expect(v.intro).toBeNull();
+  expect(v.chase).toBe(true);
+  await expect(page.locator('#mc-text')).toContainText('haces de luz');
+  await expect(page.locator('#opt-voice')).toHaveValue(/^es/);
+  await page.locator('#control button[data-act="skipline"]').click();
+  await expect.poll(() => page.evaluate(() => window.control().current)).not.toBe('sites');
+  expect(errors).toEqual([]);
+});
+
+test('the arrow keys drive the rover from behind, and a site is judged on arrival', async ({ page }) => {
+  await page.goto('/?seed=3&quality=low&intro=0');
+  await page.waitForFunction(() => typeof window.view === 'function');
+  const rover = () => page.evaluate(() => { const v = window.game().state.rover!; return { x: v.x, y: v.y }; });
+  const a = await rover();
+  await page.keyboard.down('ArrowUp');
+  await expect.poll(async () => { const b = await rover(); return Math.hypot(b.x - a.x, b.y - a.y); }, { timeout: 15_000 }).toBeGreaterThan(150);
+  await page.keyboard.up('ArrowUp');
+  const yaw = (await view(page)).yaw;
+  await page.keyboard.down('ArrowLeft');
+  await expect.poll(async () => (await view(page)).yaw, { timeout: 15_000 }).toBeGreaterThan(yaw);
+  await page.keyboard.up('ArrowLeft');
+
+  await pause(page);
+  await page.locator('[data-act="gosite"][data-i="0"]').click();
+  await page.evaluate(() => { const g = window.game(); for (let i = 0; i < 200 && !g.state.candidates[0].verdict; i++) g.step(); });
+  await expect(page.locator('#build .site').first()).toContainText('Fit to land');
+  await page.locator('[data-act="landsite"][data-i="0"]').click();
+  await expect(page.locator('#topinfo')).toContainText('descending');
+  expect((await view(page)).chase).toBe(false);
 });

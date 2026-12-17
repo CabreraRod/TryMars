@@ -9,8 +9,9 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { BUILDABLE, BUILDINGS, DESCENT_TICKS, LAB_TICKS, MAP_H, MAP_SURVEY_RADIUS, MAP_W, NEST_TERRITORY, TICKS_PER_SOL, TILE, TOOL_IDS, TUNNEL_DIG, TURRET_RANGE, type BuildingKind, type Tool } from '../../engine/constants.ts';
 import { buildingCenter, inDustStorm, levelOf, nestCenter, sunFactor, timeOfDay, type Building, type Game, type Nest } from '../../engine/game.ts';
 import type { Fx } from '../fx.ts';
-import { LEVEL_COLORS, MAP_PX, PX, lineTiles, nearestIceDeposit, type View } from '../view.ts';
+import { LEVEL_COLORS, MAP_PX, PX, chasing, lineTiles, nearestIceDeposit, type View } from '../view.ts';
 import { Instance, MATERIALS, buildingModel, creatureModel, nestModel, robotModel, roverModel, ruinModel, shipModel, specimenModel, tunnelModel, type Model } from './models.ts';
+import { Landing } from './landing.ts';
 import { Terrain } from './terrain.ts';
 
 const FOV = 34;
@@ -38,6 +39,15 @@ export class Scene3D {
   private things = new THREE.Group();
   private sun = new THREE.DirectionalLight('#ffffff', 3);
   private sky = new THREE.HemisphereLight('#ffffff', '#6b3420', 1);
+  /** The sky above the horizon, seen from the rover and during the landing. */
+  private dome: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
+  private landing: Landing | null = null;
+  private soft: THREE.Texture;
+  /** What the camera is doing: over the map, behind the rover, or in the landing scene. */
+  private mode: 'map' | 'chase' | 'intro' = 'map';
+  /** Beams of light over the sites Mission Control picked. */
+  private sites = new Map<string, { mesh: THREE.Mesh; verdict: string }>();
+  private siteGeo: THREE.BufferGeometry;
   private fog = new THREE.Fog('#b06a45', 40, 160);
   private haloMat: THREE.MeshBasicMaterial;
   private buildings = new Map<number, Placed>();
@@ -108,6 +118,31 @@ export class Scene3D {
     g.fillStyle = grad;
     g.fillRect(0, 0, 64, 64);
     const soft = new THREE.CanvasTexture(c);
+    this.soft = soft;
+    this.dome = new THREE.Mesh(new THREE.SphereGeometry(300, 24, 16), new THREE.ShaderMaterial({
+      uniforms: { uLow: { value: new THREE.Color() }, uHigh: { value: new THREE.Color() }, uSun: { value: new THREE.Vector3(0, 1, 0) }, uGlow: { value: 1 } },
+      vertexShader: 'varying vec3 vDir;\nvoid main() { vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      // Martian dust scatters forward: the sky is tan, and bluish only around the sun.
+      fragmentShader: `uniform vec3 uLow; uniform vec3 uHigh; uniform vec3 uSun; uniform float uGlow; varying vec3 vDir;
+        void main() {
+          vec3 d = normalize(vDir);
+          float s = max(0.0, dot(d, uSun));
+          vec3 c = mix(uLow, uHigh, smoothstep(0.0, 0.55, d.y));
+          c = mix(c, vec3(0.62, 0.72, 0.8), pow(s, 24.0) * 0.55 * uGlow);
+          c += vec3(1.0, 0.97, 0.9) * smoothstep(0.9994, 0.9998, s) * uGlow;
+          gl_FragColor = vec4(c, 1.0);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
+      side: THREE.BackSide, depthWrite: false, depthTest: false,
+    }));
+    this.dome.renderOrder = -10;
+    this.dome.frustumCulled = false;
+    this.scene.add(this.dome);
+    const beam = new THREE.CylinderGeometry(0.16, 0.24, 16, 14, 1, true).translate(0, 8, 0);
+    const fade = beam.getAttribute('position');
+    beam.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: fade.count }, (_, i) => Array(3).fill(fade.getY(i) > 8 ? 0 : 1)).flat(), 3));
+    this.siteGeo = beam;
     this.haloMat = new THREE.MeshBasicMaterial({ map: soft, color: '#ffb566', transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
 
     this.debris = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: '#4a403b', roughness: 1 }), MAX_DEBRIS);
@@ -133,6 +168,27 @@ export class Scene3D {
       this.renderer.setPixelRatio(this.ratio);
       this.renderer.setSize(w, h, false);
     }
+    this.camera.aspect = w / h;
+    const rover = this.rover.get(0);
+    this.mode = view.intro != null && rover ? 'intro' : chasing(view) && rover ? 'chase' : 'map';
+    if (this.mode !== 'map') {
+      this.dist = view.chaseDist;
+      this.camera.near = 0.1;
+      if (this.mode === 'chase') {
+        const fx = Math.sin(view.yaw);
+        const fz = Math.cos(view.yaw);
+        const ground = this.height(rover!.x, rover!.z);
+        const bx = rover!.x - fx * this.dist;
+        const bz = rover!.z - fz * this.dist;
+        // Over any rise behind it, so the ground never hides the rover.
+        const y = Math.max(ground + 0.5 + this.dist * 0.36, this.height(bx, bz) + 0.7, this.height(rover!.x - fx * this.dist * 0.5, rover!.z - fz * this.dist * 0.5) + 0.8);
+        this.camera.position.set(bx, y, bz);
+        this.camera.lookAt(rover!.x + fx * 1.4, ground + 0.15, rover!.z + fz * 1.4);
+      }
+      this.camera.updateProjectionMatrix();
+      this.camera.updateMatrixWorld();
+      return;
+    }
     const span = MAP_PX / view.zoom;
     const x = (view.camX + span / 2) / PX;
     const z = (view.camY + span / 2) / PX;
@@ -140,7 +196,6 @@ export class Scene3D {
     this.dist = (span / PX) * (1.15 + 0.42 * Math.max(0, 2 - view.zoom));
     // Steepest in the middle range; flatter up close and from far away, where the skyline matters.
     const pitch = (view.zoom < 2 ? 46 + (view.zoom - 1) * 8 : 54 - ((view.zoom - 2) / 4) * 14) * DEG;
-    this.camera.aspect = w / h;
     this.camera.near = this.dist * 0.15;
     this.camera.position.set(x, Math.sin(pitch) * this.dist, z + Math.cos(pitch) * this.dist);
     this.camera.lookAt(x, 0, z);
@@ -154,6 +209,20 @@ export class Scene3D {
     this.ray.setFromCamera(new THREE.Vector2((cx / this.canvas.clientWidth) * 2 - 1, 1 - (cy / this.canvas.clientHeight) * 2), this.camera);
     const o = this.ray.ray.origin;
     const d = this.ray.ray.direction;
+    if (this.mode !== 'map') {
+      // Looking along the ground: walk the ray until it goes under, then close in on the spot.
+      const p = new THREE.Vector3();
+      const under = (t: number) => { p.copy(d).multiplyScalar(t).add(o); return this.onMap(p.x, p.z) && p.y < this.height(p.x, p.z); };
+      for (let t = 0.5; t < 45; t += 0.4) {
+        if (!under(t)) continue;
+        let lo = t - 0.4;
+        let hi = t;
+        for (let i = 0; i < 6; i++) { const m = (lo + hi) / 2; if (under(m)) hi = m; else lo = m; }
+        under(hi);
+        return { x: p.x * PX, y: p.z * PX };
+      }
+      return null;
+    }
     if (d.y > -0.05) return null;
     // The relief on the map is gentle, so a few fixed-point steps settle on it.
     let y = 0;
@@ -263,6 +332,8 @@ export class Scene3D {
     this.ghost = null;
     this.line = [];
     this.ship = null;
+    for (const s of this.sites.values()) (s.mesh.material as THREE.Material).dispose();
+    this.sites.clear();
     this.mood.ready = false;
   }
 
@@ -495,6 +566,47 @@ export class Scene3D {
     this.ship.inst.root.position.set(g.cx, this.height(g.cx, g.cy) + this.ship.up, g.cy);
   }
 
+  /** A beam over each recommended site: amber until inspected, green if it is fit; none over a bad one. */
+  private syncSites(g: Game, now: number): void {
+    const on = g.inPrologue() && !g.state.descent && this.mode !== 'intro';
+    for (const c of g.state.candidates) {
+      const verdict = !on || (c.verdict && c.verdict !== 'good') ? 'none' : c.verdict ?? 'new';
+      let e = this.sites.get(c.name);
+      if (!e) {
+        const mesh = new THREE.Mesh(this.siteGeo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false, toneMapped: false }));
+        mesh.position.set(c.tx + 1, this.height(c.tx + 1, c.ty + 1) - 0.3, c.ty + 1);
+        this.things.add(mesh);
+        e = { mesh, verdict: '' };
+        this.sites.set(c.name, e);
+      }
+      e.mesh.visible = verdict !== 'none';
+      const mat = e.mesh.material as THREE.MeshBasicMaterial;
+      if (e.verdict !== verdict) { e.verdict = verdict; mat.color.set(verdict === 'good' ? '#58ff96' : '#ffc94a'); }
+      // It is there to be seen from afar: up close it would only be in the way.
+      const near = this.mode === 'chase' ? Math.max(0, Math.min(1, (Math.hypot(this.camera.position.x - c.tx - 1, this.camera.position.z - c.ty - 1) - 5) / 6)) : 0.8;
+      mat.opacity = (0.5 + 0.12 * Math.sin(now / 400 + c.tx)) * near;
+      this.mark('site' + c.name, on ? verdict : null, () => this.markMesh(this.circle(c.tx + 1, c.ty + 1, 2), 0.09, verdict === 'good' ? '#58ff96' : verdict === 'new' ? '#ffc94a' : '#ff7a6a', 0.85, verdict !== 'good'));
+    }
+  }
+
+  /** The landing scene: places the camera, the spacecraft and the rover hanging from it. */
+  private syncLanding(view: View): void {
+    const rover = this.rover.get(0);
+    if (this.mode !== 'intro' || !rover) {
+      if (this.landing) { this.scene.remove(this.landing.group); this.landing.dispose(); this.landing = null; }
+      if (rover) rover.inst.root.visible = true;
+      return;
+    }
+    if (!this.landing) {
+      this.landing = new Landing(this.soft);
+      this.scene.add(this.landing.group);
+    }
+    const at = this.landing.update(view.intro!, rover.x, this.height(rover.x, rover.z), rover.z, this.camera);
+    rover.inst.root.visible = at !== null;
+    if (at) rover.inst.root.position.copy(at);
+    this.camera.updateMatrixWorld();
+  }
+
   private syncNests(g: Game, now: number): void {
     for (const n of g.state.nests) {
       if (!n.discovered) continue;
@@ -607,7 +719,9 @@ export class Scene3D {
 
     // Placement: the building's ghost, the tile grid, and the turret's range.
     // (The landing site works the same way, with the ship as the building.)
-    const to = g.state.rover?.to;
+    const rv = g.state.rover;
+    // While it is steered by hand its next stop is always just ahead: not worth a mark.
+    const to = rv?.to && (this.mode === 'map' || Math.hypot(rv.to.x - rv.x, rv.to.y - rv.y) > 5 * TILE) ? rv.to : null;
     this.mark('roverTo', to ? `${to.x},${to.y}` : null, () => this.markMesh(this.circle(to!.x / TILE, to!.y / TILE, 0.45), 0.09, '#7fe6ff', 0.9, true));
     const siting = !!view.siting && g.inPrologue();
     const placing = !view.hover ? null : siting ? 'lander' : view.placing;
@@ -679,8 +793,25 @@ export class Scene3D {
     this.sky.groundColor.copy(c('#7a3a22', '#1c1a38', m.dark));
     this.sky.intensity = 1.15 - m.dark * 0.15 + m.storm * 0.5;
     this.fog.color.copy(c('#a85f3d', '#141a38', m.dark)).lerp(c('#b8652f', '#3a2530', m.dark), m.storm);
-    this.fog.near = this.dist * (1.25 - m.storm * 0.75);
-    this.fog.far = this.dist + (95 - m.storm * 62);
+    if (this.mode === 'map') {
+      this.fog.near = this.dist * (1.25 - m.storm * 0.75);
+      this.fog.far = this.dist + (95 - m.storm * 62);
+    } else {
+      // Haze toward the horizon; from high up the ground itself sinks into it.
+      this.fog.near = this.mode === 'chase' ? 14 - m.storm * 10 : 22;
+      this.fog.far = (this.mode === 'chase' ? 85 : 112) - m.storm * 55;
+      this.fog.color.lerp(c('#d39a6c', '#1b2448', m.dark), 0.55);
+    }
+    this.dome.visible = this.mode !== 'map';
+    if (this.dome.visible) {
+      const u = this.dome.material.uniforms;
+      this.dome.position.copy(this.camera.position);
+      u.uLow.value.copy(this.fog.color);
+      u.uHigh.value.copy(c('#8a5a44', '#070a1c', m.dark));
+      u.uSun.value.copy(dir);
+      u.uGlow.value = (day ? 1 : 0) * (1 - m.storm);
+    }
+    this.terrain!.uniforms.uVeil.value = this.mode === 'map' ? 1 : this.mode === 'chase' ? 0.4 : 0;
     this.haloMat.opacity = m.dark * 0.5 + m.storm * 0.15;
 
     // Storm: dust streaming past the camera's focus.
@@ -727,11 +858,15 @@ export class Scene3D {
     this.lastNow = now;
     this.frameNo++;
     this.tune(ms);
+    // Behind the rover the camera needs to know where it is this frame, so it is placed after the units move.
     this.aim(view);
     this.terrain!.updateMask(g);
     this.terrain!.updateSites(g, !!view.siting);
     this.syncBuildings(g, fx, now, dt);
     this.syncUnits(g, fx, now, dt);
+    if (view.chase || view.intro != null) this.aim(view);
+    this.syncLanding(view);
+    this.syncSites(g, now);
     this.syncShip(g, dt, now);
     this.syncNests(g, now);
     this.syncMouths(g, now);

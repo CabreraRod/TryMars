@@ -45,6 +45,7 @@ import { currentObjective, operations } from '../engine/objectives.ts';
 import { DesyncError, SaveFormatError, SaveVersionError, loadGameFromText, saveGame, serializeSave } from '../engine/persist.ts';
 import { ThreatWatch, alienCentroid } from './alerts.ts';
 import { AlertsPanel } from './alertsPanel.ts';
+import { MOUNTAIN } from '../engine/world.ts';
 import { MATERIAL_NAMES, esc, taskText, unit } from './format.ts';
 import { Fx } from './fx.ts';
 import { Minimap } from './minimap.ts';
@@ -52,7 +53,10 @@ import '@fontsource/barlow-condensed/500.css';
 import '@fontsource/barlow-condensed/600.css';
 import { Overlay } from './scene/overlay.ts';
 import { Scene3D, thumbnails } from './scene/scene.ts';
-import { LEVEL_COLORS, MAP_PX, PX, clampCamera, lineTiles, type View } from './view.ts';
+import { MissionControl } from './control/control.ts';
+import { LANDING_LINES, type Lang } from './control/script.ts';
+import { LANDING_CUES, LANDING_S } from './scene/landing.ts';
+import { LEVEL_COLORS, MAP_PX, PX, chasing, clampCamera, lineTiles, tileAhead, turnTo, type View } from './view.ts';
 import { PICK_R, siteHtml, tooltipHtml } from './tooltip.ts';
 
 const TICKS_PER_SECOND_AT_1X = 10;
@@ -61,7 +65,7 @@ let game = new Game(seedFromUrl(), { prologue: new URLSearchParams(location.sear
 let speed = 1; // 0 = paused
 let acc = 0;
 let last = performance.now();
-const view: View = { placing: null, hover: null, selected: null, siting: false, zoom: 2, camX: 0, camY: 0, objective: null };
+const view: View = { placing: null, hover: null, selected: null, siting: false, zoom: 2, camX: 0, camY: 0, yaw: Math.PI * 0.75, chaseDist: 5, chase: false, intro: null, objective: null };
 const fx = new Fx();
 const threats = new ThreatWatch();
 
@@ -102,6 +106,11 @@ const thumbs = thumbnails();
 // Map overlays (alerts column, minimap): they read the game and move the camera or the selection only.
 /** The four screen corners on the ground, for the minimap's outline. */
 function footprint() {
+  const v = game.state.rover;
+  if (chasing(view) && v) {
+    // From behind the rover the view runs to the horizon: show a wedge in the direction it looks.
+    return [[0, 0], [-0.5, 9], [0.5, 9]].map(([a, d]) => ({ x: v.x + Math.sin(view.yaw + a) * d * TILE, y: v.y + Math.cos(view.yaw + a) * d * TILE }));
+  }
   const w = canvas.clientWidth;
   const h = canvas.clientHeight;
   return [[0, 0], [w, 0], [w, h], [0, h]]
@@ -109,7 +118,9 @@ function footprint() {
     .filter((p) => p !== null)
     .map((p) => ({ x: (p.x * TILE) / PX, y: (p.y * TILE) / PX }));
 }
-const hud = { game: () => game, view, centreOn, footprint, select: (sel: View['selected']) => { view.selected = sel; renderPanels(); } };
+/** Moving the camera from the minimap or an alert leaves the rover view. */
+const lookAt = (x: number, y: number) => { view.chase = false; centreOn(x, y); };
+const hud = { game: () => game, view, centreOn: lookAt, footprint, select: (sel: View['selected']) => { view.selected = sel; renderPanels(); } };
 const alertsPanel = new AlertsPanel($('mapwrap'), canvas, hud);
 const minimap = new Minimap($('mapwrap'), canvas, hud);
 
@@ -121,6 +132,16 @@ function seedFromUrl(): number {
 function newGame(seed: number, prologue = true) {
   swapGame(new Game(seed, { prologue }), 1);
   centreOnLander();
+  control.begin(game, true);
+  view.chase = prologue;
+  faceSites();
+}
+/** Turns the rover view toward the closest site still to inspect. */
+function faceSites() {
+  const v = game.state.rover;
+  if (!v) return;
+  const d = game.state.candidates.filter((c) => !c.verdict).map((c) => ({ x: c.tx + 1 - v.x / TILE, y: c.ty + 1 - v.y / TILE })).sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y))[0];
+  if (d) view.yaw = Math.atan2(d.x, d.y);
 }
 /** The match's address: the seed, and whether it skips the rover. */
 const gameUrl = (g: Game) => `?seed=${g.state.seed}${g.state.rover ? '' : '&rover=0'}`;
@@ -131,12 +152,149 @@ function swapGame(g: Game, newSpeed: number) {
   view.selected = null;
   view.placing = null;
   view.siting = false;
+  view.chase = false;
+  view.lineFrom = null;
+  closeCinema();
   speed = newSpeed;
   lastAutosaveTick = g.state.tick;
   history.replaceState(null, '', gameUrl(g));
   $('overlay').hidden = true;
   hideToast();
   renderPanels();
+}
+
+// ---------- Mission Control, title screen and landing ----------
+
+const control = new MissionControl($('control'), $('mc-text'), $('mc-who'));
+control.begin(game, true);
+/** The title screen or the landing scene is up: the match waits. */
+let cinema: 'title' | 'landing' | null = null;
+const TITLE_LINE: Record<Lang, string> = {
+  en: 'A crew of four lands in ten sols. Find them a place to live, and make it last.',
+  es: 'En diez soles aterriza una tripulación de cuatro. Encontrales dónde vivir, y hacé que dure.',
+};
+
+function openTitle() {
+  cinema = 'title';
+  control.hold = true;
+  view.intro = 0;
+  document.body.classList.add('cinema');
+  $('title').hidden = false;
+  $('title-continue').hidden = !readOpt(AUTOSAVE_SLOT);
+  renderVoice();
+  document.querySelector<HTMLButtonElement>('#title [data-act="begin"]')!.focus();
+}
+/** Plays the rover's arrival, or goes straight to the rover for players who ask for less motion. */
+function playLanding() {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return startRover();
+  cinema = 'landing';
+  control.hold = true;
+  view.intro = 0;
+  document.body.classList.add('cinema');
+  $('title').hidden = true;
+  $('skiplanding').hidden = false;
+}
+function closeCinema() {
+  cinema = null;
+  view.intro = null;
+  document.body.classList.remove('cinema');
+  $('title').hidden = true;
+  $('skiplanding').hidden = true;
+  control.hold = false;
+}
+/** Hands the rover to the player. Called early, it drops what is left of the introduction. */
+function startRover() {
+  const early = cinema !== 'landing' || (view.intro ?? 0) < LANDING_S;
+  closeCinema();
+  if (early) control.begin(game, true);
+  view.chase = true;
+  faceSites();
+  view.selected = null;
+  acc = 0;
+  renderPanels();
+}
+/** Moves the landing scene on by `dt` milliseconds, with the voice over it. */
+function advanceLanding(dt: number, now: number) {
+  const before = view.intro ?? 0;
+  view.intro = before + dt / 1000;
+  LANDING_CUES.forEach((at, i) => { if (before < at && view.intro! >= at) control.say(LANDING_LINES[i], now); });
+  if (view.intro >= LANDING_S) startRover();
+}
+
+/** Shows the voice settings where they can be changed: the title screen and the top bar. */
+function renderVoice() {
+  $('title-line').textContent = TITLE_LINE[control.lang];
+  $('title-line').lang = control.lang;
+  voiceSel.value = control.lang + (control.voiceOn ? '' : '-off');
+  for (const b of document.querySelectorAll<HTMLButtonElement>('#title [data-act="voice"]')) {
+    const on = b.dataset.v === 'off' ? !control.voiceOn : control.voiceOn && b.dataset.v === control.lang;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+  }
+  // Voices come from the system: without one for the language there is nothing to speak with.
+  const missing = control.voiceOn && !control.hasVoice();
+  $('title-novoice').hidden = !missing;
+  $('title-novoice').textContent = control.lang === 'es' ? 'Este navegador no tiene una voz en español: vas a ver solo los subtítulos.' : 'This browser has no English voice: you will only see the subtitles.';
+  $('title-novoice').lang = control.lang;
+}
+const voiceSel = $('opt-voice') as HTMLSelectElement;
+voiceSel.addEventListener('change', () => {
+  const [lang, off] = voiceSel.value.split('-');
+  control.setVoice(!off);
+  control.setLang(lang as Lang);
+  renderVoice();
+  voiceSel.blur();
+});
+renderVoice();
+window.speechSynthesis?.addEventListener('voiceschanged', renderVoice); // the list of voices can arrive late
+
+// ---------- driving the rover ----------
+
+const DRIVE: Record<string, 'left' | 'right' | 'ahead' | 'back'> = {
+  ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'ahead', ArrowDown: 'back', a: 'left', d: 'right', w: 'ahead', s: 'back',
+};
+/** Driving keys held down. */
+const held = new Set<string>();
+let driving = false;
+let nextDrive = 0;
+window.addEventListener('blur', () => held.clear());
+
+function toggleChase() {
+  if (!game.state.rover) return notice('There is no rover on this map.');
+  view.siting = false;
+  view.placing = null;
+  view.chase = !view.chase;
+  if (view.chase) view.selected = { k: 'v', id: 0 };
+  else centreOn(game.state.rover.x, game.state.rover.y);
+}
+
+/** Every frame in the rover view: turns the camera and keeps sending the rover the way it looks. */
+function drive(dt: number, now: number) {
+  const v = game.state.rover;
+  if (!v || !chasing(view)) { driving = false; return; }
+  centreOn(v.x, v.y); // the map view opens where the rover is
+  const on = (d: string) => [...held].some((k) => DRIVE[k] === d);
+  const turn = (on('left') ? 1 : 0) - (on('right') ? 1 : 0);
+  view.yaw += turn * dt * 0.0017;
+  const go = (on('ahead') ? 1 : 0) - (on('back') ? 1 : 0);
+  if (!go && !turn && v.to && !driving) {
+    // Sent somewhere by a click: look where it is going.
+    const dx = v.to.x - v.x;
+    const dy = v.to.y - v.y;
+    if (Math.hypot(dx, dy) > 1.5 * TILE) view.yaw += turnTo(view.yaw, Math.atan2(dx, dy)) * (1 - Math.exp(-dt * 0.0022));
+  }
+  if (speed === 0 || game.state.descent || game.state.outcome) return;
+  if (go && now >= nextDrive) {
+    nextDrive = now + 180;
+    driving = true;
+    const t = tileAhead(v.x, v.y, go > 0 ? view.yaw : view.yaw + Math.PI, 3.5);
+    const rock = game.isExplored(t.tx, t.ty) && game.world.ground[t.ty * MAP_W + t.tx] === MOUNTAIN;
+    if (!rock) game.order({ type: 'rover', tx: t.tx, ty: t.ty });
+  } else if (!go && driving) {
+    // Keys released: stop here.
+    driving = false;
+    game.order({ type: 'rover', tx: Math.floor(v.x / TILE), ty: Math.floor(v.y / TILE) });
+  }
 }
 
 // ---------- save, load, export, import ----------
@@ -177,6 +335,9 @@ function loadFromText(text: string | null, what: string) {
     // a stray load is recoverable (finished matches are not worth keeping).
     const kept = !game.state.outcome && storeSave(AUTOSAVE_SLOT);
     swapGame(g, 0);
+    control.begin(g, false);
+    view.chase = g.inPrologue();
+    faceSites();
     const sel = g.state.robots[0] ?? g.state.rover;
     if (sel) centreOn(sel.x, sel.y);
     notice(`Loaded ${what}: sol ${(g.state.tick / TICKS_PER_SOL).toFixed(2)}. Paused — press Space to continue.` +
@@ -328,7 +489,16 @@ function renderLanding() {
   const best = s.tick % 5 === 0 || speed === 0 ? game.bestSite() : lastBest;
   lastBest = best;
   const busy = s.descent > 0;
-  setHtml($('build'), `<h3>Landing site</h3>
+  const VERDICT = { good: '✓ Fit to land', uneven: '✕ Uneven ground', burrow: '✕ Burrow nearby', far: '✕ Too far from the mountain' } as const;
+  const v = s.rover!;
+  const sites = s.candidates.map((c, i) => {
+    const d = Math.round(Math.hypot(v.x / TILE - c.tx - 1, v.y / TILE - c.ty - 1));
+    return `<div class="row site ${c.verdict ?? 'new'}"><b>${esc(c.name)}</b><span class="val">${c.verdict ? VERDICT[c.verdict] : `Not inspected · ${d} tiles`}</span>` +
+      (!c.verdict ? `<button data-act="gosite" data-i="${i}" ${busy ? 'disabled' : ''} aria-label="Send the rover to site ${esc(c.name)}">Go</button>`
+        : c.verdict === 'good' ? `<button data-act="landsite" data-i="${i}" ${busy ? 'disabled' : ''} aria-label="Land the ship at site ${esc(c.name)}">Land here</button>` : '') + '</div>';
+  }).join('');
+  setHtml($('build'), `<h3>Sites picked by Mission Control</h3>${sites}
+    <h3 style="margin-top:10px">Landing site</h3>
     <div class="muted">The cargo ship needs a flat 4×4 area you have surveyed, close to the mountain and far from any burrow. Your base grows around it.</div>
     <div class="actions">
       <button data-act="siting" class="${view.siting ? 'on' : ''}" ${busy ? 'disabled' : ''}>Choose landing site</button>
@@ -368,7 +538,8 @@ function renderSelection() {
     const v = game.state.rover;
     if (!v) { view.selected = null; return renderSelection(); }
     setHtml(el, `<h3>Rover</h3><div class="row"><span class="label">Doing</span><span class="val">${v.to ? 'Driving' : 'Parked'}</span></div>
-      <div class="muted">Click the ground to send it there; it surveys everything within 5 tiles on the way. It cannot climb the mountain.${game.inPrologue() ? '' : ' It stays with the colony as a scout car: the aliens ignore it.'}</div>`);
+      <div class="actions"><button data-act="chase" class="${view.chase ? 'on' : ''}" aria-pressed="${!!view.chase}">Rover view <kbd>V</kbd></button></div>
+      <div class="muted">Arrow keys or WASD steer it in the rover view. Or click the ground to send it there; it surveys everything within 5 tiles on the way. It cannot climb the mountain.${game.inPrologue() ? '' : ' It stays with the colony as a scout car: the aliens ignore it.'}</div>`);
     return;
   }
   if (!sel) {
@@ -619,7 +790,7 @@ function hideToast() {
 }
 function jumpToAliens() {
   const c = alienCentroid(game);
-  if (c) centreOn(c.x, c.y);
+  if (c) lookAt(c.x, c.y);
 }
 
 // ---------- tooltip ----------
@@ -674,7 +845,7 @@ function pickAt(ev: MouseEvent): View['selected'] {
 }
 
 // Left button: click to place or select; drag to pan. Wheel: zoom at the cursor.
-let drag: { x: number; y: number; camX: number; camY: number; moved: boolean } | null = null;
+let drag: { x: number; y: number; camX: number; camY: number; yaw: number; moved: boolean } | null = null;
 
 canvas.addEventListener('mousemove', (ev) => {
   const t = tileAt(ev);
@@ -684,7 +855,8 @@ canvas.addEventListener('mousemove', (ev) => {
     const dx = ev.clientX - drag.x;
     const dy = ev.clientY - drag.y;
     if (Math.abs(dx) + Math.abs(dy) > 5) drag.moved = true;
-    if (drag.moved) {
+    if (drag.moved && chasing(view)) view.yaw = drag.yaw + dx * 0.005; // look around
+    else if (drag.moved) {
       // Keep the ground that was grabbed under the cursor: compare both points through the camera as it was then.
       view.camX = drag.camX;
       view.camY = drag.camY;
@@ -716,6 +888,7 @@ canvas.addEventListener('contextmenu', (ev) => {
 });
 canvas.addEventListener('wheel', (ev) => {
   ev.preventDefault();
+  if (chasing(view)) { view.chaseDist = Math.max(2.6, Math.min(9, view.chaseDist * (ev.deltaY < 0 ? 1 / 1.12 : 1.12))); return; }
   const before = mapPos(ev);
   view.zoom *= ev.deltaY < 0 ? 1.15 : 1 / 1.15;
   clampCamera(view);
@@ -731,7 +904,7 @@ canvas.addEventListener('pointerdown', (ev) => {
 canvas.addEventListener('mousedown', (ev) => {
   // With the berm picked, a drag draws a line instead of moving the camera.
   if (ev.button === 0 && view.placing === 'berm') view.lineFrom = tileAt(ev);
-  if (ev.button === 0) drag = { x: ev.clientX, y: ev.clientY, camX: view.camX, camY: view.camY, moved: false };
+  if (ev.button === 0) drag = { x: ev.clientX, y: ev.clientY, camX: view.camX, camY: view.camY, yaw: view.yaw, moved: false };
 });
 canvas.addEventListener('mouseup', (ev) => {
   if (ev.button !== 0 || !drag) return;
@@ -796,6 +969,17 @@ document.addEventListener('click', (ev) => {
     case 'queue': game.order({ type: 'queueRobot', id }); break;
     case 'fit': game.order({ type: 'fit', robotId: id, tool: d.t as Tool }); break;
     case 'selrover': view.selected = { k: 'v', id: 0 }; focusSelection(); break;
+    case 'chase': toggleChase(); break;
+    case 'gosite': { const c = game.state.candidates[Number(d.i)]; driving = false; game.order({ type: 'rover', tx: c.tx, ty: c.ty }); if (speed === 0) stepGame(); break; }
+    case 'landsite': { const c = game.state.candidates[Number(d.i)]; callShip(c.tx, c.ty); break; }
+    case 'begin': playLanding(); return;
+    case 'straight': startRover(); return;
+    case 'skipline': control.skip(); return;
+    case 'voice':
+      control.setVoice(d.v !== 'off');
+      if (d.v !== 'off') control.setLang(d.v as Lang);
+      renderVoice();
+      return;
     case 'siting': view.siting = !view.siting; break;
     case 'autosite': { const b = game.bestSite(); if (b) callShip(b.tx, b.ty); break; }
     case 'skiprover': newGame(game.state.seed, false); return;
@@ -814,7 +998,7 @@ document.addEventListener('click', (ev) => {
     case 'export': exportSave(); return;
     case 'import': importInput.click(); return;
     case 'retry': newGame(game.state.seed, game.state.rover !== null); return;
-    case 'new': newGame(1 + Math.floor(Math.random() * 1_000_000)); return;
+    case 'new': newGame(1 + Math.floor(Math.random() * 1_000_000)); playLanding(); return;
     default: return;
   }
   // Orders apply on the next tick; step once when paused so the change shows.
@@ -832,6 +1016,7 @@ function callShip(tx: number, ty: number) {
   game.order({ type: 'land', tx, ty });
   view.siting = false;
   view.placing = null;
+  view.chase = false;
   view.zoom = Math.max(view.zoom, 2.2); // from far out the camera could not centre on the site
   centreOn((tx + 1) * TILE, (ty + 1) * TILE);
   if (speed === 0) stepGame(); // paused: apply it now, so the answer shows
@@ -842,6 +1027,7 @@ function cycleRobot(dir: 1 | -1) {
   const list = [...game.state.robots].sort((a, b) => a.id - b.id);
   if (!list.length) return;
   const cur = view.selected?.k === 'r' ? list.findIndex((r) => r.id === view.selected!.id) : -1;
+  view.chase = false;
   const next = cur < 0 ? (dir > 0 ? 0 : list.length - 1) : (cur + dir + list.length) % list.length;
   view.selected = { k: 'r', id: list[next].id };
   centreOn(list[next].x, list[next].y);
@@ -850,6 +1036,7 @@ function cycleRobot(dir: 1 | -1) {
 function focusSelection() {
   const sel = view.selected;
   if (!sel) return;
+  if (sel.k !== 'v') view.chase = false;
   if (sel.k === 'v') {
     const v = game.state.rover;
     if (v) centreOn(v.x, v.y);
@@ -869,6 +1056,11 @@ document.addEventListener('keydown', (ev) => {
   // Space and Enter on a focused control activate it; they are not game keys there.
   const onControl = !!tgt.closest('button, a[href], [data-act]');
   if (onControl && (ev.key === ' ' || ev.key === 'Enter')) return;
+  if (cinema) {
+    // Nothing to play yet: the only key is the way out of the landing.
+    if (cinema === 'landing' && (ev.key === 'Escape' || ev.key === ' ' || ev.key === 'Enter')) { ev.preventDefault(); startRover(); }
+    return;
+  }
   if ((ev.ctrlKey || ev.metaKey) && (ev.key === 's' || ev.key === 'l')) {
     ev.preventDefault();
     if (ev.repeat) return; // holding the keys must not save or load over and over
@@ -877,6 +1069,8 @@ document.addEventListener('keydown', (ev) => {
     return;
   }
   if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  const steer = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
+  if (DRIVE[steer] && chasing(view)) { held.add(steer); ev.preventDefault(); return; }
   if (ev.key === 'Tab') {
     // Cycle robots only when nothing focusable has focus; otherwise Tab moves focus.
     if (tgt !== document.body && tgt !== canvas) return;
@@ -884,7 +1078,9 @@ document.addEventListener('keydown', (ev) => {
     ev.preventDefault();
   }
   else if (ev.key === 'f' || ev.key === 'F') { focusSelection(); return; }
+  else if (ev.key === 'v' || ev.key === 'V') toggleChase();
   else if (ev.key === 'Home') {
+    view.chase = false;
     const l = game.lander();
     if (l) { const c = buildingCenter(l); centreOn(c.x, c.y); }
     else if (game.state.rover) centreOn(game.state.rover.x, game.state.rover.y);
@@ -915,6 +1111,8 @@ document.addEventListener('keydown', (ev) => {
   renderPanels();
 });
 
+document.addEventListener('keyup', (ev) => { held.delete(ev.key.length === 1 ? ev.key.toLowerCase() : ev.key); });
+
 // ---------- loop ----------
 
 let panelTimer = 0;
@@ -924,7 +1122,9 @@ let lastActGame = game;
 function frame(now: number) {
   const dt = Math.min(250, now - last);
   last = now;
-  if (speed > 0 && !game.state.outcome) {
+  if (cinema === 'landing') advanceLanding(dt, now);
+  else if (!cinema) drive(dt, now);
+  if (speed > 0 && !game.state.outcome && !cinema) {
     acc += (dt / 1000) * TICKS_PER_SECOND_AT_1X * speed;
     let n = 0;
     while (acc >= 1 && n < 20) { stepGame(); acc -= 1; n++; }
@@ -934,8 +1134,8 @@ function frame(now: number) {
     if (lastAct === 0 && lastActGame === game) {
       view.selected = null;
       view.siting = false;
-      centreOn(game.cx * TILE, game.cy * TILE);
-      notice('Touchdown! The crew lands in 10 sols. First: solar power, then stone and iron ore.');
+      view.chase = false;
+      centreOn(game.cx * TILE, game.cy * TILE); // Mission Control says what comes next
     }
     if (lastAct === 1 && game.state.act === 2 && lastActGame === game) {
       notice('Act 1 complete! Act 2 · Arrival and growth: prepare for the second ship (see Operation 04).');
@@ -950,6 +1150,7 @@ function frame(now: number) {
   }
   fx.update(game, now);
   if (scene.render(game, view, fx, now)) overlay.draw(game, view, fx, now);
+  control.update(game, now);
   alertsPanel.update(now);
   minimap.update(now);
   panelTimer += dt;
@@ -957,12 +1158,19 @@ function frame(now: number) {
   requestAnimationFrame(frame);
 }
 
+const introOn = new URLSearchParams(location.search).get('intro') !== '0';
 history.replaceState(null, '', gameUrl(game));
+if (game.inPrologue()) {
+  if (introOn) openTitle();
+  else startRover();
+}
 renderPanels();
 requestAnimationFrame(frame);
 (window as unknown as { game: () => Game }).game = () => game;
 // Read-only snapshot of the camera, selection and placing mode (for the e2e tests and debugging).
 (window as unknown as { view: () => View }).view = () => structuredClone(view);
+// What Mission Control is saying, has waiting and has said (for the e2e tests and debugging).
+(window as unknown as { control: () => ReturnType<MissionControl['status']> }).control = () => control.status();
 // Page position of a tile's centre through the 3D camera (for the e2e tests and debugging).
 (window as unknown as { tileOnPage: (tx: number, ty: number) => { x: number; y: number } }).tileOnPage = (tx, ty) => {
   scene.mapAt(view, 0, 0); // bring the camera up to date with the view

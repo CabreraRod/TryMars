@@ -4,7 +4,7 @@ import { FLAT, LANDER_CX, LANDER_CY, MOUNTAIN, generateWorld } from '../engine/w
 import { Heights } from '../web/scene/terrain.ts';
 import { MAP_PX, MAX_ZOOM, clampCamera, sectorName, type View } from '../web/view.ts';
 
-const view = (zoom: number, camX: number, camY: number): View => ({ placing: null, hover: null, selected: null, zoom, camX, camY });
+const view = (zoom: number, camX: number, camY: number): View => ({ placing: null, hover: null, selected: null, yaw: 0, chaseDist: 5, zoom, camX, camY });
 
 describe('camera', () => {
   it('stays on the map at every zoom', () => {

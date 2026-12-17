@@ -75,7 +75,14 @@ npm run dev
 
 Open http://localhost:5173. Add `?seed=123` to replay a map.
 
-- The landing: click the ground to drive the rover. "Choose landing site" shows valid ground in
+- The start: the rover lands under a parachute while Mission Control introduces the mission.
+  `Esc` skips it. The voice is the browser's own (a Spanish or English voice has to be
+  available; Edge and Chrome have good ones) and the subtitles always show. Change the language or
+  turn it off on the title screen or under "Voice" in the bottom bar. `&intro=0` skips the title.
+- The rover view: arrow keys or `W A S D` drive, dragging looks around, `V` switches to the map.
+  Mission Control picks up to three sites from orbit, shown as beams of light. Drive to each to
+  find out whether it is fit to land: one of them usually is not.
+- The landing: you can also click the ground to drive the rover. "Choose landing site" shows valid ground in
   green; a site needs a flat, surveyed 4×4 area within 8 tiles of the mountain and 11 or more
   from any burrow. "Let the computer choose" takes the best one surveyed, and after 2 sols the
   ship picks for itself. Sol 0 is the touchdown, so searching costs no colony time. "Skip the

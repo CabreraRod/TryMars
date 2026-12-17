@@ -69,7 +69,38 @@ describe('the rover', () => {
     const g = start(3);
     expect(g.canPlace('solar', 24, 24)).toMatch(/before the cargo ship/);
     expect(operations(g).map((o) => o.id)).toEqual(['00']);
-    expect(currentObjective(g)?.mission.id).toBe('rover');
+    expect(currentObjective(g)?.mission.id).toBe('inspect');
+  });
+});
+
+describe('the recommended sites', () => {
+  it('are up to three, apart from each other, with at least one good and a trap on most maps', () => {
+    let traps = 0;
+    for (let seed = 1; seed <= 40; seed++) {
+      const g = start(seed);
+      const c = g.state.candidates;
+      expect(c.length, `seed ${seed}`).toBeGreaterThanOrEqual(2);
+      expect(c.every((x) => x.verdict === null)).toBe(true);
+      for (const a of c) for (const b of c) if (a !== b) expect(Math.hypot(a.tx - b.tx, a.ty - b.ty)).toBeGreaterThanOrEqual(9);
+      const full = surveyed(seed);
+      const ok = c.filter((x) => full.siteReport(x.tx, x.ty).why === null);
+      expect(ok.length, `seed ${seed}`).toBeGreaterThanOrEqual(1);
+      if (ok.length < c.length) traps++;
+    }
+    expect(traps).toBeGreaterThan(30);
+  }, 30_000);
+
+  it('are judged when the rover gets there, and the verdict matches the survey', () => {
+    for (const seed of [3, 5, 9]) {
+      const g = start(seed);
+      for (const c of g.state.candidates) {
+        g.order({ type: 'rover', tx: c.tx, ty: c.ty });
+        for (let i = 0; i < 250 && !c.verdict; i++) g.step();
+        expect(c.verdict).not.toBeNull();
+        expect(g.siteReport(c.tx, c.ty).why === null).toBe(c.verdict === 'good');
+      }
+      expect(g.state.objectivesDone).toContain('inspect');
+    }
   });
 });
 
