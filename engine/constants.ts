@@ -100,15 +100,20 @@ export function joulesPerTick(watts: number): number {
 
 export const MJ = 1_000_000;
 
-export type Material = 'ice' | 'water' | 'o2' | 'h2' | 'regolith' | 'parts' | 'module' | 'specimen' | 'co2' | 'ch4' | 'food' | 'J';
-export const MATERIALS: Material[] = ['ice', 'water', 'o2', 'h2', 'regolith', 'parts', 'module', 'specimen', 'co2', 'ch4', 'food', 'J'];
+export type Material = 'ice' | 'water' | 'o2' | 'h2' | 'regolith' | 'ore' | 'metal' | 'parts' | 'module' | 'specimen' | 'co2' | 'ch4' | 'food' | 'J';
+export const MATERIALS: Material[] = ['ice', 'water', 'o2', 'h2', 'regolith', 'ore', 'metal', 'parts', 'module', 'specimen', 'co2', 'ch4', 'food', 'J'];
 /** Mass of one unit of each material, kg. Energy has no mass. */
 export const KG_PER_UNIT: Record<Material, number> = {
   ice: 1,
   water: 1,
   o2: 1,
   h2: 1,
+  /** Loose ground, sintered in place into foundations and shielding. Shown as "Stone". */
   regolith: 1,
+  /** Iron oxide (Fe2O3), from the veins at the foot of the mountain. */
+  ore: 1,
+  /** Iron. */
+  metal: 1,
   parts: 5,
   module: 10,
   /** Remains of a killed alien, carried to a research lab. */
@@ -140,7 +145,8 @@ export type BuildingKind =
   | 'fueldepot'
   | 'armory'
   | 'berm'
-  | 'outpost';
+  | 'outpost'
+  | 'smelter';
 
 export interface BuildingSpec {
   name: string;
@@ -149,6 +155,8 @@ export interface BuildingSpec {
   /** Builder-ticks of work once all parts are on site. */
   buildTicks: number;
   hp: number;
+  /** Stone the site needs as well, kg: robots sinter it in place into foundations and shielding. */
+  stone?: number;
   /** Draw while working, W. */
   power: number;
   /** Peak generation, W. */
@@ -182,10 +190,10 @@ export const BUILDINGS: Record<BuildingKind, BuildingSpec> = {
   },
   solar: { name: 'Solar panel', parts: 4, buildTicks: 40, hp: 80, power: 0, solar: 3000, key: '1', help: '3 kW peak in daylight. Dust storms cut output.' },
   battery: { name: 'Battery', parts: 6, buildTicks: 50, hp: 100, power: 0, storage: 150 * MJ, key: '2', help: 'Stores 150 MJ for the night.' },
-  pad: { name: 'Charging pad', parts: 5, buildTicks: 40, hp: 100, power: 0, chargeW: 6000, key: '3', help: 'Recharges robots at 6 kW.' },
+  pad: { name: 'Charging pad', parts: 5, stone: 30, buildTicks: 40, hp: 100, power: 0, chargeW: 6000, key: '3', help: 'Recharges robots at 6 kW.' },
   waterplant: {
     name: 'Water plant',
-    parts: 8,
+    parts: 8, stone: 20,
     buildTicks: 60,
     hp: 120,
     power: 3000,
@@ -196,18 +204,32 @@ export const BUILDINGS: Record<BuildingKind, BuildingSpec> = {
   },
   printer: {
     name: 'Parts printer',
-    parts: 10,
+    parts: 10, stone: 20,
     buildTicks: 70,
     hp: 120,
     power: 3000,
-    recipe: { inputs: { regolith: 5 }, outputs: { parts: 1 }, ticks: 25 },
+    recipe: { inputs: { metal: 5 }, outputs: { parts: 1 }, ticks: 25 },
     outputCap: 60,
     key: '5',
-    help: 'Sinters regolith into parts (5 kg each). Needs regolith from a miner.',
+    help: 'Prints parts from metal (5 kg each). Needs a smelter.',
+  },
+  // Direct reduction of iron ore with hydrogen: Fe2O3 + 3 H2 -> 2 Fe + 3 H2O.
+  // By mass 160 + 6 = 112 + 54, halved to whole kilograms: 80 + 3 = 56 + 27.
+  // The 27 kg of water is what electrolysis needs to make the 3 kg of hydrogen again.
+  smelter: {
+    name: 'Smelter',
+    parts: 12, stone: 40,
+    buildTicks: 80,
+    hp: 150,
+    power: 3000,
+    recipe: { inputs: { ore: 80, h2: 3 }, outputs: { metal: 56, water: 27 }, ticks: 120 },
+    outputCap: 200,
+    key: 'e',
+    help: 'Turns iron ore into metal with hydrogen from an electrolyzer. The reaction gives the water back, so a little ice goes a long way.',
   },
   electrolyzer: {
     name: 'Electrolyzer',
-    parts: 10,
+    parts: 10, stone: 20,
     buildTicks: 70,
     hp: 120,
     power: 4000,
@@ -218,22 +240,22 @@ export const BUILDINGS: Record<BuildingKind, BuildingSpec> = {
   },
   habitat: {
     name: 'Habitat',
-    parts: 20,
+    parts: 20, stone: 150,
     buildTicks: 150,
     hp: 300,
     power: 1000,
     key: '7',
     help: `Home for the crew. Needs power, ${HABITAT_WATER_KG} kg water and ${HABITAT_O2_KG} kg oxygen when they land.`,
   },
-  turret: { name: 'Laser turret', parts: 8, buildTicks: 50, hp: 200, power: 300, key: '8', help: 'Steady beam, 7-tile range. 0.3 kW idle, 2.5 kW firing.' },
-  robotbay: { name: 'Robot bay', parts: 12, buildTicks: 80, hp: 150, power: 3000, key: '9', help: 'Assembles a new robot from 10 parts.' },
+  turret: { name: 'Laser turret', parts: 8, stone: 20, buildTicks: 50, hp: 200, power: 300, key: '8', help: 'Steady beam, 7-tile range. 0.3 kW idle, 2.5 kW firing.' },
+  robotbay: { name: 'Robot bay', parts: 12, stone: 40, buildTicks: 80, hp: 150, power: 3000, key: '9', help: 'Assembles a new robot from 10 parts.' },
   // Off the grid: its own panel and battery (OUTPOST_*), so it has no power, solar or storage here.
-  outpost: { name: 'Outpost', parts: 12, buildTicks: 80, hp: 150, power: 0, act: 2, key: 'o', help: 'A forward base beside distant ice or minerals. It digs them by itself, charges robots and mends fallen ones, off the grid. It uses up parts as supplies: robots bring them, and without them it shuts down.' },
+  outpost: { name: 'Outpost', parts: 12, stone: 40, buildTicks: 80, hp: 150, power: 0, act: 2, key: 'o', help: 'A forward base beside distant ice or iron ore. It digs them by itself, charges robots and mends fallen ones, off the grid. It uses up parts as supplies: robots bring them, and without them it shuts down.' },
   // Heaped from the ground it stands on: robot time, no parts (and nothing for the ledger to move).
   berm: { name: 'Earth berm', parts: 0, buildTicks: 24, hp: 80, power: 0, key: 'b', help: 'A bank of regolith: drag to draw a line. Aliens go round it or dig through it; robots next to it take half damage, and spit has to clear it. Costs robot time, no parts.' },
   lab: {
     name: 'Research lab',
-    parts: 12,
+    parts: 12, stone: 30,
     buildTicks: 80,
     hp: 120,
     power: 2000,
@@ -244,7 +266,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingSpec> = {
   // co2, h2, ch4, water, o2 and food, 5 for parts, 10 for a weapon module).
   co2capture: {
     name: 'CO2 capture',
-    parts: 10,
+    parts: 10, stone: 20,
     buildTicks: 70,
     hp: 120,
     power: 1500,
@@ -255,7 +277,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingSpec> = {
   },
   greenhouse: {
     name: 'Greenhouse',
-    parts: 12,
+    parts: 12, stone: 40,
     buildTicks: 90,
     hp: 120,
     power: 1500,
@@ -269,7 +291,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingSpec> = {
   },
   sabatier: {
     name: 'Sabatier reactor',
-    parts: 12,
+    parts: 12, stone: 20,
     buildTicks: 80,
     hp: 120,
     power: 1000,
@@ -282,7 +304,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingSpec> = {
   },
   fueldepot: {
     name: 'Fuel depot',
-    parts: 8,
+    parts: 8, stone: 40,
     buildTicks: 50,
     hp: 150,
     power: 0,
@@ -292,7 +314,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingSpec> = {
   },
   armory: {
     name: 'Armory',
-    parts: 12,
+    parts: 12, stone: 40,
     buildTicks: 80,
     hp: 150,
     power: 2000,
@@ -306,7 +328,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingSpec> = {
 };
 
 export const BUILDABLE: BuildingKind[] = [
-  'solar', 'battery', 'pad', 'waterplant', 'printer', 'electrolyzer', 'habitat', 'turret', 'berm', 'robotbay', 'lab',
+  'solar', 'battery', 'pad', 'waterplant', 'electrolyzer', 'smelter', 'printer', 'habitat', 'turret', 'berm', 'robotbay', 'lab',
   'co2capture', 'greenhouse', 'sabatier', 'fueldepot', 'armory', 'outpost',
 ];
 
@@ -351,14 +373,20 @@ export const ROBOT_FULL = 95; // percent: leave the charger above this
 export const ROBOT_CARRY_KG = 30;
 export const MINE_KG = 25;
 export const MINE_TICKS = 25;
-/** Yield (%) of digging on a mineral deposit instead of plain ground. */
+/** Yield (%) of digging ore on a vein, against MINE_KG. */
 export const DEPOSIT_PCT = 250;
-/** Miners walk to a known deposit up to this far (tiles) from where the minerals are needed. */
-export const DEPOSIT_REACH = 9;
-/** With every plant (or printer) full, miners pile up at most this much at the lander, kg, then dig something else. */
-export const MINE_PILE_KG = 200;
-/** Before there is a printer, robots stockpile this much at the lander, kg. */
-export const MINERAL_STOCKPILE = 100;
+/** Share (%) of a building's parts that dismantling it gives back. */
+export const DISMANTLE_PCT = 50;
+/** With this much metal waiting at the lander the smelters are left alone, kg. */
+export const METAL_ENOUGH_KG = 150;
+/** Act 2: hydrogen goes to the fuel reserve first, unless the lander has fewer parts than this. */
+export const PARTS_FEW = 20;
+/** Ore miners lay by at the lander while the smelters are full or not there yet, kg. */
+export const ORE_PILE_KG = 240;
+/** Yield (%) of digging stone: loose ground is easy work. */
+export const STONE_PCT = 200;
+/** Stone kept at the lander beyond what the open sites need, kg. */
+export const STONE_PILE_KG = 60;
 export const ARMED_RANGE = 4 * TILE;
 export const ARMED_DPS = 3;
 export const RESCUE_J = 10 * MJ;
@@ -371,7 +399,7 @@ export const REPAIR_HP = 40;
 
 /** Starting kit delivered by the cargo lander. */
 /** Includes enough for one upgrade on each of the four robots. */
-export const KIT_PARTS = 70;
+export const KIT_PARTS = 100;
 export const KIT_ROBOTS = 4;
 export const KIT_LANDER_J = 40 * MJ;
 export const KIT_ROBOT_CHARGE = 80; // percent
@@ -394,8 +422,8 @@ export interface WaveSpec {
   arrival: boolean;
 }
 export const WAVES: WaveSpec[] = [
-  { tick: 10200, count: 15, hp: 100, dmg: 3, arrival: true },
-  { tick: 10600, count: 13, hp: 120, dmg: 4, arrival: true },
+  { tick: 10200, count: 16, hp: 100, dmg: 3, arrival: true },
+  { tick: 10600, count: 14, hp: 120, dmg: 4, arrival: true },
 ];
 /** The second arrival's assault (Act 2), after the second ship lands at CREW2_TICK. Same scaling as WAVES. */
 export const WAVES2: WaveSpec[] = [

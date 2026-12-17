@@ -67,13 +67,18 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
   (parts, buildTicks, hp, power W; optional solar W, storage J, chargeW, `recipe`,
   `outputCap`, `act` (first act it can be placed in, default 1), hotkey `key`, `help`),
   and to `BUILDABLE` if the player can place it. Hotkeys: digits are Act 1, Act 2 uses
-  lowercase letters (`c g r p k`), the berm is `b`, the outpost `o`; never `w a s d f m` (pan, focus, minimap). Recipes
+  lowercase letters (`c g r p k`), the berm is `b`, the outpost `o`, the smelter `e`; never `w a s d f m` (pan, focus, minimap). Recipes
   must balance by mass: write the chemistry and its integer scaling in a comment. Then
   handle any special behaviour in `engine/game.ts` (power demand in `dispatchPower`,
   production in `runFactories`, routing in `haulJobs`) and its model in `web/scene/models.ts`
   (`building`; its silhouette must be recognisable, the build menu renders it too). A building without inputs (CO2 capture) posts from a
   source account (`atmosphere`), never from nothing; new sources go in `SOURCE_ACCOUNTS`
   (`engine/ledger.ts`).
+- **Metal chain**: ore + H2 -> metal + water (`smelter`), metal -> parts (`printer`), stone sintered into
+  sites (`BuildingSpec.stone`, kg; `Game.siteLacks`). The smelter returns exactly the water its
+  hydrogen took: keep it so. `Game.digOrder` decides what robots dig, `Game.fundedSites` which sites
+  get scarce parts. In Act 2 the fuel chain has first call on hydrogen unless parts are few. The kit
+  (`KIT_PARTS`) must cover the whole chain after a careless opening: 92 left some colonies stuck.
 - **Robot upgrade**: every robot is the same humanoid (`Robot.tools` is what differs). Add to
   `Tool`, `TOOLS` (name, parts, help) and `TOOL_IDS`, give it a `SPECIALTY` entry in
   `engine/game.ts` (job categories it prefers and does at double speed), and its own hardware on
@@ -91,7 +96,7 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
   Without it (tests, the balance check, `&rover=0`) the ship is already down at the map's centre.
   The colony's centre is `state.site` (`game.cx`, `game.cy`, `game.dir()`), never `LANDER_*`. Site
   rules are in `Game.siteReport` (`SITE_*`); a site report may only use what has been explored.
-- **Relief**: `placeRelief` in `engine/world.ts` (mountain, craters, mineral veins) has its own random
+- **Relief**: `placeRelief` in `engine/world.ts` (mountain, craters, ore veins) has its own random
   stream. Nothing walks over the mountain: move entities with `Game.walk` (routes from
   `engine/path.ts`), never `moveToward` directly. The client draws what it says: a crater or a mountain on screen is one in the engine.
 - **Field works**: the berm is a `BuildingKind` that costs no parts (`BERM_MAX`, `COVER_PCT`). It stops
@@ -143,7 +148,7 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
 
 1. Record the baseline: `npm run sim -- 1 20`. It prints `act1 N/M` (Act 1 completed:
    the crew assault beaten) and `won N/M` (the whole campaign: Act 2 complete); currently
-   act1 19/20, won 16/20 (add `--prologue` to play from a landing site the scripted rover picks).
+   act1 20/20, won 15/20 (add `--prologue` to play from a landing site the scripted rover picks).
 2. Change constants only (one idea per change).
 3. Re-run the same sweep, and a wider one (`npm run sim -- 1 100`) for anything that
    moves the result. Compare both rates and the loss reasons against the baseline.

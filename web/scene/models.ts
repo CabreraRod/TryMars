@@ -156,6 +156,16 @@ function building(kind: BuildingKind, pad = true): Model {
       k.box(0.07, 0.1, 0.07, DARK, 0.1, 0.36, 0.28).ball(0.03, '#ff9a4a', 0.1, 0.29, 0.28, 'glow').box(0.4, 0.06, 0.02, WARM, 0.1, 0.22, 0.135, undefined, 'glow');
       return { ...k.done(), top: 0.9 };
     }
+    case 'smelter': {
+      // A squat furnace with a glowing mouth, an ore hopper and a stack.
+      base(k);
+      k.cyl(0.27, 0.33, 0.5, '#6e4636', -0.1, 0.31, -0.04, undefined, undefined, 10).cyl(0.2, 0.27, 0.14, '#5a382b', -0.1, 0.63, -0.04, undefined, undefined, 10);
+      for (const y of [0.2, 0.44]) k.ring(0.31, 0.02, STEEL, -0.1, y, -0.04);
+      k.box(0.2, 0.16, 0.06, DARK, -0.1, 0.18, 0.27).box(0.14, 0.1, 0.02, '#ff8a2a', -0.1, 0.18, 0.305, undefined, 'glow').ball(0.13, '#ff7a1a', -0.1, 0.69, -0.04, 'glow', 0.35);
+      k.cyl(0.05, 0.06, 0.8, GREY, 0.2, 0.46, -0.3).cyl(0.062, 0.062, 0.05, ORANGE, 0.2, 0.8, -0.3);
+      k.cyl(0.2, 0.08, 0.22, ORANGE, 0.28, 0.34, 0.1, [0, H / 2, 0], undefined, 4).box(0.05, 0.24, 0.05, STEEL, 0.28, 0.14, 0.1).box(0.26, 0.05, 0.1, '#c8d2dc', 0.18, 0.1, 0.36).box(0.26, 0.05, 0.1, '#b4bfca', 0.18, 0.15, 0.36);
+      return { ...k.done(), top: 0.95 };
+    }
     case 'electrolyzer': {
       base(k);
       k.box(0.74, 0.18, 0.4, WHITE, 0, 0.14, 0.2);

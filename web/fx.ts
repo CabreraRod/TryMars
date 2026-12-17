@@ -18,7 +18,7 @@ interface Snap {
   /** Footprint in map pixels (buildings) or radius-ish size. */
   size: number;
   built: boolean;
-  /** A berm: it can be levelled on purpose even when finished. */
+  /** It can be taken down on purpose even when finished (everything but the lander). */
   soft?: boolean;
 }
 
@@ -83,9 +83,9 @@ export class Fx {
   private seq = 0;
 
   /**
-   * The client cancelled this construction site: its removal is not a
-   * destruction. Ignored unless `id` is a site (not yet built) in the last
-   * frame, so a stale or wrong id cannot hide a real destruction later.
+   * The client cancelled this site or had this building dismantled: its removal
+   * is not a destruction. Ignored for the lander and unknown ids, and forgotten a
+   * tick later if the building still stands, so it cannot hide a real destruction.
    */
   markCancelled(id: number): void {
     const s = this.snaps.get('b' + id);
@@ -109,7 +109,7 @@ export class Fx {
   private collect(g: Game, out: Map<string, Snap>): void {
     for (const b of g.state.buildings) {
       const size = (b.kind === 'lander' ? 2 : 1) * PX;
-      out.set('b' + b.id, { kind: 'b', hp: b.hp, x: b.tx * PX + size / 2, y: b.ty * PX + size / 2, size, built: b.built, soft: b.kind === 'berm' });
+      out.set('b' + b.id, { kind: 'b', hp: b.hp, x: b.tx * PX + size / 2, y: b.ty * PX + size / 2, size, built: b.built, soft: b.kind !== 'lander' });
     }
     for (const r of g.state.robots) out.set('r' + r.id, { kind: 'r', hp: r.hp, x: px(r.x), y: px(r.y), size: 9, built: true });
     // Watchers never fight, and aliens in the fog must not give their position away.

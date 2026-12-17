@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { playScripted } from '../cli/plan.ts';
 import { careful, roverPilot, runStrategy } from '../cli/strategies.ts';
-import { DEPOSIT_PCT, KIT_PARTS, KIT_ROBOTS, MAX_TOOLS, MINE_KG, MINE_TICKS, PROLOGUE_TICKS, ROBOT_SPEED, SERVO_SPEED, SITE_MOUNTAIN_DIST, SITE_NEST_DIST, TILE, TOOLS, TOOL_IDS } from '../engine/constants.ts';
+import { DEPOSIT_PCT, KIT_PARTS, KIT_ROBOTS, MAX_TOOLS, MINE_KG, MINE_TICKS, PROLOGUE_TICKS, ROBOT_SPEED, SERVO_SPEED, SITE_MOUNTAIN_DIST, SITE_NEST_DIST, STONE_PCT, TILE, TOOLS, TOOL_IDS } from '../engine/constants.ts';
 import { Game, robotSpeed } from '../engine/game.ts';
 import { currentObjective, operations } from '../engine/objectives.ts';
 import { loadGame, parseSave, replayTo, saveGame, serializeSave } from '../engine/persist.ts';
@@ -181,7 +181,7 @@ describe('robot upgrades', () => {
     expect(r.fitPending).toBeNull();
   });
 
-  it('servo legs walk faster; a drill digs twice as much, and a vein more still', () => {
+  it('servo legs walk faster; a drill digs twice as much', () => {
     const g = new Game(1);
     for (const c of ['scout', 'mine', 'haul', 'build', 'repair'] as const) g.order({ type: 'priority', category: c, value: 0 });
     g.step();
@@ -189,20 +189,21 @@ describe('robot upgrades', () => {
     expect(robotSpeed(a)).toBe(ROBOT_SPEED);
     a.tools = ['servos'];
     expect(robotSpeed(a)).toBe(SERVO_SPEED);
-    const dig = (tile: { tx: number; ty: number }) => {
-      const before = g.state.stats.mineralsMined;
-      b.task = { type: 'mine', what: 'regolith', dest: g.lander()!.id, x: tile.tx * TILE + 50, y: tile.ty * TILE + 50, phase: 'dig', work: MINE_TICKS - 1 };
+    const dig = (tile: { tx: number; ty: number }, what: 'regolith' | 'ore') => {
+      const mined = () => (what === 'ore' ? g.state.stats.oreMined : g.state.stats.stoneMined);
+      const before = mined();
+      b.task = { type: 'mine', what, dest: g.lander()!.id, x: tile.tx * TILE + 50, y: tile.ty * TILE + 50, phase: 'dig', work: MINE_TICKS - 1 };
       g.step();
-      const kg = g.state.stats.mineralsMined - before;
+      const kg = mined() - before;
       for (let i = 0; i < 400 && b.task; i++) g.step();
       return kg;
     };
     const plain = { tx: 24, ty: 26 };
     expect(g.world.minerals[plain.ty * 48 + plain.tx]).toBe(0);
-    expect(dig(plain)).toBe(Math.floor(MINE_KG / 2));
+    expect(dig(plain, 'regolith')).toBe(Math.floor((Math.floor(MINE_KG / 2) * STONE_PCT) / 100));
     b.tools = ['mining'];
-    expect(dig(plain)).toBe(MINE_KG);
-    expect(dig(g.world.mineralTiles[0])).toBe(Math.floor((MINE_KG * DEPOSIT_PCT) / 100));
+    expect(dig(plain, 'regolith')).toBe(Math.floor((MINE_KG * STONE_PCT) / 100));
+    expect(dig(g.world.mineralTiles[0], 'ore')).toBe(Math.floor((MINE_KG * DEPOSIT_PCT) / 100));
     expect(g.ledger.audit()).toEqual([]);
   });
 });

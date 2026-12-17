@@ -176,7 +176,9 @@ export class Overlay {
     const w = Math.min((b.kind === 'lander' ? 52 : 30) * this.k, this.scene.tilePx() * (b.kind === 'lander' ? 1.4 : 0.8));
     let y = top.y;
     if (!b.built) {
-      const parts = spec.parts ? b.partsDelivered / spec.parts : 1;
+      // Delivered so far, parts and stone together.
+      const want = spec.parts + (spec.stone ?? 0) / 10;
+      const parts = want ? 1 - (g.siteLacks(b, 'parts') + g.siteLacks(b, 'regolith') / 10) / want : 1;
       this.bar(top.x, y, w, parts < 1 ? parts : b.progress / spec.buildTicks, parts < 1 ? '#c9d6e2' : '#ffd257');
       y -= 9;
     } else {

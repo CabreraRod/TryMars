@@ -52,8 +52,8 @@ import {
   DUST_FACTOR,
   DUST_START,
   DEPOSIT_PCT,
-  DEPOSIT_REACH,
   DESCENT_TICKS,
+  DISMANTLE_PCT,
   HABITAT_O2_KG,
   HABITAT_WATER_KG,
   HOSTILITY_MAX,
@@ -82,8 +82,11 @@ import {
   MAP_H,
   MAP_W,
   MAX_TOOLS,
-  MINERAL_STOCKPILE,
-  MINE_PILE_KG,
+  ORE_PILE_KG,
+  METAL_ENOUGH_KG,
+  PARTS_FEW,
+  STONE_PCT,
+  STONE_PILE_KG,
   PROLOGUE_TICKS,
   REVEAL_ROVER,
   ROVER_SPEED,
@@ -199,7 +202,7 @@ export interface Building {
 export type Task =
   | { type: 'build'; site: number; phase: 'fetch' | 'deliver' | 'work' }
   | { type: 'repair'; target: number; phase: 'fetch' | 'deliver' | 'work'; work: number }
-  | { type: 'mine'; what: 'ice' | 'regolith'; dest: number; x: number; y: number; phase: 'go' | 'dig' | 'deliver'; work: number }
+  | { type: 'mine'; what: Dug; dest: number; x: number; y: number; phase: 'go' | 'dig' | 'deliver'; work: number }
   | { type: 'haul'; from: number; to: number; material: Material; phase: 'pickup' | 'deliver' }
   | { type: 'rescue'; target: number }
   /** Drag a robot that is out of action to the lander and put it back on its feet. */
@@ -321,7 +324,9 @@ export interface SiteReport {
   nest: number | null;
 }
 
-export type MinerMode = 'auto' | 'ice' | 'regolith';
+/** What robots dig: water ice, stone (loose regolith) or iron ore. */
+export type Dug = 'ice' | 'regolith' | 'ore';
+export type MinerMode = 'auto' | Dug;
 
 export interface State {
   seed: number;
@@ -357,8 +362,10 @@ export interface State {
     waterMade: number;
     o2Made: number;
     partsPrinted: number;
-    /** Minerals dug, kg. */
-    mineralsMined: number;
+    /** Stone and iron ore dug, and metal smelted, kg. */
+    stoneMined: number;
+    oreMined: number;
+    metalMade: number;
     /** Robot upgrades fitted. */
     toolsFitted: number;
     aliensKilled: number;
@@ -552,7 +559,7 @@ export function robotSpeed(r: Robot): number {
  * Version of the simulation rules. Bump it whenever a change can alter the
  * outcome of an existing order log (balance, rules, RNG use); saves record it.
  */
-export const GAME_VERSION = '0.7.1';
+export const GAME_VERSION = '0.8.0';
 
 export class Game {
   state: State;
@@ -606,7 +613,7 @@ export class Game {
       outcome: null,
       outcomeReason: '',
       waveIndex: 0,
-      stats: { waterMade: 0, o2Made: 0, partsPrinted: 0, mineralsMined: 0, toolsFitted: 0, aliensKilled: 0, robotsBuilt: 0, repairs: 0, bermsBuilt: 0, outpostKg: 0, robotsRecovered: 0, observersSeen: 0, raids: 0, specimens: 0, nestsDestroyed: 0, co2Captured: 0, ch4Made: 0, foodMade: 0, modulesMade: 0 },
+      stats: { waterMade: 0, o2Made: 0, partsPrinted: 0, stoneMined: 0, oreMined: 0, metalMade: 0, toolsFitted: 0, aliensKilled: 0, robotsBuilt: 0, repairs: 0, bermsBuilt: 0, outpostKg: 0, robotsRecovered: 0, observersSeen: 0, raids: 0, specimens: 0, nestsDestroyed: 0, co2Captured: 0, ch4Made: 0, foodMade: 0, modulesMade: 0 },
       objectivesDone: [],
       hashes: [],
       explored: new Array<number>(MAP_W * MAP_H).fill(0),
@@ -944,17 +951,27 @@ export class Game {
     if (kind === 'outpost') return this.outpostWhy(tx, ty);
     return null;
   }
+  /** Parts that dismantling a finished building gives back. */
+  dismantleParts(b: Building): number {
+    return b.built ? Math.floor((BUILDINGS[b.kind].parts * DISMANTLE_PCT) / 100) : 0;
+  }
+  /** What a site still needs of `m`, in units. */
+  siteLacks(b: Building, m: 'parts' | 'regolith'): number {
+    if (b.built) return 0;
+    const spec = BUILDINGS[b.kind];
+    return Math.max(0, (m === 'parts' ? spec.parts : (spec.stone ?? 0)) - this.stock(b, m));
+  }
   /** Why an outpost cannot stand on tile (tx, ty), or null. */
   private outpostWhy(tx: number, ty: number): string | null {
     const all = this.state.buildings.filter((b) => b.kind === 'outpost');
     if (all.length >= OUTPOST_MAX) return `At most ${OUTPOST_MAX} outposts`;
     if (tileDist(tx, ty, this.cx, this.cy) < OUTPOST_MIN_DIST) return `Too close to the lander: at least ${OUTPOST_MIN_DIST} tiles`;
     if (all.some((b) => tileDist(tx, ty, b.tx, b.ty) < OUTPOST_SPACING)) return 'Too close to another outpost';
-    if (!this.depositAt(tx, ty)) return 'Needs ice or a mineral vein right beside it';
+    if (!this.depositAt(tx, ty)) return 'Needs ice or an ore vein right beside it';
     return null;
   }
   /** What an outpost on tile (tx, ty) digs: the commoner of ice and minerals on it and around it (ice on ties). */
-  depositAt(tx: number, ty: number): 'ice' | 'regolith' | null {
+  depositAt(tx: number, ty: number): 'ice' | 'ore' | null {
     let ice = 0;
     let ore = 0;
     for (let y = ty - 1; y <= ty + 1; y++) {
@@ -964,7 +981,7 @@ export class Game {
         else if (this.world.minerals[y * MAP_W + x]) ore++;
       }
     }
-    return ice + ore === 0 ? null : ice >= ore ? 'ice' : 'regolith';
+    return ice + ore === 0 ? null : ice >= ore ? 'ice' : 'ore';
   }
   /** A built outpost with supplies left: the only kind that works. */
   supplied(b: Building): boolean {
@@ -1141,6 +1158,7 @@ export class Game {
 
   private applyOrder(o: Order): void {
     const s = this.state;
+    const L = this.ledger;
     switch (o.type) {
       case 'place': {
         const why = this.canPlace(o.kind, o.tx, o.ty);
@@ -1150,9 +1168,14 @@ export class Game {
       }
       case 'cancel': {
         const b = this.building(o.id);
-        // A berm can be levelled at any time; other buildings only while they are sites.
-        if (!b || (b.built && b.kind !== 'berm')) return;
+        if (!b || b.kind === 'lander') return;
         const l = this.lander();
+        if (b.built && b.kind !== 'berm') {
+          // Dismantled: part of what it is made of comes back, with what it held (its charge is lost).
+          L.post('J', bAcc(b), 'curtailed', this.stock(b, 'J'));
+          if (l) L.post('parts', 'embodied', bAcc(l), this.dismantleParts(b));
+          this.event('info', `${BUILDINGS[b.kind].name} dismantled.`);
+        }
         if (l) this.ledger.transferAll(bAcc(b), bAcc(l));
         else this.ledger.transferAll(bAcc(b), 'wreck');
         s.buildings = s.buildings.filter((x) => x !== b);
@@ -1399,7 +1422,7 @@ export class Game {
       const m = this.world.mountainTiles.find((t) => ex[t.ty * MAP_W + t.tx] === 1);
       if (m) {
         s.mountainFound = true;
-        this.event('good', `Mountain sighted to the ${this.dir(m.tx * TILE, m.ty * TILE)}. Mineral veins surface along its foot.`);
+        this.event('good', `Mountain sighted to the ${this.dir(m.tx * TILE, m.ty * TILE)}. Veins of iron ore surface along its foot.`);
       }
     }
     this.world.iceClusters.forEach((c, i) => {
@@ -1727,9 +1750,9 @@ export class Game {
       let score = dist2(a.x, a.y, c.x, c.y);
       const k = b.kind;
       if (a.role === 'raid' && a.lvl <= 2) {
-        if (k === 'waterplant' || k === 'printer' || k === 'outpost') score = Math.floor((score * 3) / 10);
+        if (k === 'waterplant' || k === 'printer' || k === 'smelter' || k === 'outpost') score = Math.floor((score * 3) / 10);
       } else if (a.role === 'raid' && a.lvl === 3) {
-        if (k === 'waterplant' || k === 'printer' || k === 'electrolyzer' || k === 'robotbay' || k === 'outpost' || k === 'solar' || k === 'battery') score = Math.floor((score * 3) / 10);
+        if (k === 'waterplant' || k === 'printer' || k === 'smelter' || k === 'electrolyzer' || k === 'robotbay' || k === 'outpost' || k === 'solar' || k === 'battery') score = Math.floor((score * 3) / 10);
       } else if (a.role === 'raid') {
         if (k === 'solar' || k === 'battery') score = Math.floor((score * 2) / 10);
         else if (k === 'habitat') score = Math.floor((score * 4) / 10);
@@ -2160,7 +2183,7 @@ export class Game {
       b.work = 0;
       L.post(what, 'ground', acc, OUTPOST_DIG_KG);
       s.stats.outpostKg += OUTPOST_DIG_KG;
-      if (what === 'regolith') s.stats.mineralsMined += OUTPOST_DIG_KG;
+      if (what === 'ore') s.stats.oreMined += OUTPOST_DIG_KG;
       for (const n of s.nests) if (n.hp > 0 && tileDist(b.tx, b.ty, n.tx, n.ty) <= NEST_TERRITORY) this.addHostility(n, HOST_MINE);
     }
   }
@@ -2194,6 +2217,7 @@ export class Game {
           s.stats.waterMade += b.kind === 'waterplant' ? (rec.outputs.water ?? 0) : 0;
           s.stats.o2Made += rec.outputs.o2 ?? 0;
           s.stats.partsPrinted += rec.outputs.parts ?? 0;
+          s.stats.metalMade += rec.outputs.metal ?? 0;
           s.stats.ch4Made += rec.outputs.ch4 ?? 0;
           s.stats.foodMade += rec.outputs.food ?? 0;
           s.stats.modulesMade += rec.outputs.module ?? 0;
@@ -2338,6 +2362,23 @@ export class Game {
     return null;
   }
 
+  /**
+   * Sites that may draw on `parts` parts at the lander: oldest first, each taking all it lacks before
+   * the next. Spread over every site at once, scarce parts would finish none of them.
+   */
+  private fundedSites(parts: number): Set<number> {
+    const out = new Set<number>();
+    let left = parts;
+    for (const b of this.state.buildings) {
+      const lack = this.siteLacks(b, 'parts');
+      if (lack === 0) continue;
+      if (left <= 0) break;
+      out.add(b.id);
+      left -= lack;
+    }
+    return out;
+  }
+
   /** Is it worth going for a fallen robot now? Not without parts to mend it, nor unarmed into a fight. */
   private canRecover(r: Robot, fallen: Robot): boolean {
     return !!this.mendingPlace(fallen) && (r.armed || !this.danger(fallen.x, fallen.y));
@@ -2352,11 +2393,18 @@ export class Game {
     if (!l) return null;
     const lp = this.stock(l, 'parts');
     if (c === 'build') {
+      const funded = this.fundedSites(lp);
       const sites = this.state.buildings.filter(
-        (b) => !b.built && (b.partsDelivered === BUILDINGS[b.kind].parts || lp > 0) && !this.reservedBy((t) => t.type === 'build' && t.site === b.id),
+        (b) => {
+          if (b.built || this.reservedBy((t) => t.type === 'build' && t.site === b.id)) return false;
+          const parts = this.siteLacks(b, 'parts');
+          const stone = this.siteLacks(b, 'regolith');
+          // Ready to assemble, or something it lacks is waiting at the lander.
+          return (!parts && !stone) || (parts > 0 && funded.has(b.id)) || (stone > 0 && this.stock(l, 'regolith') > 0);
+        },
       );
       const site = this.nearest(r, sites, buildingCenter);
-      if (site) return { type: 'build', site: site.id, phase: site.partsDelivered === BUILDINGS[site.kind].parts ? 'work' : 'fetch' };
+      if (site) return { type: 'build', site: site.id, phase: this.siteLacks(site, 'parts') || this.siteLacks(site, 'regolith') ? 'fetch' : 'work' };
     }
     if (c === 'repair') {
       const hurt = this.state.buildings.filter(
@@ -2414,62 +2462,72 @@ export class Game {
     return d ? { type: 'collect', drop: d.id, to: lab.id, phase: 'pickup' } : null;
   }
 
-  private mineJob(r: Robot): Task | null {
+  /** The smelters have work to do: not while plenty of metal lies waiting. */
+  private wantsMetal(): boolean {
+    const l = this.lander();
+    return !!l && this.stock(l, 'metal') < METAL_ENOUGH_KG;
+  }
+
+  /**
+   * What the colony is short of, most pressing first: stone for the open
+   * sites, then ice for a water plant running dry, ore for the smelters, and
+   * only then stocks to lay by. Nobody digs ice before there is a plant to melt it.
+   */
+  private digOrder(): Dug[] {
     const s = this.state;
-    const plants = s.buildings.filter((b) => b.kind === 'waterplant' && b.built);
-    const printers = s.buildings.filter((b) => b.kind === 'printer' && b.built);
     const l = this.lander()!;
-    let what: 'ice' | 'regolith' = 'ice';
-    if (s.minerMode !== 'auto') what = s.minerMode;
-    else {
-      const printerHungry = printers.some((p) => this.stock(p, 'regolith') < 15);
-      const plantHungry = plants.some((p) => this.stock(p, 'ice') < 20);
-      if (printers.length && printerHungry && (!plantHungry || this.stock(l, 'parts') < 10)) what = 'regolith';
-      else if (!printers.length && !plants.length) what = this.stock(l, 'regolith') < MINERAL_STOCKPILE ? 'regolith' : 'ice';
-      else if (plants.length) what = 'ice';
-      else if (printers.length) what = 'regolith';
-      else what = 'ice';
+    const built = s.buildings.filter((b) => b.built);
+    const plants = built.filter((b) => b.kind === 'waterplant');
+    const smelters = this.wantsMetal() ? built.filter((b) => b.kind === 'smelter') : [];
+    let stone = 0;
+    for (const b of s.buildings) stone += this.siteLacks(b, 'regolith');
+    const haveStone = this.stock(l, 'regolith');
+    const out: Dug[] = [];
+    if (stone > haveStone) out.push('regolith');
+    if (plants.some((b) => this.stock(b, 'ice') < 20)) out.push('ice');
+    if (smelters.some((b) => this.stock(b, 'ore') < 80)) out.push('ore');
+    if (haveStone < stone + STONE_PILE_KG) out.push('regolith');
+    if (plants.some((b) => this.stock(b, 'ice') < 60)) out.push('ice');
+    if (smelters.some((b) => this.stock(b, 'ore') < 160) || this.stock(l, 'ore') < ORE_PILE_KG) out.push('ore');
+    return out;
+  }
+
+  private mineJob(r: Robot): Task | null {
+    const mode = this.state.minerMode;
+    for (const what of this.digOrder()) {
+      if (mode !== 'auto' && what !== mode) continue;
+      const t = this.digTask(r, what);
+      if (t) return t;
     }
-    const capKg = 60;
-    const room = (m: 'ice' | 'regolith') => (m === 'ice' ? plants : printers).filter((b) => this.stock(b, m) < capKg);
-    if (!room(what).length && this.stock(l, what) >= MINE_PILE_KG) {
-      // Nobody needs more of it: dig the other, unless the player chose, or that is piled up too.
-      const other = what === 'ice' ? 'regolith' : 'ice';
-      if (s.minerMode !== 'auto' || (!room(other).length && this.stock(l, other) >= MINE_PILE_KG)) return null;
-      what = other;
-    }
-    const dests = room(what);
-    const dest = this.nearest(r, dests, buildingCenter) ?? l;
+    return null;
+  }
+
+  /** The nearest place to dig `what`, and where to take it, or null when none is known. */
+  private digTask(r: Robot, what: Dug): Task | null {
+    const s = this.state;
+    const l = this.lander()!;
+    const pool = what === 'ice'
+      ? s.buildings.filter((b) => b.kind === 'waterplant' && b.built && this.stock(b, 'ice') < 60)
+      : what === 'ore' ? s.buildings.filter((b) => b.kind === 'smelter' && b.built && this.stock(b, 'ore') < 160) : [];
+    const dest = this.nearest(r, pool, buildingCenter) ?? l;
     const dc = buildingCenter(dest);
-    // Plain ground beside where it is needed: the first side that is not a slope.
-    const sides = [[0, 150], [150, 0], [-150, 0], [0, -150]].map(([dx, dy]) => ({ x: dc.x + dx, y: dc.y + dy }));
-    const flat = sides.find((p) => p.x >= 0 && p.y >= 0 && p.x < MAP_W * TILE && p.y < MAP_H * TILE && this.world.ground[Math.floor(p.y / TILE) * MAP_W + Math.floor(p.x / TILE)] !== MOUNTAIN);
-    let { x, y } = flat ?? sides[0];
-    if (what === 'ice') {
-      // Dig at the explored ice tile closest to where it will be delivered,
-      // avoiding known alien territory unless it is four times closer.
-      let best: { tx: number; ty: number } | undefined;
-      let bd = Infinity;
-      for (const it of this.world.iceTiles) {
-        if (!this.isExplored(it.tx, it.ty)) continue;
-        let d = dist2(dc.x, dc.y, it.tx * TILE + 50, it.ty * TILE + 50);
-        if (this.territoryAt(it.tx, it.ty)?.inside) d *= 4;
-        if (d < bd) { bd = d; best = it; }
-      }
-      if (!best) return null;
-      x = best.tx * TILE + 50;
-      y = best.ty * TILE + 50;
+    if (what === 'regolith') {
+      // Stone is everywhere: the first side of the lander that is not a slope.
+      const sides = [[0, 150], [150, 0], [-150, 0], [0, -150]].map(([dx, dy]) => ({ x: dc.x + dx, y: dc.y + dy }));
+      const at = sides.find((p) => p.x >= 0 && p.y >= 0 && p.x < MAP_W * TILE && p.y < MAP_H * TILE && this.world.ground[Math.floor(p.y / TILE) * MAP_W + Math.floor(p.x / TILE)] !== MOUNTAIN) ?? sides[0];
+      return { type: 'mine', what, dest: dest.id, x: at.x, y: at.y, phase: 'go', work: 0 };
     }
-    else {
-      // Minerals can be dug anywhere, but a known vein within reach yields far more.
-      let bd = (DEPOSIT_REACH * TILE) * (DEPOSIT_REACH * TILE) + 1;
-      for (const m of this.world.mineralTiles) {
-        if (!this.isExplored(m.tx, m.ty) || this.territoryAt(m.tx, m.ty)?.inside || this.occupied(m.tx, m.ty)) continue;
-        const d = dist2(dc.x, dc.y, m.tx * TILE + 50, m.ty * TILE + 50);
-        if (d < bd) { bd = d; x = m.tx * TILE + 50; y = m.ty * TILE + 50; }
-      }
+    // The known tile closest to where it goes, avoiding alien territory unless it is four times closer.
+    let best: { tx: number; ty: number } | undefined;
+    let bd = Infinity;
+    for (const it of what === 'ice' ? this.world.iceTiles : this.world.mineralTiles) {
+      if (!this.isExplored(it.tx, it.ty) || (what === 'ore' && this.occupied(it.tx, it.ty))) continue;
+      let d = dist2(dc.x, dc.y, it.tx * TILE + 50, it.ty * TILE + 50);
+      if (this.territoryAt(it.tx, it.ty)?.inside) d *= 4;
+      if (d < bd) { bd = d; best = it; }
     }
-    return { type: 'mine', what, dest: dest.id, x, y, phase: 'go', work: 0 };
+    if (!best) return null;
+    return { type: 'mine', what, dest: dest.id, x: best.tx * TILE + 50, y: best.ty * TILE + 50, phase: 'go', work: 0 };
   }
 
   /** Everything that should be moved between buildings right now. */
@@ -2493,7 +2551,12 @@ export class Game {
     const o2Target = act2 ? HABITAT_KEEP_KG : HABITAT_O2_KG + 20;
     const electrolyzers = built.filter((b) => b.kind === 'electrolyzer' && this.stock(b, 'water') < 27);
     const plants = built.filter((b) => b.kind === 'waterplant' && this.stock(b, 'ice') < 30);
-    const printers = built.filter((b) => b.kind === 'printer' && this.stock(b, 'regolith') < 30);
+    const printers = built.filter((b) => b.kind === 'printer' && this.stock(b, 'metal') < 60);
+    const smelters = built.filter((b) => b.kind === 'smelter' && b.enabled);
+    const oreDest = (): Building | undefined => smelters.find((b) => this.stock(b, 'ore') < 160);
+    // Hydrogen on its way round: the smelters need some in stock to keep going.
+    const wantMetal = this.wantsMetal();
+    const needH2 = wantMetal && smelters.some((b) => this.stock(b, 'h2') < 6);
     const bays = built.filter((b) => b.kind === 'robotbay' && b.queue > 0 && this.stock(b, 'parts') < ROBOT_BAY_PARTS);
     const greenhouses = built.filter((b) => b.kind === 'greenhouse' && b.enabled);
     const sabatiers = built.filter((b) => b.kind === 'sabatier' && b.enabled);
@@ -2502,10 +2565,11 @@ export class Game {
     const needO2 = hab ? habO2 < o2Target : true;
     const waterDest = (): Building => {
       if (!act2) {
-        if (electrolyzers.length && needO2) return electrolyzers[0];
+        if (electrolyzers.length && (needO2 || needH2)) return electrolyzers[0];
         if (hab && habWater < waterTarget) return hab;
         return l;
       }
+      if (electrolyzers.length && needH2 && habWater >= Math.floor(waterTarget / 2)) return electrolyzers[0];
       if (hab && habWater < waterTarget) return hab;
       const gh = greenhouses.find((b) => this.stock(b, 'water') < 18);
       if (gh) return gh;
@@ -2521,7 +2585,11 @@ export class Game {
       const d = depotFor('ch4');
       return d && this.stockOf('fueldepot', 'ch4') < RESERVE_CH4_KG ? d : l;
     };
-    const h2Dest = (): Building | undefined => sabatiers.find((b) => this.stock(b, 'h2') < 10) ?? l;
+    const h2Dest = (): Building | undefined => {
+      const smelter = wantMetal ? smelters.find((b) => this.stock(b, 'h2') < 9) : undefined;
+      const fuel = sabatiers.find((b) => this.stock(b, 'h2') < 10);
+      return (this.stock(l, 'parts') < PARTS_FEW ? smelter ?? fuel : fuel ?? smelter) ?? l;
+    };
     // Greenhouses first (food), then the Sabatier reactors.
     const co2Dest = (): Building | undefined =>
       greenhouses.find((b) => this.stock(b, 'co2') < 44) ?? sabatiers.find((b) => this.stock(b, 'co2') < 22);
@@ -2530,9 +2598,13 @@ export class Game {
       if (b.kind === 'waterplant' && this.stock(b, 'water') >= 10) add(b, waterDest(), 'water');
       if (b.kind === 'electrolyzer') {
         if (this.stock(b, 'o2') >= 8) add(b, o2Dest(), 'o2');
-        if (this.stock(b, 'h2') >= 5) add(b, h2Dest(), 'h2');
+        if (this.stock(b, 'h2') >= 3) add(b, h2Dest(), 'h2');
       }
       if (b.kind === 'printer' && this.stock(b, 'parts') >= 2) add(b, l, 'parts');
+      if (b.kind === 'smelter') {
+        if (this.stock(b, 'metal') >= 10) add(b, printers[0] ?? l, 'metal');
+        if (this.stock(b, 'water') >= 9) add(b, waterDest(), 'water');
+      }
       if (b.kind === 'co2capture' && this.stock(b, 'co2') >= 10) add(b, co2Dest(), 'co2');
       if (b.kind === 'greenhouse') {
         if (this.stock(b, 'food') >= 15) add(b, foodDest(), 'food');
@@ -2545,7 +2617,8 @@ export class Game {
       if (b.kind === 'armory' && this.stock(b, 'module') >= 1) add(b, l, 'module');
     }
     if (this.stock(l, 'ice') >= 10 && plants.length) jobs.push({ from: l.id, to: plants[0].id, material: 'ice' });
-    if (this.stock(l, 'regolith') >= 5 && printers.length) jobs.push({ from: l.id, to: printers[0].id, material: 'regolith' });
+    if (this.stock(l, 'ore') >= 10) add(l, oreDest(), 'ore');
+    if (this.stock(l, 'metal') >= 5 && printers.length) jobs.push({ from: l.id, to: printers[0].id, material: 'metal' });
     if (this.stock(l, 'parts') >= 1 && bays.length) jobs.push({ from: l.id, to: bays[0].id, material: 'parts' });
     else if (armory && this.stock(l, 'parts') >= ARMORY_PARTS_KEEP && this.stock(l, 'module') < ARMORY_MODULE_STOCK) add(l, armory, 'parts');
     if (this.stock(l, 'water') >= 10) add(l, waterDest(), 'water');
@@ -2560,7 +2633,7 @@ export class Game {
       if (this.danger(c.x, c.y)) continue; // nobody walks into a raid: this is how an outpost gets cut off
       if (this.stock(b, 'parts') < OUTPOST_LOW && this.stock(l, 'parts') >= OUTPOST_PARTS_KEEP) add(l, b, 'parts');
       if (this.stock(b, 'ice') >= 20) add(b, plants[0] ?? l, 'ice');
-      if (this.stock(b, 'regolith') >= 20) add(b, printers[0] ?? l, 'regolith');
+      if (this.stock(b, 'ore') >= 20) add(b, oreDest() ?? l, 'ore');
     }
     const lab = built.find((b) => b.kind === 'lab' && this.stock(b, 'specimen') < LAB_SPECIMEN_CAP);
     if (this.stock(l, 'specimen') >= 1 && lab) jobs.push({ from: l.id, to: lab.id, material: 'specimen' });
@@ -2667,22 +2740,22 @@ export class Game {
       case 'build': {
         const site = this.building(t.site);
         if (!site || site.built || !l) return this.dropTask(r);
-        const need = BUILDINGS[site.kind].parts;
-        const held = L.get(rAcc(r), 'parts');
+        const loads = ['parts', 'regolith'] as const;
         if (t.phase === 'fetch') {
-          if (site.partsDelivered + held >= need) { t.phase = 'deliver'; return; }
+          if (loads.some((m) => L.get(rAcc(r), m) > 0)) { t.phase = 'deliver'; return; }
+          // Parts first, then the stone for its foundations: whichever the lander has.
+          const m = loads.find((x) => this.siteLacks(site, x) > 0 && this.stock(l, x) > 0 && (x !== 'parts' || this.fundedSites(this.stock(l, 'parts')).has(site.id)));
+          if (!m) return this.dropTask(r);
           if (!this.goTo(r, l)) return;
-          const q = Math.min(Math.floor(this.carryKg(r) / KG_PER_UNIT.parts) - held, need - site.partsDelivered - held, this.stock(l, 'parts'));
-          if (q > 0) L.post('parts', bAcc(l), rAcc(r), q);
-          if (held + q === 0) return this.dropTask(r);
+          L.post(m, bAcc(l), rAcc(r), Math.min(Math.floor(this.carryKg(r) / KG_PER_UNIT[m]), this.siteLacks(site, m), this.stock(l, m)));
           t.phase = 'deliver';
           return;
         }
         if (t.phase === 'deliver') {
           if (!this.goTo(r, site)) return;
-          L.post('parts', rAcc(r), bAcc(site), held);
-          site.partsDelivered += held;
-          t.phase = site.partsDelivered >= need ? 'work' : 'fetch';
+          site.partsDelivered += L.get(rAcc(r), 'parts');
+          for (const m of loads) L.post(m, rAcc(r), bAcc(site), L.get(rAcc(r), m));
+          t.phase = loads.some((m) => this.siteLacks(site, m) > 0) ? 'fetch' : 'work';
           return;
         }
         if (!this.goTo(r, site)) return;
@@ -2690,7 +2763,7 @@ export class Game {
         if (site.progress >= BUILDINGS[site.kind].buildTicks) {
           site.built = true;
           site.hp = BUILDINGS[site.kind].hp;
-          L.post('parts', bAcc(site), 'embodied', this.stock(site, 'parts'));
+          for (const m of ['parts', 'regolith'] as const) L.post(m, bAcc(site), 'embodied', this.stock(site, m));
           if (site.kind === 'berm') this.state.stats.bermsBuilt++;
           else this.event('good', `${BUILDINGS[site.kind].name} complete.`);
           this.dropTask(r);
@@ -2735,8 +2808,11 @@ export class Game {
           if (t.work >= MINE_TICKS) {
             let kg = fast('mine') ? MINE_KG : Math.floor(MINE_KG / 2);
             if (t.what === 'regolith') {
-              if (this.world.minerals[Math.floor(t.y / TILE) * MAP_W + Math.floor(t.x / TILE)]) kg = Math.floor((kg * DEPOSIT_PCT) / 100);
-              this.state.stats.mineralsMined += kg;
+              kg = Math.floor((kg * STONE_PCT) / 100);
+              this.state.stats.stoneMined += kg;
+            } else if (t.what === 'ore') {
+              kg = Math.floor((kg * DEPOSIT_PCT) / 100);
+              this.state.stats.oreMined += kg;
             }
             L.post(t.what, 'ground', rAcc(r), kg);
             t.phase = 'deliver';

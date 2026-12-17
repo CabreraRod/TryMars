@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { carefulOutposts, runStrategy } from '../cli/strategies.ts';
-import { BUILDINGS, OUTPOST_DIG_TICKS, OUTPOST_LOW, OUTPOST_MIN_DIST, OUTPOST_SPACING, OUTPOST_STORAGE_J, OUTPOST_STORE_KG, OUTPOST_UPKEEP, RECOVER_PARTS, TILE } from '../engine/constants.ts';
+import { BUILDINGS, OUTPOST_DIG_TICKS, OUTPOST_LOW, OUTPOST_MIN_DIST, OUTPOST_SPACING, OUTPOST_STORAGE_J, OUTPOST_STORE_KG, OUTPOST_UPKEEP, ORE_PILE_KG, RECOVER_PARTS, STONE_PILE_KG, TILE } from '../engine/constants.ts';
 import { Game, bAcc, rAcc, type Alien, type Building } from '../engine/game.ts';
 import { deriveAlerts } from '../web/alertRules.ts';
 
@@ -140,15 +140,16 @@ describe('the supply line', () => {
 });
 
 describe('mining', () => {
-  it('does not pile up ice nobody needs: the miners dig minerals, then stop', () => {
+  it('digs no ice without a water plant: stone and ore instead, then stops', () => {
     const g = camp();
     const l = g.lander()!;
     g.order({ type: 'priority', category: 'mine', value: 5 });
-    g.ledger.post('ice', 'ground', bAcc(l), 5000);
-    for (let i = 0; i < 1500; i++) { for (const r of g.state.robots) if (g.batteryPct(r) < 60) g.ledger.post('J', 'earth', rAcc(r), 10_000_000); g.step(); }
-    expect(g.stock(l, 'ice')).toBe(5000);
-    expect(g.stock(l, 'regolith')).toBeGreaterThanOrEqual(200);
-    expect(g.stock(l, 'regolith')).toBeLessThan(500);
+    for (let i = 0; i < 4000; i++) { for (const r of g.state.robots) if (g.batteryPct(r) < 60) g.ledger.post('J', 'earth', rAcc(r), 10_000_000); g.step(); }
+    expect(g.stock(l, 'ice')).toBe(0);
+    expect(g.stock(l, 'regolith')).toBeGreaterThanOrEqual(STONE_PILE_KG);
+    expect(g.stock(l, 'regolith')).toBeLessThan(STONE_PILE_KG + 200);
+    expect(g.stock(l, 'ore')).toBeGreaterThanOrEqual(ORE_PILE_KG);
+    expect(g.stock(l, 'ore')).toBeLessThan(ORE_PILE_KG + 300);
     g.order({ type: 'minerMode', mode: 'ice' });
     g.step();
     expect(g.state.robots.every((r) => r.task?.type !== 'mine' || r.task.phase === 'deliver')).toBe(true);

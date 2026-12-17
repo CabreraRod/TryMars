@@ -301,7 +301,7 @@ export class Replay {
 
 const BUILDING_KINDS = new Set(Object.keys(BUILDINGS));
 const TOOL_SET = new Set<Tool>(TOOL_IDS);
-const MINER_MODES = new Set<MinerMode>(['auto', 'ice', 'regolith']);
+const MINER_MODES = new Set<MinerMode>(['auto', 'ice', 'regolith', 'ore']);
 const JOBS = new Set<JobCategory>(JOB_CATEGORIES);
 const UPGRADE_IDS = new Set<Upgrade>(UPGRADE_ORDER);
 
