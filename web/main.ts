@@ -40,7 +40,7 @@ import {
   type Tool,
   type Upgrade,
 } from '../engine/constants.ts';
-import { Game, buildingCenter, inDustStorm, nestCenter, sunFactor, threatName, timeOfDay, type Building, type GameEvent, type Robot } from '../engine/game.ts';
+import { Game, buildingCenter, inDustStorm, nestCenter, sunFactor, threatName, timeOfDay, type Building, type GameEvent, type MinerMode, type Robot } from '../engine/game.ts';
 import { currentObjective, operations } from '../engine/objectives.ts';
 import { DesyncError, SaveFormatError, SaveVersionError, loadGameFromText, saveGame, serializeSave } from '../engine/persist.ts';
 import { ThreatWatch, alienCentroid } from './alerts.ts';
@@ -350,12 +350,12 @@ function renderBuild() {
       // Act 2 buildings stay listed (so the player sees what is coming) but cannot be picked yet.
       const locked = (sp.act ?? 1) > act;
       const title = locked ? `Act 2: ${sp.help}` : sp.help;
-      return `<button data-act="place" data-k="${k}" class="${view.placing === k ? 'on' : ''}${locked ? ' locked' : ''}" title="${esc(title)}" ${locked ? 'disabled' : ''}><img src="${thumbs.buildings[k]}" alt="" draggable="false" /><kbd>${sp.key.toUpperCase()}</kbd> <span class="bname">${esc(sp.name)}</span><small>${locked ? 'Act 2 · ' : ''}${sp.parts ? `${sp.parts} parts` : 'No parts · drag a line'}${sp.power ? ' · ' + (sp.power / 1000).toFixed(1) + ' kW' : ''}</small></button>`;
+      return `<button data-act="place" data-k="${k}" class="${view.placing === k ? 'on' : ''}${locked ? ' locked' : ''}" title="${esc(title)}" ${locked ? 'disabled' : ''}><img src="${thumbs.buildings[k]}" alt="" draggable="false" /><kbd>${sp.key.toUpperCase()}</kbd> <span class="bname">${esc(sp.name)}</span><small>${locked ? 'Act 2 · ' : ''}${sp.parts ? `${sp.parts} parts${sp.stone ? ` · ${sp.stone} kg stone` : ''}` : 'No parts · drag a line'}${sp.power ? ' · ' + (sp.power / 1000).toFixed(1) + ' kW' : ''}</small></button>`;
     }).join('') + '</div>');
 }
 
 function inventory(acc: (m: Material) => number): string {
-  const rows = (['parts', 'ice', 'water', 'o2', 'h2', 'regolith', 'co2', 'ch4', 'food', 'module', 'specimen'] as Material[])
+  const rows = (['parts', 'metal', 'ore', 'regolith', 'ice', 'water', 'o2', 'h2', 'co2', 'ch4', 'food', 'module', 'specimen'] as Material[])
     .filter((m) => acc(m) > 0)
     .map((m) => `<span>${MATERIAL_NAMES[m]}</span><span>${acc(m)}${unit(m)}</span>`);
   return rows.length ? `<div class="kv">${rows.join('')}</div>` : '<div class="muted">Empty</div>';
@@ -372,7 +372,7 @@ function renderSelection() {
     return;
   }
   if (!sel) {
-    setHtml(el, `<h3>Selection</h3><div class="muted">Click a building or robot. Keys: <kbd>1</kbd>–<kbd>9</kbd>, <kbd>0</kbd> build (Act 2 adds <kbd>C</kbd> <kbd>G</kbd> <kbd>R</kbd> <kbd>P</kbd> <kbd>K</kbd> <kbd>O</kbd>), <kbd>Space</kbd> pause, <kbd>Tab</kbd> next robot, <kbd>F</kbd> focus selection, <kbd>Home</kbd> lander.</div>`);
+    setHtml(el, `<h3>Selection</h3><div class="muted">Click a building or robot. Keys: <kbd>1</kbd>–<kbd>9</kbd>, <kbd>0</kbd>, <kbd>E</kbd>, <kbd>B</kbd> build (Act 2 adds <kbd>C</kbd> <kbd>G</kbd> <kbd>R</kbd> <kbd>P</kbd> <kbd>K</kbd> <kbd>O</kbd>), <kbd>Space</kbd> pause, <kbd>Tab</kbd> next robot, <kbd>F</kbd> focus selection, <kbd>Home</kbd> lander.</div>`);
     return;
   }
   if (sel.k === 'b') {
@@ -383,6 +383,7 @@ function renderSelection() {
     html += `<div class="row"><span class="label">Integrity</span>${pctBar(b.hp / sp.hp)}<span class="val">${b.hp}/${sp.hp}</span></div>`;
     if (!b.built) {
       if (sp.parts) html += `<div class="row"><span class="label">Parts</span>${pctBar(b.partsDelivered / sp.parts)}<span class="val">${b.partsDelivered}/${sp.parts}</span></div>`;
+      if (sp.stone) html += `<div class="row"><span class="label">Stone</span>${pctBar(1 - game.siteLacks(b, 'regolith') / sp.stone)}<span class="val">${sp.stone - game.siteLacks(b, 'regolith')}/${sp.stone} kg</span></div>`;
       html += `<div class="row"><span class="label">Assembly</span>${pctBar(b.progress / sp.buildTicks)}<span class="val">${Math.floor((b.progress * 100) / sp.buildTicks)}%</span></div>`;
       html += `<div class="actions"><button data-act="cancel" data-id="${b.id}">${sp.parts ? 'Cancel site (parts back to lander)' : 'Cancel'}</button></div>`;
     } else if (b.kind === 'berm') {
@@ -416,7 +417,7 @@ function renderSelection() {
         html += `<div class="row"><span class="label">Queue</span><span class="val">${b.queue} robot${b.queue === 1 ? '' : 's'} · parts ${game.stock(b, 'parts')}/${ROBOT_BAY_PARTS}</span></div>`;
         html += `<div class="actions"><button data-act="queue" data-id="${b.id}" ${b.queue >= 5 ? 'disabled' : ''}>+ Robot (${ROBOT_BAY_PARTS} parts)</button></div>`;
       }
-      if (b.kind !== 'lander') html += `<div class="actions"><button data-act="toggle" data-id="${b.id}">${b.enabled ? 'Switch off' : 'Switch on'}</button></div>`;
+      if (b.kind !== 'lander') html += `<div class="actions"><button data-act="toggle" data-id="${b.id}">${b.enabled ? 'Switch off' : 'Switch on'}</button><button data-act="cancel" data-id="${b.id}" title="Takes the building down; half its parts and what it holds go back to the lander">Dismantle (+${game.dismantleParts(b)} parts)</button></div>`;
     }
     setHtml(el, html);
     return;
@@ -490,7 +491,7 @@ function renderColony() {
   const l = game.lander();
   const hab = game.habitatStatus();
   const pri = (c: JobCategory) => `<span class="pri"><button data-act="pri" data-c="${c}" data-v="${s.priorities[c] - 1}">−</button><b style="width:14px;text-align:center">${s.priorities[c]}</b><button data-act="pri" data-c="${c}" data-v="${s.priorities[c] + 1}">+</button></span>`;
-  const modes = (['auto', 'ice', 'regolith'] as const).map((m) => `<button data-act="miner" data-v="${m}" class="${s.minerMode === m ? 'on' : ''}">${m === 'regolith' ? 'minerals' : m}</button>`).join('');
+  const modes = (['auto', 'regolith', 'ore', 'ice'] as const).map((m) => `<button data-act="miner" data-v="${m}" class="${s.minerMode === m ? 'on' : ''}">${m === 'regolith' ? 'stone' : m}</button>`).join('');
   // Three blocks, so the priority buttons are not rebuilt when only power figures change.
   setHtml($('colony-power'), `<h3>Power</h3>
     <div class="row"><span class="label">Solar</span><span class="val">${kw(p.generatedJ)}</span><span class="label">Demand</span><span class="val">${kw(p.demandJ)}</span></div>
@@ -508,7 +509,7 @@ function renderColony() {
     <span>Depots</span><span id="stock-depots">methane ${game.stockOf('fueldepot', 'ch4')}/${RESERVE_CH4_KG} kg · oxygen ${game.stockOf('fueldepot', 'o2')}/${RESERVE_O2_KG} kg</span>`
     : '';
   setHtml($('colony-stocks'), `    <h3 style="margin-top:10px">Stocks</h3>
-    <div class="kv"><span>Lander</span><span>${l ? (['parts', 'ice', 'water', 'o2', 'h2', 'regolith', 'module'] as Material[]).filter((m) => m !== 'h2' || s.act >= 2).map((m) => `${MATERIAL_NAMES[m].toLowerCase()} ${game.stock(l, m)}${unit(m)}`).join(' · ') : 'destroyed'}</span>
+    <div class="kv"><span>Lander</span><span>${l ? (['parts', 'metal', 'ore', 'regolith', 'ice', 'water', 'o2', 'h2', 'module'] as Material[]).map((m) => `${MATERIAL_NAMES[m].toLowerCase()} ${game.stock(l, m)}${unit(m)}`).join(' · ') : 'destroyed'}</span>
     <span>Habitat</span><span>${hab.built ? (s.act >= 2 && habB
       ? `water ${hab.water} kg · oxygen ${hab.o2} kg · food ${game.stock(habB, 'food')} kg · ${hab.powered ? 'powered' : 'no power'}`
       : `water ${hab.water}/${HABITAT_WATER_KG} kg · oxygen ${hab.o2}/${HABITAT_O2_KG} kg · ${hab.powered ? 'powered' : 'no power'}`) : 'not built'}</span>
@@ -803,7 +804,7 @@ document.addEventListener('click', (ev) => {
     case 'recall': game.order({ type: 'recall', robotId: id }); break;
     case 'research': game.order({ type: 'research', upgrade: d.u as Upgrade }); break;
     case 'pri': game.order({ type: 'priority', category: d.c as JobCategory, value: Number(d.v) }); break;
-    case 'miner': game.order({ type: 'minerMode', mode: d.v as 'auto' | 'ice' | 'regolith' }); break;
+    case 'miner': game.order({ type: 'minerMode', mode: d.v as MinerMode }); break;
     case 'selrobot': view.selected = { k: 'r', id }; break;
     case 'jump': jumpToAliens(); return;
     case 'toast-close': hideToast(); return;
@@ -934,7 +935,7 @@ function frame(now: number) {
       view.selected = null;
       view.siting = false;
       centreOn(game.cx * TILE, game.cy * TILE);
-      notice('Touchdown! The crew lands in 10 sols. First: solar power, then minerals.');
+      notice('Touchdown! The crew lands in 10 sols. First: solar power, then stone and iron ore.');
     }
     if (lastAct === 1 && game.state.act === 2 && lastActGame === game) {
       notice('Act 1 complete! Act 2 · Arrival and growth: prepare for the second ship (see Operation 04).');

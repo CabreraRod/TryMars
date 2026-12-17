@@ -59,7 +59,7 @@ export function tooltipHtml(g: Game, mx: number, my: number): string {
     const sp = BUILDINGS[b.kind];
     let html = `<b>${esc(sp.name)}</b>`;
     if (!b.built) {
-      html += sp.parts === 0 ? `<div>Planned · ${Math.floor((b.progress * 100) / sp.buildTicks)}% raised</div>` : `<div>Site · parts ${b.partsDelivered}/${sp.parts} · assembly ${Math.floor((b.progress * 100) / sp.buildTicks)}%</div>`;
+      html += sp.parts === 0 ? `<div>Planned · ${Math.floor((b.progress * 100) / sp.buildTicks)}% raised</div>` : `<div>Site · parts ${b.partsDelivered}/${sp.parts}${sp.stone ? ` · stone ${sp.stone - g.siteLacks(b, 'regolith')}/${sp.stone} kg` : ''} · assembly ${Math.floor((b.progress * 100) / sp.buildTicks)}%</div>`;
     } else if (sp.power > 0) {
       const st = !b.enabled
         ? '⏻ Switched off'
@@ -86,8 +86,8 @@ export function tooltipHtml(g: Game, mx: number, my: number): string {
     if (ice) html += `<div class="tt-muted">On an ice deposit</div>`;
     return html;
   }
-  if (g.world.minerals[ty * MAP_W + tx]) return `<b>Mineral vein</b><div class="tt-muted">Robots dig far more here than on plain ground, as long as it is within 9 tiles of where the minerals go.</div>`;
-  if (g.world.ground[ty * MAP_W + tx] === MOUNTAIN) return `<b>Mountain</b><div class="tt-muted">Too steep to build on or drive over. Minerals surface along its foot.</div>`;
+  if (g.world.minerals[ty * MAP_W + tx]) return `<b>Iron ore vein</b><div class="tt-muted">Iron oxide. Robots dig the vein nearest to where the ore is needed; a smelter turns it into metal.</div>`;
+  if (g.world.ground[ty * MAP_W + tx] === MOUNTAIN) return `<b>Mountain</b><div class="tt-muted">Too steep to build on or drive over. Iron ore surfaces along its foot.</div>`;
   if (ice) return `<b>Ice deposit</b><div class="tt-muted">A miner can dig ice here for a water plant.</div>`;
   return '';
 }
@@ -97,5 +97,5 @@ export function siteHtml(g: Game, tx: number, ty: number): string {
   const r = g.siteReport(tx, ty);
   const d = (v: number | null) => (v === null ? 'not found yet' : `${v} tiles`);
   return `<b>${r.why ? 'Cannot land here' : 'Good landing site'}</b>${r.why ? `<div class="tt-bad">${esc(r.why)}</div>` : ''}
-    <div class="kv"><span>Mountain</span><span>${d(r.mountain)}</span><span>Water ice</span><span>${d(r.ice)}</span><span>Minerals</span><span>${d(r.minerals)}</span><span>Burrow</span><span>${d(r.nest)}</span></div>`;
+    <div class="kv"><span>Mountain</span><span>${d(r.mountain)}</span><span>Water ice</span><span>${d(r.ice)}</span><span>Iron ore</span><span>${d(r.minerals)}</span><span>Burrow</span><span>${d(r.nest)}</span></div>`;
 }

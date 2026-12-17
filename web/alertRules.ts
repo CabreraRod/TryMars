@@ -41,6 +41,8 @@ export type AlertKind =
   | 'robotLow'
   | 'robotDamaged'
   | 'sitesNoParts'
+  | 'sitesNoStone'
+  | 'partsRunningOut'
   | 'factoriesOff'
   | 'colonists'
   | 'food'
@@ -48,8 +50,8 @@ export type AlertKind =
 
 /** Display and tie-break order inside one severity (more urgent first). */
 export const ALERT_ORDER: AlertKind[] = [
-  'raid', 'aliensInside', 'colonists', 'robotDown', 'outpostCut', 'stranded', 'nightBattery', 'unpowered', 'crew', 'ship2', 'habitat', 'food', 'buildingDamaged',
-  'hostility', 'dust', 'robotLow', 'robotDamaged', 'sitesNoParts', 'factoriesOff',
+  'raid', 'aliensInside', 'colonists', 'robotDown', 'outpostCut', 'stranded', 'nightBattery', 'unpowered', 'partsRunningOut', 'crew', 'ship2', 'habitat', 'food', 'buildingDamaged',
+  'hostility', 'dust', 'robotLow', 'robotDamaged', 'sitesNoParts', 'sitesNoStone', 'factoriesOff',
 ];
 
 /** Glyph per alert kind: the shape carries the meaning, never colour alone. */
@@ -69,6 +71,8 @@ export const ALERT_ICONS: Record<AlertKind, string> = {
   robotLow: '◔',
   robotDamaged: '✚',
   sitesNoParts: '▦',
+  sitesNoStone: '▤',
+  partsRunningOut: '⚙',
   factoriesOff: '⏻',
   colonists: '♥',
   food: '❦',
@@ -323,6 +327,24 @@ export function deriveAlerts(g: Game, mem?: AlertMemory): Alert[] {
     add({
       kind: 'sitesNoParts', severity: 'warn', title: `Sites waiting for parts: ${waiting.length}`,
       detail: 'No parts at the lander: print more or cancel a site', count: waiting.length, targets: waiting.map(bTarget),
+    });
+  }
+
+  // Short of parts with the metal chain unfinished: the one corner a colony can paint itself into.
+  const links = (['waterplant', 'electrolyzer', 'smelter', 'printer'] as const).filter((k) => !s.buildings.some((b) => b.kind === k && b.built));
+  const need = links.reduce((a, k) => a + BUILDINGS[k].parts - (s.buildings.find((b) => b.kind === k)?.partsDelivered ?? 0), 0);
+  if (links.length && s.stats.partsPrinted === 0 && parts < need) {
+    add({
+      kind: 'partsRunningOut', severity: parts === 0 ? 'bad' : 'warn', title: 'Parts are running out',
+      detail: `${need - parts} short for: ${links.map((k) => BUILDINGS[k].name.toLowerCase()).join(', ')}. Cancel or dismantle something`,
+      count: links.length, targets: lander ? [bTarget(lander)] : [],
+    });
+  }
+  const noStone = s.buildings.filter((b) => !b.built && g.siteLacks(b, 'regolith') > 0);
+  if (noStone.length && lander && g.stock(lander, 'regolith') === 0 && s.priorities.mine === 0) {
+    add({
+      kind: 'sitesNoStone', severity: 'warn', title: `Sites waiting for stone: ${noStone.length}`,
+      detail: 'Nobody is digging: raise the "Mine" priority', count: noStone.length, targets: noStone.map(bTarget),
     });
   }
 

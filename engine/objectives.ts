@@ -61,7 +61,7 @@ export interface Objective {
 
 /** Order in which missions are suggested (the guidance the panel highlights). */
 const SUGGEST = [
-  'rover', 'site', 'touchdown', 'power', 'minerals', 'tool', 'ice', 'battery', 'pad', 'water', 'parts', 'nest', 'turret', 'berm', 'habitat', 'oxygen',
+  'rover', 'site', 'touchdown', 'power', 'minerals', 'tool', 'battery', 'pad', 'ore', 'ice', 'water', 'oxygen', 'smelter', 'parts', 'nest', 'turret', 'habitat', 'berm',
   'reserve', 'stock', 'map', 'observer', 'repair', 'specimen', 'research', 'landing', 'crew',
   'greenhouse', 'co2', 'sabatier', 'depot', 'habitat2', 'food', 'armory', 'outpost', 'propellant', 'ship2', 'assault2',
 ];
@@ -74,8 +74,9 @@ type RawMission = Mission & { act2?: boolean };
 
 /** Berm segments Operation 08 asks for. */
 const BERM_GOAL = 4;
-/** Minerals Operation 02 asks for, kg. */
-const FIRST_MINERALS_KG = 50;
+/** Stone and iron ore the first missions ask for, kg. */
+const FIRST_STONE_KG = 50;
+const FIRST_ORE_KG = 80;
 
 /** Display order of the operations. */
 const OP_ORDER = ['00', '01', '02', '03', '05', '07', '08', '06', '04'];
@@ -143,7 +144,7 @@ export function operations(g: Game): Operation[] {
         {
           id: 'site',
           text: 'Survey flat ground near the mountain',
-          hint: `The ship needs a flat, surveyed 4x4 area within ${SITE_MOUNTAIN_DIST} tiles of the mountain and at least ${SITE_NEST_DIST} from any burrow. Ice and mineral veins nearby will save the robots long walks.`,
+          hint: `The ship needs a flat, surveyed 4x4 area within ${SITE_MOUNTAIN_DIST} tiles of the mountain and at least ${SITE_NEST_DIST} from any burrow. Ice and ore veins nearby will save the robots long walks.`,
           done: s.act > 0 || s.descent > 0 || (s.tick % 10 === 0 && s.mountainFound && g.bestSite() !== null),
         },
         {
@@ -176,7 +177,7 @@ export function operations(g: Game): Operation[] {
     },
     {
       id: '02',
-      title: 'Energy & minerals',
+      title: 'Energy & stone',
       lockedHint: '',
       unlocked: true,
       missions: [
@@ -188,9 +189,9 @@ export function operations(g: Game): Operation[] {
         },
         {
           id: 'minerals',
-          text: `Mine ${FIRST_MINERALS_KG} kg of minerals (${s.stats.mineralsMined} kg)`,
-          hint: 'Robots dig on their own (job priority "Mine"). Veins at the foot of the mountain, the rust-gold patches, yield far more than plain ground. A parts printer turns minerals into parts.',
-          done: s.stats.mineralsMined >= FIRST_MINERALS_KG,
+          text: `Dig ${FIRST_STONE_KG} kg of stone (${Math.min(FIRST_STONE_KG, s.stats.stoneMined)} kg)`,
+          hint: 'Robots dig on their own (job priority "Mine"), anywhere around the lander. They sinter the stone in place into foundations, and into the habitat\'s radiation shield: most buildings need some besides parts.',
+          done: s.stats.stoneMined >= FIRST_STONE_KG,
         },
         {
           id: 'tool',
@@ -215,19 +216,31 @@ export function operations(g: Game): Operation[] {
     {
       id: '03',
       title: 'Resource extraction',
-      lockedHint: 'Locate water ice first (Operation 01).',
-      unlocked: s.iceFound.length > 0,
+      lockedHint: 'Find ice or an ore vein first (Operation 01).',
+      unlocked: s.iceFound.length > 0 || g.world.veins.some((v) => g.isExplored(v.tx, v.ty)),
       missions: [
+        {
+          id: 'ore',
+          text: `Mine ${FIRST_ORE_KG} kg of iron ore (${Math.min(FIRST_ORE_KG, s.stats.oreMined)} kg)`,
+          hint: 'Mars is red with iron oxide, and the richest veins, the gold patches, lie along the foot of the mountain. Robots dig the nearest one they know of and lay the ore by at the lander until there is a smelter.',
+          done: s.stats.oreMined >= FIRST_ORE_KG,
+        },
         {
           id: 'water',
           text: 'Build a water plant near the ice',
-          hint: 'Place a water plant (key 4) close to a known ice deposit: the miner digs ice and the plant melts it. Digging inside a burrow\'s territory angers it, so prefer ice away from them.',
+          hint: 'A little ice is enough for now: its hydrogen starts the smelter, which gives the water back. The crew\'s water and oxygen come later. Place the plant (key 4) close to a known deposit; robots dig no ice until it stands. Digging inside a burrow\'s territory angers it, so prefer ice away from them.',
           done: count(g, 'waterplant') >= 1 && s.stats.waterMade >= 20,
+        },
+        {
+          id: 'smelter',
+          text: 'Smelt iron in a smelter',
+          hint: `A smelter (key E, ${BUILDINGS.smelter.parts} parts) turns 80 kg of ore and 3 kg of hydrogen into 56 kg of iron and 27 kg of water. The hydrogen comes from an electrolyzer (key 6), so build that too. Keep the kit's parts for this chain: without it there are no more.`,
+          done: s.stats.metalMade >= 56,
         },
         {
           id: 'parts',
           text: 'Build a parts printer',
-          hint: `The kit will not cover everything. Place a printer (key 5) before the kit's parts run out: it turns minerals into parts, and the habitat alone needs ${BUILDINGS.habitat.parts}.`,
+          hint: `The kit will not cover everything. Place a printer (key 5) before the kit's parts run out: it makes one part from 5 kg of metal, and the habitat alone needs ${BUILDINGS.habitat.parts}.`,
           done: count(g, 'printer') >= 1 && s.stats.partsPrinted >= 5,
         },
         {
@@ -240,7 +253,7 @@ export function operations(g: Game): Operation[] {
           id: 'outpost',
           act2: true,
           text: `Found an outpost at a distant deposit (${s.stats.outpostKg} kg dug)`,
-          hint: `An outpost (key O, ${BUILDINGS.outpost.parts} parts) stands beside ice or minerals at least ${OUTPOST_MIN_DIST} tiles from the lander and digs by itself. Robots bring it parts as supplies along the line on the map; raiders know the way too, so guard it with a turret or berms.`,
+          hint: `An outpost (key O, ${BUILDINGS.outpost.parts} parts) stands beside ice or iron ore at least ${OUTPOST_MIN_DIST} tiles from the lander and digs by itself. Robots bring it parts as supplies along the line on the map; raiders know the way too, so guard it with a turret or berms.`,
           done: s.stats.outpostKg >= 45,
         },
       ],

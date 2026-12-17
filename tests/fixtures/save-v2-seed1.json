@@ -2,7 +2,7 @@
  "format": "mars-colony-save",
  "version": 2,
  "prologue": false,
- "gameVersion": "0.7.1",
+ "gameVersion": "0.8.0",
  "seed": 1,
  "tick": 5500,
  "orderLog": [
@@ -92,7 +92,7 @@
    }
   },
   {
-   "tick": 261,
+   "tick": 241,
    "order": {
     "type": "priority",
     "category": "scout",
@@ -104,8 +104,26 @@
    "order": {
     "type": "place",
     "kind": "waterplant",
-    "tx": 21,
-    "ty": 31
+    "tx": 28,
+    "ty": 26
+   }
+  },
+  {
+   "tick": 300,
+   "order": {
+    "type": "place",
+    "kind": "electrolyzer",
+    "tx": 26,
+    "ty": 26
+   }
+  },
+  {
+   "tick": 300,
+   "order": {
+    "type": "place",
+    "kind": "smelter",
+    "tx": 28,
+    "ty": 22
    }
   },
   {
@@ -140,8 +158,8 @@
    "order": {
     "type": "place",
     "kind": "turret",
-    "tx": 23,
-    "ty": 27
+    "tx": 22,
+    "ty": 22
    }
   },
   {
@@ -150,15 +168,6 @@
     "type": "place",
     "kind": "habitat",
     "tx": 24,
-    "ty": 26
-   }
-  },
-  {
-   "tick": 2000,
-   "order": {
-    "type": "place",
-    "kind": "electrolyzer",
-    "tx": 26,
     "ty": 26
    }
   },
@@ -212,8 +221,8 @@
    "order": {
     "type": "place",
     "kind": "turret",
-    "tx": 21,
-    "ty": 32
+    "tx": 28,
+    "ty": 27
    }
   },
   {
@@ -239,8 +248,8 @@
    "order": {
     "type": "place",
     "kind": "battery",
-    "tx": 22,
-    "ty": 22
+    "tx": 21,
+    "ty": 21
    }
   }
  ],
@@ -251,12 +260,12 @@
    "value": 4
   }
  ],
- "hash": "b2f96fad",
+ "hash": "05cdd756",
  "savedHashes": [
-  "423dd76e",
-  "2cff2196",
-  "7d87454a",
-  "1b008bdd",
-  "0f828fb9"
+  "17828d8d",
+  "3f544498",
+  "cc861fb7",
+  "ce59ebf9",
+  "c7f66486"
  ]
 }
