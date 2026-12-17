@@ -7,6 +7,22 @@ import {
   ALL_WAVES,
   ARMORY_MODULE_STOCK,
   BERM_MAX,
+  FILL_LOAD_KG,
+  FILL_STONE_KG,
+  TUNNEL_SETTLE,
+  FILL_TICKS,
+  HOST_FILL,
+  TUNNEL_CLEAR,
+  TUNNEL_DIG,
+  TUNNEL_EVERY,
+  TUNNEL_FIRST,
+  TUNNEL_JITTER,
+  TUNNEL_LEVEL,
+  TUNNEL_MAX,
+  TUNNEL_MAX_DIST,
+  TUNNEL_MIN_DIST,
+  TUNNEL_PARTY,
+  TUNNEL_SPACING,
   COVER_PCT,
   DOWN_TICKS,
   DRAG_PCT,
@@ -205,6 +221,8 @@ export type Task =
   | { type: 'mine'; what: Dug; dest: number; x: number; y: number; phase: 'go' | 'dig' | 'deliver'; work: number }
   | { type: 'haul'; from: number; to: number; material: Material; phase: 'pickup' | 'deliver' }
   | { type: 'rescue'; target: number }
+  /** Fill an open tunnel mouth with stone. */
+  | { type: 'fill'; mouth: number; phase: 'fetch' | 'deliver' | 'work'; work: number }
   /** Drag a robot that is out of action to the lander and put it back on its feet. */
   | { type: 'recover'; target: number; phase: 'go' | 'drag' | 'mend'; work: number; /** Where it is mended: the lander or an outpost. */ at: number }
   | { type: 'charge'; at: number }
@@ -296,6 +314,20 @@ export interface Nest {
   nextDefence: number;
   /** Damage taken not yet turned into hostility (see NEST_HIT_STEP). */
   hitDamage: number;
+  /** Tick of its next tunnel (0 = none planned). */
+  nextTunnel: number;
+}
+
+/** The end of an alien tunnel. It opens at tick `opens`; before that only the tremors give it away. */
+export interface Mouth {
+  id: number;
+  /** The burrow it was dug from. */
+  nest: number;
+  tx: number;
+  ty: number;
+  opens: number;
+  /** Stone already in it, kg. */
+  filled: number;
 }
 
 /** A specimen lying where an alien fell; its ledger account is dropAcc(drop). */
@@ -375,6 +407,8 @@ export interface State {
     /** Ice and minerals brought up by outposts, kg. */
     outpostKg: number;
     robotsRecovered: number;
+    tunnelsOpened: number;
+    tunnelsFilled: number;
     observersSeen: number;
     raids: number;
     /** Specimens analysed by labs. */
@@ -389,6 +423,8 @@ export interface State {
   /** Fog of war: 1 = explored, one entry per tile (ty * MAP_W + tx). */
   explored: number[];
   nests: Nest[];
+  /** Alien tunnel mouths, open or being dug. */
+  mouths: Mouth[];
   /** Colony threat level 1â€“4 (max over the burrows), as last announced. */
   threat: number;
   /** Hostility never falls below this (set when the crew lands). */
@@ -559,7 +595,7 @@ export function robotSpeed(r: Robot): number {
  * Version of the simulation rules. Bump it whenever a change can alter the
  * outcome of an existing order log (balance, rules, RNG use); saves record it.
  */
-export const GAME_VERSION = '0.8.0';
+export const GAME_VERSION = '0.9.0';
 
 export class Game {
   state: State;
@@ -613,11 +649,12 @@ export class Game {
       outcome: null,
       outcomeReason: '',
       waveIndex: 0,
-      stats: { waterMade: 0, o2Made: 0, partsPrinted: 0, stoneMined: 0, oreMined: 0, metalMade: 0, toolsFitted: 0, aliensKilled: 0, robotsBuilt: 0, repairs: 0, bermsBuilt: 0, outpostKg: 0, robotsRecovered: 0, observersSeen: 0, raids: 0, specimens: 0, nestsDestroyed: 0, co2Captured: 0, ch4Made: 0, foodMade: 0, modulesMade: 0 },
+      stats: { waterMade: 0, o2Made: 0, partsPrinted: 0, stoneMined: 0, oreMined: 0, metalMade: 0, toolsFitted: 0, aliensKilled: 0, robotsBuilt: 0, repairs: 0, bermsBuilt: 0, outpostKg: 0, robotsRecovered: 0, tunnelsOpened: 0, tunnelsFilled: 0, observersSeen: 0, raids: 0, specimens: 0, nestsDestroyed: 0, co2Captured: 0, ch4Made: 0, foodMade: 0, modulesMade: 0 },
       objectivesDone: [],
       hashes: [],
       explored: new Array<number>(MAP_W * MAP_H).fill(0),
       nests: [],
+      mouths: [],
       threat: 1,
       hostilityFloor: 0,
       iceFound: [],
@@ -738,6 +775,7 @@ export class Game {
         lastHit: 0,
         nextDefence: 0,
         hitDamage: 0,
+        nextTunnel: 0,
       });
     }
   }
@@ -945,6 +983,7 @@ export class Game {
     if (this.world.ground[ty * MAP_W + tx] === MOUNTAIN) return 'Too steep to build on';
     if (this.occupied(tx, ty)) return 'Tile already in use';
     if (this.state.nests.some((n) => Math.abs(n.tx - tx) <= 1 && Math.abs(n.ty - ty) <= 1)) return 'Too close to an alien burrow';
+    if (this.state.mouths.some((m) => m.tx === tx && m.ty === ty)) return 'An alien tunnel comes up here';
     if (kind === 'lander') return 'Cannot build a lander';
     if (kind === 'berm' && this.state.buildings.filter((b) => b.kind === 'berm').length >= BERM_MAX) return `At most ${BERM_MAX} berm segments`;
     if ((BUILDINGS[kind].act ?? 1) > this.state.act) return 'Available in Act 2, once the crew assault is beaten';
@@ -1290,6 +1329,7 @@ export class Game {
     if (s.tick % REVEAL_EVERY === 0) this.updateFog();
     if (s.tick > 0 && s.tick % HOSTILITY_PERIOD === 0) this.updateHostility();
     this.nestActivity();
+    this.tunnels();
     this.spawnWaves();
     this.chooseTargets();
     for (const r of s.robots) this.robotStep(r);
@@ -1598,22 +1638,89 @@ export class Game {
       const mix = RAID_MIX[lvl - 2];
       const lo = THREAT_LEVELS[lvl - 2];
       const count = spec.count + Math.floor((n.hostility - lo) / RAID_STEP);
-      for (let i = 0; i < count; i++) this.spawnAlien(n, 'raid', lvl, spec.hp, spec.dmg, mix[i % mix.length]);
+      const mouth = this.openMouth(n);
+      for (let i = 0; i < count; i++) this.spawnAlien(n, 'raid', lvl, spec.hp, spec.dmg, mix[i % mix.length], mouth);
       s.stats.raids++;
-      this.event('bad', `Alien raid: ${count} creatures leaving the ${this.dir(c.x, c.y)} burrow.`);
+      const from = mouth ? nestCenter(mouth) : c;
+      this.event('bad', mouth ? `Alien raid: ${count} creatures coming out of the tunnel to the ${this.dir(from.x, from.y)}.` : `Alien raid: ${count} creatures leaving the ${this.dir(c.x, c.y)} burrow.`);
       n.nextRaid = s.tick + spec.cooldown + this.rng.int(spec.jitter);
     }
   }
 
-  private spawnAlien(n: Nest, role: Alien['role'], lvl: number, hp: number, dmg: number, kind: AlienKind = 'crawler'): Alien {
+  /** An open tunnel of burrow `n`, the oldest first. */
+  private openMouth(n: Nest): Mouth | undefined {
+    return this.state.mouths.find((m) => m.nest === n.id && this.state.tick >= m.opens);
+  }
+  /** True once creatures can come out of it. */
+  mouthOpen(m: Mouth): boolean {
+    return this.state.tick >= m.opens;
+  }
+
+  /** Act 2: angry burrows dig toward the colony, and come up where its turrets cover least. */
+  private tunnels(): void {
+    const s = this.state;
+    if (s.act < 2) return;
+    // A collapsed burrow's tunnels collapse with it.
+    if (s.mouths.length) s.mouths = s.mouths.filter((m) => (this.nest(m.nest)?.hp ?? 0) > 0);
+    for (const m of s.mouths) {
+      if (s.tick !== m.opens) continue;
+      const n = this.nest(m.nest)!;
+      const lvl = Math.max(TUNNEL_LEVEL, levelOf(n.hostility));
+      const spec = RAIDS[lvl - 2];
+      const mix = RAID_MIX[lvl - 2];
+      const count = TUNNEL_PARTY + (lvl > TUNNEL_LEVEL ? 1 : 0);
+      for (let i = 0; i < count; i++) this.spawnAlien(n, 'raid', lvl, spec.hp, spec.dmg, mix[i % mix.length], m);
+      s.stats.tunnelsOpened++;
+      const c = nestCenter(m);
+      this.event('bad', `An alien tunnel has opened to the ${this.dir(c.x, c.y)}, ${tileDist(m.tx, m.ty, this.cx, this.cy)} tiles from the lander. Fill it with stone, or more will come.`);
+    }
+    if (s.tick >= CREW2_TICK - TUNNEL_DIG) return; // no new ones once the second landing is at hand
+    for (const n of s.nests) {
+      if (n.hp <= 0) continue;
+      if (n.nextTunnel === 0) n.nextTunnel = s.act2Tick + TUNNEL_FIRST + this.rng.int(TUNNEL_JITTER);
+      if (s.tick < n.nextTunnel || levelOf(n.hostility) < TUNNEL_LEVEL || s.mouths.length >= TUNNEL_MAX) continue;
+      const at = this.tunnelSite(n);
+      n.nextTunnel = s.tick + TUNNEL_EVERY + this.rng.int(TUNNEL_JITTER);
+      if (!at) continue;
+      const m: Mouth = { id: s.nextId++, nest: n.id, tx: at.tx, ty: at.ty, opens: s.tick + TUNNEL_DIG, filled: 0 };
+      s.mouths.push(m);
+      const c = nestCenter(m);
+      this.event('warn', `Tremors to the ${this.dir(c.x, c.y)}: something is digging toward the colony.`);
+    }
+  }
+
+  /** Where burrow `n` comes up: in reach of the colony, under as few turrets as possible, then nearest to it. */
+  private tunnelSite(n: Nest): { tx: number; ty: number } | null {
+    const s = this.state;
+    const turrets = s.buildings.filter((b) => b.kind === 'turret' && b.built).map(buildingCenter);
+    let best: { tx: number; ty: number } | null = null;
+    let bs = Infinity;
+    for (let ty = 1; ty < MAP_H - 1; ty++) {
+      for (let tx = 1; tx < MAP_W - 1; tx++) {
+        const d = tileDist(tx, ty, this.cx, this.cy);
+        if (d < TUNNEL_MIN_DIST || d > TUNNEL_MAX_DIST || this.world.ground[ty * MAP_W + tx] === MOUNTAIN) continue;
+        if (s.buildings.some((b) => Math.abs(b.tx - tx) <= TUNNEL_CLEAR && Math.abs(b.ty - ty) <= TUNNEL_CLEAR)) continue;
+        if (s.mouths.some((m) => tileDist(m.tx, m.ty, tx, ty) < TUNNEL_SPACING)) continue;
+        const c = nestCenter({ tx, ty });
+        const cover = turrets.filter((t) => dist2(t.x, t.y, c.x, c.y) <= TURRET_RANGE * TURRET_RANGE).length;
+        const score = cover * 10_000 + (tx - n.tx) * (tx - n.tx) + (ty - n.ty) * (ty - n.ty);
+        if (score < bs) { bs = score; best = { tx, ty }; }
+      }
+    }
+    return best;
+  }
+
+  /** A creature of burrow `n`, coming out of the burrow or of `mouth`. Its way home is the burrow either way. */
+  private spawnAlien(n: Nest, role: Alien['role'], lvl: number, hp: number, dmg: number, kind: AlienKind = 'crawler', mouth?: Mouth): Alien {
     const c = nestCenter(n);
+    const from = mouth ? nestCenter(mouth) : c;
     const k = ALIEN_KIND_SPECS[kind];
     const life = Math.max(1, Math.floor((hp * k.hpPct) / 100));
     const a: Alien = {
       id: this.state.nextId++,
       kind,
-      x: c.x + this.rng.int(200) - 100,
-      y: c.y + this.rng.int(200) - 100,
+      x: from.x + this.rng.int(200) - 100,
+      y: from.y + this.rng.int(200) - 100,
       hp: life,
       maxHp: life,
       dmg,
@@ -1658,7 +1765,11 @@ export class Game {
       if (!nests.length) continue;
       const total = Math.max(1, Math.floor((w.count * this.maxHostility()) / HOSTILITY_MAX));
       const mix = WAVE_MIX[Math.min(s.waveIndex - 1, WAVE_MIX.length - 1)];
-      for (let i = 0; i < total; i++) this.spawnAlien(nests[i % nests.length], 'assault', 4, w.hp, w.dmg, mix[i % mix.length]);
+      // Half of a burrow's share comes through its tunnel, if it has one open.
+      for (let i = 0; i < total; i++) {
+        const n = nests[i % nests.length];
+        this.spawnAlien(n, 'assault', 4, w.hp, w.dmg, mix[i % mix.length], Math.floor(i / nests.length) % 2 === 1 ? this.openMouth(n) : undefined);
+      }
       const dirs = nests.slice(0, Math.min(total, nests.length)).map((n) => this.dir(nestCenter(n).x, nestCenter(n).y));
       this.event('bad', `A large alien wave (${total}) is coming from the ${dirs.join(' and ')} burrow${dirs.length > 1 ? 's' : ''}!`);
     }
@@ -2379,6 +2490,12 @@ export class Game {
     return out;
   }
 
+  /** An open, known mouth that robot `r` may go and fill: unarmed ones wait until no creature is near it. */
+  private canFill(r: Robot, m: Mouth): boolean {
+    const c = nestCenter(m);
+    return this.mouthOpen(m) && this.isExplored(m.tx, m.ty) && (r.armed || (this.state.tick >= m.opens + TUNNEL_SETTLE && !this.danger(c.x, c.y)));
+  }
+
   /** Is it worth going for a fallen robot now? Not without parts to mend it, nor unarmed into a fight. */
   private canRecover(r: Robot, fallen: Robot): boolean {
     return !!this.mendingPlace(fallen) && (r.armed || !this.danger(fallen.x, fallen.y));
@@ -2407,6 +2524,11 @@ export class Game {
       if (site) return { type: 'build', site: site.id, phase: this.siteLacks(site, 'parts') || this.siteLacks(site, 'regolith') ? 'fetch' : 'work' };
     }
     if (c === 'repair') {
+      if (this.stock(l, 'regolith') >= FILL_LOAD_KG) {
+        const open = this.state.mouths.filter((m) => this.canFill(r, m) && !this.reservedBy((t) => t.type === 'fill' && t.mouth === m.id));
+        const m = this.nearest(r, open, nestCenter);
+        if (m) return { type: 'fill', mouth: m.id, phase: 'fetch', work: 0 };
+      }
       const hurt = this.state.buildings.filter(
         (b) => b.built && (lp > 0 || b.kind === 'berm') && b.hp < BUILDINGS[b.kind].hp && !this.reservedBy((t) => t.type === 'repair' && t.target === b.id),
       );
@@ -2704,6 +2826,39 @@ export class Game {
           d.dead = false;
           this.event('good', `Robot #${r.id} recharged robot #${d.id}.`);
         }
+        return this.dropTask(r);
+      }
+      case 'fill': {
+        const m = this.state.mouths.find((x) => x.id === t.mouth);
+        if (!m || !l) return this.dropTask(r);
+        const held = L.get(rAcc(r), 'regolith');
+        if (t.phase === 'fetch') {
+          if (held < FILL_LOAD_KG) {
+            if (!this.goTo(r, l)) return;
+            const q = Math.min(FILL_LOAD_KG - held, this.stock(l, 'regolith'));
+            if (held + q < FILL_LOAD_KG) return this.dropTask(r);
+            L.post('regolith', bAcc(l), rAcc(r), q);
+          }
+          t.phase = 'deliver';
+          return;
+        }
+        if (!this.canFill(r, m)) return this.dropTask(r);
+        r.active = true;
+        const c = nestCenter(m);
+        if (t.phase === 'deliver') {
+          if (this.walk(r, c.x, c.y, speed)) t.phase = 'work';
+          return;
+        }
+        t.work += fast('repair') ? 2 : 1;
+        if (t.work < FILL_TICKS) return;
+        L.post('regolith', rAcc(r), 'embodied', FILL_LOAD_KG);
+        m.filled += FILL_LOAD_KG;
+        if (m.filled < FILL_STONE_KG) return this.dropTask(r); // another load, by whoever is free
+        this.state.mouths = this.state.mouths.filter((x) => x !== m);
+        this.state.stats.tunnelsFilled++;
+        const n = this.nest(m.nest);
+        if (n && n.hp > 0) this.addHostility(n, HOST_FILL);
+        this.event('good', `Robot #${r.id} filled the tunnel to the ${this.dir(c.x, c.y)}.`);
         return this.dropTask(r);
       }
       case 'recover': {

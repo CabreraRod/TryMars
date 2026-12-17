@@ -20,6 +20,7 @@ import {
   TICKS_PER_SOL,
   TILE,
   OUTPOST_PARTS_KEEP,
+  FILL_LOAD_KG,
 } from '../engine/constants.ts';
 import { buildingCenter, inDustStorm, levelOf, nestCenter, sunFactor, threatName, type Building, type Game } from '../engine/game.ts';
 
@@ -29,6 +30,8 @@ export type AlertKind =
   | 'raid'
   | 'aliensInside'
   | 'robotDown'
+  | 'tunnel'
+  | 'tremors'
   | 'outpostCut'
   | 'stranded'
   | 'nightBattery'
@@ -50,8 +53,8 @@ export type AlertKind =
 
 /** Display and tie-break order inside one severity (more urgent first). */
 export const ALERT_ORDER: AlertKind[] = [
-  'raid', 'aliensInside', 'colonists', 'robotDown', 'outpostCut', 'stranded', 'nightBattery', 'unpowered', 'partsRunningOut', 'crew', 'ship2', 'habitat', 'food', 'buildingDamaged',
-  'hostility', 'dust', 'robotLow', 'robotDamaged', 'sitesNoParts', 'sitesNoStone', 'factoriesOff',
+  'raid', 'aliensInside', 'tunnel', 'colonists', 'robotDown', 'outpostCut', 'stranded', 'nightBattery', 'unpowered', 'partsRunningOut', 'crew', 'ship2', 'habitat', 'food', 'buildingDamaged',
+  'tremors', 'hostility', 'dust', 'robotLow', 'robotDamaged', 'sitesNoParts', 'sitesNoStone', 'factoriesOff',
 ];
 
 /** Glyph per alert kind: the shape carries the meaning, never colour alone. */
@@ -59,6 +62,8 @@ export const ALERT_ICONS: Record<AlertKind, string> = {
   raid: '➤',
   aliensInside: '✸',
   robotDown: '☓',
+  tunnel: '◎',
+  tremors: '∿',
   outpostCut: '⛌',
   stranded: '⊘',
   nightBattery: '☾',
@@ -212,6 +217,25 @@ export function deriveAlerts(g: Game, mem?: AlertMemory): Alert[] {
       count: raids.length,
       // Only burrows the colony has found are shown; an unknown one is not revealed.
       targets: raids.filter((r) => r.nest.discovered).map((r) => nestCenter(r.nest)),
+    });
+  }
+
+  const open = s.mouths.filter((m) => g.mouthOpen(m));
+  const digging = s.mouths.filter((m) => !g.mouthOpen(m));
+  if (open.length) {
+    const c = nestCenter(open[0]);
+    add({
+      kind: 'tunnel', severity: 'bad', title: open.length > 1 ? `Alien tunnels open: ${open.length}` : 'Alien tunnel open',
+      detail: lander && g.stock(lander, 'regolith') < FILL_LOAD_KG ? 'No stone at the lander to fill it' : `To the ${g.dir(c.x, c.y)}: robots fill it once it is clear`,
+      count: open.length, targets: open.map(nestCenter),
+    });
+  }
+  if (digging.length) {
+    const first = digging.reduce((a, m) => (m.opens < a.opens ? m : a));
+    const c = nestCenter(first);
+    add({
+      kind: 'tremors', severity: 'warn', title: 'Tremors underground',
+      detail: `To the ${g.dir(c.x, c.y)}, a tunnel opens in ${sols(first.opens - s.tick)} sol`, count: digging.length, targets: digging.map(nestCenter),
     });
   }
 

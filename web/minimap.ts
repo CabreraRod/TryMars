@@ -237,6 +237,14 @@ export class Minimap {
       c.fill();
       c.stroke();
     }
+    for (const m of g.state.mouths) {
+      if (!g.isExplored(m.tx, m.ty)) continue;
+      c.strokeStyle = g.mouthOpen(m) ? '#ff5a9a' : '#ffd257';
+      c.lineWidth = 2.5;
+      c.beginPath();
+      c.arc((m.tx + 0.5) * T, (m.ty + 0.5) * T, T * 1.1, 0, Math.PI * 2);
+      c.stroke();
+    }
     const v = g.state.rover;
     if (v) {
       c.fillStyle = '#fff';

@@ -31,3 +31,21 @@ test('an outpost shows its supplies, and an alert once it is cut off', async ({ 
   await expect(page.locator('#selection')).toContainText('Stopped: no supplies');
   expect(errors).toEqual([]);
 });
+
+test('tremors and an open tunnel show up as alerts', async ({ page }) => {
+  const errors = collectErrors(page);
+  await openGame(page, 1);
+  await page.evaluate(() => {
+    const g = window.game();
+    g.state.explored.fill(1);
+    g.state.mouths.push({ id: 9001, nest: g.state.nests[0].id, tx: 30, ty: 30, opens: g.state.tick + 300, filled: 0 });
+  });
+  const tremors = page.locator('#alerts .alert-card[data-kind="tremors"]');
+  const open = page.locator('#alerts .alert-card[data-kind="tunnel"]');
+  await expect(tremors).toBeVisible();
+  await expect(open).toHaveCount(0);
+  await page.evaluate(() => { window.game().state.mouths[0].opens = window.game().state.tick; });
+  await expect(open).toBeVisible();
+  await expect(tremors).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

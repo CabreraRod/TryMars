@@ -6,11 +6,11 @@
 
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { BUILDABLE, BUILDINGS, DESCENT_TICKS, LAB_TICKS, MAP_H, MAP_SURVEY_RADIUS, MAP_W, NEST_TERRITORY, TICKS_PER_SOL, TILE, TOOL_IDS, TURRET_RANGE, type BuildingKind, type Tool } from '../../engine/constants.ts';
+import { BUILDABLE, BUILDINGS, DESCENT_TICKS, LAB_TICKS, MAP_H, MAP_SURVEY_RADIUS, MAP_W, NEST_TERRITORY, TICKS_PER_SOL, TILE, TOOL_IDS, TUNNEL_DIG, TURRET_RANGE, type BuildingKind, type Tool } from '../../engine/constants.ts';
 import { buildingCenter, inDustStorm, levelOf, nestCenter, sunFactor, timeOfDay, type Building, type Game, type Nest } from '../../engine/game.ts';
 import type { Fx } from '../fx.ts';
 import { LEVEL_COLORS, MAP_PX, PX, lineTiles, nearestIceDeposit, type View } from '../view.ts';
-import { Instance, MATERIALS, buildingModel, creatureModel, nestModel, robotModel, roverModel, ruinModel, shipModel, specimenModel, type Model } from './models.ts';
+import { Instance, MATERIALS, buildingModel, creatureModel, nestModel, robotModel, roverModel, ruinModel, shipModel, specimenModel, tunnelModel, type Model } from './models.ts';
 import { Terrain } from './terrain.ts';
 
 const FOV = 34;
@@ -48,6 +48,7 @@ export class Scene3D {
   private aliens = new Map<number, Mover>();
   private drops = new Map<number, Instance>();
   private nests = new Map<number, { inst: Instance; ruin: boolean; ring: THREE.Mesh | null; level: number }>();
+  private mouths = new Map<number, { inst: Instance; open: boolean }>();
   private crates = new Map<number, THREE.Mesh>();
   private armed = new Map<number, THREE.Mesh>();
   private armedGeo = new THREE.RingGeometry(0.38, 0.43, 32).rotateX(-Math.PI / 2).translate(0, 0.08, 0);
@@ -257,7 +258,7 @@ export class Scene3D {
     for (const n of this.nests.values()) if (n.ring) disposeMesh(n.ring);
     for (const m of this.marks.values()) disposeMesh(m.mesh);
     this.things.clear();
-    for (const m of [this.buildings, this.robots, this.rover, this.aliens, this.drops, this.nests, this.crates, this.armed, this.marks]) m.clear();
+    for (const m of [this.buildings, this.robots, this.rover, this.aliens, this.drops, this.nests, this.mouths, this.crates, this.armed, this.marks]) m.clear();
     this.beams = [];
     this.ghost = null;
     this.line = [];
@@ -509,6 +510,28 @@ export class Scene3D {
       if (!ruin) e.inst.root.scale.setScalar(1 + Math.sin(now / 700 + n.id) * 0.015);
     }
   }
+  /** Tunnel mouths on known ground: heaving earth while they are dug, then the open shaft. */
+  private syncMouths(g: Game, now: number): void {
+    for (const m of g.state.mouths) {
+      if (!g.isExplored(m.tx, m.ty)) continue;
+      const open = g.mouthOpen(m);
+      let e = this.mouths.get(m.id);
+      if (!e || e.open !== open) {
+        if (e) this.things.remove(e.inst.root);
+        e = { inst: this.instance(tunnelModel(open)), open };
+        this.mouths.set(m.id, e);
+      }
+      const x = m.tx + 0.5;
+      const z = m.ty + 0.5;
+      // It shakes harder as it nears the surface.
+      const left = Math.max(0, m.opens - g.state.tick) / TUNNEL_DIG;
+      const shake = open ? 0 : (1 - left) * 0.035 + 0.008;
+      e.inst.root.position.set(x + Math.sin(now / 31) * shake, this.height(x, z) + 0.02 + Math.abs(Math.sin(now / 47)) * shake, z + Math.cos(now / 37) * shake);
+      e.inst.root.scale.setScalar(open ? 1.15 : 0.6 + 0.5 * (1 - left));
+    }
+    for (const [id, e] of this.mouths) if (!g.state.mouths.some((m) => m.id === id)) { this.things.remove(e.inst.root); this.mouths.delete(id); }
+  }
+
   private addNest(n: Nest, ruin: boolean, level: number) {
     const x = n.tx + 0.5;
     const z = n.ty + 0.5;
@@ -711,6 +734,7 @@ export class Scene3D {
     this.syncUnits(g, fx, now, dt);
     this.syncShip(g, dt, now);
     this.syncNests(g, now);
+    this.syncMouths(g, now);
     this.syncGuides(g, view, now);
     this.syncDebris(fx);
     this.light(g.state.tick, view, dt, now);

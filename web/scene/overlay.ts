@@ -3,7 +3,7 @@
 // top of the scene, so they stay sharp and readable at night and in dust.
 // Reads the state; never changes it.
 
-import { ALIEN_KIND_SPECS, BUILDINGS, CO2_CAPTURE_TICKS, DEPOT_CAPACITY_KG, DOWN_TICKS, MAP_W, NEST_HP, ROBOT_BATTERY, TILE, TURRET_RANGE } from '../../engine/constants.ts';
+import { ALIEN_KIND_SPECS, BUILDINGS, CO2_CAPTURE_TICKS, DEPOT_CAPACITY_KG, DOWN_TICKS, FILL_STONE_KG, MAP_W, NEST_HP, ROBOT_BATTERY, TILE, TUNNEL_DIG, TURRET_RANGE } from '../../engine/constants.ts';
 import { buildingCenter, levelOf, nestCenter, type Building, type Game } from '../../engine/game.ts';
 import type { Fx } from '../fx.ts';
 import { LEVEL_COLORS, PX, type View } from '../view.ts';
@@ -43,6 +43,7 @@ export class Overlay {
     this.robots(g, view);
     this.aliens(g, now);
     this.nests(g);
+    this.mouths(g);
     this.placement(g, view);
     this.turretHint(g, view);
     fx.drawTop(ctx, now, (x, y) => scene.project(x, y, 0.5), this.k);
@@ -163,6 +164,27 @@ export class Overlay {
       this.text(ruin ? '×' : String(lvl), p.x, p.y + 1, 17 * this.k, '#fff');
       this.text(ruin ? 'RUIN' : 'BURROW', p.x, p.y - r - 7 * this.k, 13 * this.k, ruin ? '#cfc6c0' : LEVEL_COLORS[lvl - 1]);
       if (!ruin && n.hp < NEST_HP) this.bar(p.x, p.y + r + 2, 40 * this.k, n.hp / NEST_HP, '#d06bff');
+    }
+  }
+
+  /** Tunnel mouths: the time left while one is dug, a warning triangle once it is open. */
+  private mouths(g: Game): void {
+    const { ctx } = this;
+    for (const m of g.state.mouths) {
+      if (!g.isExplored(m.tx, m.ty)) continue;
+      const open = g.mouthOpen(m);
+      const p = this.scene.project((m.tx + 0.5) * PX, (m.ty + 0.5) * PX, 1);
+      if (!p.front) continue;
+      const r = 13 * this.k;
+      this.hex(p.x, p.y, r, open ? '#6b1030' : '#5a3a10', open ? '#ff9ac0' : '#ffd257');
+      ctx.beginPath();
+      ctx.arc(p.x, p.y + r * 0.35, r * 0.5, Math.PI, 0);
+      ctx.closePath();
+      ctx.fillStyle = open ? '#fff' : '#ffd257';
+      ctx.fill();
+      this.text(open ? 'TUNNEL' : 'TREMORS', p.x, p.y - r - 7 * this.k, 13 * this.k, open ? '#ffb0cc' : '#ffd257');
+      if (open && m.filled) this.bar(p.x, p.y + r + 2, 34 * this.k, m.filled / FILL_STONE_KG, '#d9c8a8');
+      if (!open) this.bar(p.x, p.y + r + 2, 34 * this.k, 1 - (m.opens - g.state.tick) / TUNNEL_DIG, '#ffd257');
     }
   }
 

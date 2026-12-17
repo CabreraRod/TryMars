@@ -389,6 +389,30 @@ function nest(): Model {
   }
   return { ...k.done(), top: 1.35 };
 }
+/** A tunnel mouth: a torn-up rim of rock around a glowing shaft, with a few young spines. */
+function tunnel(): Model {
+  const k = new Kit();
+  k.cyl(0.34, 0.34, 0.02, '#12060f', 0, 0.09, 0).cyl(0.2, 0.26, 0.02, '#e06bff', 0, 0.1, 0, undefined, 'glow');
+  for (let i = 0; i < 9; i++) {
+    const a = (i * Math.PI * 2) / 9;
+    k.add(heap(0.2 + (i % 3) * 0.05, 0.9, i + 3), i % 2 ? '#6b3122' : '#83432f', [Math.cos(a) * 0.47, 0.06, Math.sin(a) * 0.47]);
+    if (i % 3 === 0) k.add(new THREE.ConeGeometry(0.05, 0.42, 6), CHITIN, [Math.cos(a + 0.3) * 0.42, 0.3, Math.sin(a + 0.3) * 0.42], [-Math.sin(a) * 0.4, 0, Math.cos(a) * 0.4]);
+  }
+  return { ...k.done(), top: 0.7 };
+}
+/** Ground being pushed up from below, before the mouth opens. */
+function tremor(): Model {
+  const k = new Kit();
+  // Broken slabs tilted outward round a low swelling, and loose clods: churned soil, nothing alive.
+  k.add(heap(0.55, 0.22, 2), '#8f4c35', [0, -0.03, 0]);
+  for (let i = 0; i < 6; i++) {
+    const a = i * 1.05 + (i % 2) * 0.3;
+    const r = 0.36 + (i % 3) * 0.07;
+    k.box(0.34 - (i % 3) * 0.05, 0.07, 0.24, i % 2 ? '#7a3d2b' : '#9a5539', Math.cos(a) * r, 0.08, Math.sin(a) * r, [0.3 * Math.sin(a), -a + 0.4 * (i % 2), -0.35 * Math.cos(a)]);
+  }
+  for (let i = 0; i < 9; i++) k.add(heap(0.05 + (i % 4) * 0.015, 0.8, i + 20), '#6b3122', [Math.cos(i * 2.4) * (0.5 + (i % 4) * 0.12), 0.02, Math.sin(i * 2.4) * (0.5 + (i % 4) * 0.12)]);
+  return { ...k.done(), top: 0.5 };
+}
 function ruin(): Model {
   const k = new Kit();
   k.cyl(0.5, 0.95, 0.4, '#4a403c', 0, 0, 0, undefined, undefined, 9);
@@ -412,6 +436,7 @@ export const shipModel = () => cached('ship', () => building('lander', false));
 export const roverModel = () => cached('rover', rover);
 export const creatureModel = (k: CreatureShape) => cached('a:' + k, () => creature(k));
 export const nestModel = () => cached('nest', nest);
+export const tunnelModel = (open: boolean) => (open ? cached('tunnel', tunnel) : cached('tremor', tremor));
 export const ruinModel = () => cached('ruin', ruin);
 export const specimenModel = () => cached('specimen', specimen);
 

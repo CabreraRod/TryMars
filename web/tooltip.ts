@@ -1,6 +1,6 @@
 // Hover tooltip for the map: what is under the cursor, in words.
 
-import { ALIEN_KIND_SPECS, BUILDINGS, DEPOT_CAPACITY_KG, MAP_H, MAP_W, NEST_HP, ROBOT_HP, TILE, TOOLS } from '../engine/constants.ts';
+import { ALIEN_KIND_SPECS, BUILDINGS, DEPOT_CAPACITY_KG, FILL_STONE_KG, MAP_H, MAP_W, NEST_HP, ROBOT_HP, TILE, TOOLS } from '../engine/constants.ts';
 import { levelOf, threatName, type Game } from '../engine/game.ts';
 import { MOUNTAIN } from '../engine/world.ts';
 import { esc, taskText } from './format.ts';
@@ -36,6 +36,12 @@ export function tooltipHtml(g: Game, mx: number, my: number): string {
     const lvl = levelOf(nest.hostility);
     return `<b>Alien burrow</b><div>Threat ${lvl} · ${threatName(lvl)} · hostility ${nest.hostility}/1000 · HP ${nest.hp}/${NEST_HP}</div>
       <div class="tt-muted">Its territory is the dashed ring. Building or digging there, and killing its creatures, make it angrier. Armed robots can attack it; it will fight back.</div>`;
+  }
+  const mouth = g.state.mouths.find((m) => m.tx === tx && m.ty === ty);
+  if (mouth) {
+    return g.mouthOpen(mouth)
+      ? `<b>Alien tunnel</b><div>Filled ${mouth.filled}/${FILL_STONE_KG} kg</div><div class="tt-muted">Raids come out of here until robots fill it with stone (job "Repair"). Armed ones go at once; the others wait for the ground to settle and the creatures to leave.</div>`
+      : `<b>Tremors</b><div>Opens in ${((mouth.opens - g.state.tick) / 1000).toFixed(2)} sol</div><div class="tt-muted">Something is digging its way up. Time to bring a turret, a berm or armed robots.</div>`;
   }
   const r = near(g.state.robots);
   if (r) {
