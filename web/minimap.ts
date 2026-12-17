@@ -245,6 +245,19 @@ export class Minimap {
       c.arc((m.tx + 0.5) * T, (m.ty + 0.5) * T, T * 1.1, 0, Math.PI * 2);
       c.stroke();
     }
+    // Recommended landing sites: amber until inspected, then green or a red cross.
+    if (g.inPrologue()) {
+      for (const s of g.state.candidates) {
+        const x = (s.tx + 1) * T;
+        const y = (s.ty + 1) * T;
+        c.strokeStyle = !s.verdict ? '#ffd257' : s.verdict === 'good' ? '#7dffa8' : '#ff7a6a';
+        c.lineWidth = 3;
+        c.beginPath();
+        if (s.verdict && s.verdict !== 'good') { c.moveTo(x - 6, y - 6); c.lineTo(x + 6, y + 6); c.moveTo(x + 6, y - 6); c.lineTo(x - 6, y + 6); }
+        else c.arc(x, y, T * 1.3, 0, Math.PI * 2);
+        c.stroke();
+      }
+    }
     const v = g.state.rover;
     if (v) {
       c.fillStyle = '#fff';

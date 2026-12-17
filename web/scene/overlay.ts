@@ -6,7 +6,7 @@
 import { ALIEN_KIND_SPECS, BUILDINGS, CO2_CAPTURE_TICKS, DEPOT_CAPACITY_KG, DOWN_TICKS, FILL_STONE_KG, MAP_W, NEST_HP, ROBOT_BATTERY, TILE, TUNNEL_DIG, TURRET_RANGE } from '../../engine/constants.ts';
 import { buildingCenter, levelOf, nestCenter, type Building, type Game } from '../../engine/game.ts';
 import type { Fx } from '../fx.ts';
-import { LEVEL_COLORS, PX, type View } from '../view.ts';
+import { LEVEL_COLORS, PX, chasing, type View } from '../view.ts';
 import { buildingModel } from './models.ts';
 import { Scene3D } from './scene.ts';
 
@@ -37,6 +37,9 @@ export class Overlay {
     ctx.lineJoin = 'round';
     this.k = Math.max(0.75, Math.min(1.5, scene.tilePx() / 42));
 
+    if (view.intro != null) return; // nothing over the landing scene
+
+    this.sites(g, view);
     this.ice(g, view);
     this.landmarks(g, view);
     for (const b of g.state.buildings) this.building(g, b, view);
@@ -149,6 +152,59 @@ export class Overlay {
     ctx.fillStyle = '#fff';
     ctx.fill();
     this.text('MOUNTAIN', p.x, p.y - r - 7 * this.k, 13 * this.k, '#e8e4f4');
+  }
+
+  /** The sites Mission Control picked: a question mark until the rover has been there. Off screen, an arrow at the edge points the way. */
+  private sites(g: Game, view: View): void {
+    if (!g.inPrologue() || g.state.descent) return;
+    const { ctx, w: W, h: H } = this;
+    const rover = g.state.rover;
+    for (const c of g.state.candidates) {
+      const p = this.scene.project((c.tx + 1) * PX, (c.ty + 1) * PX, chasing(view) ? 2.6 : 1.2);
+      const good = c.verdict === 'good';
+      const fill = !c.verdict ? '#6b4c08' : good ? '#0f5a33' : '#6e1a1c';
+      const stroke = !c.verdict ? '#ffd257' : good ? '#7dffa8' : '#ff9a8c';
+      const r = 15 * this.k;
+      const dist = rover ? Math.round(Math.hypot(rover.x / TILE - c.tx - 1, rover.y / TILE - c.ty - 1)) : 0;
+      const name = `SITE ${c.name.toUpperCase()}`;
+      const pad = 46;
+      // Clear of the mission tab above and the robot strip and subtitles below.
+      const top = 70;
+      const bottom = H - 190;
+      if (p.front && p.x >= pad && p.x <= W - pad && p.y >= 0 && p.y <= H) {
+        this.hex(p.x, p.y, r, fill, stroke);
+        this.text(!c.verdict ? '?' : good ? '✓' : '✕', p.x, p.y + 1, 18 * this.k, '#fff');
+        this.text(name, p.x, p.y - r - 8 * this.k, 15 * this.k, stroke);
+        if (!c.verdict) this.text(`${dist} tiles`, p.x, p.y + r + 9 * this.k, 13 * this.k, '#fff');
+        continue;
+      }
+      if ((c.verdict && !good) || dist < 4) continue; // ruled out: no need to find it again
+      // Behind the camera the projection is mirrored.
+      const dx = (p.x - W / 2) * (p.front ? 1 : -1);
+      const dy = (p.y - H / 2) * (p.front ? 1 : -1);
+      let x: number;
+      let y: number;
+      let ang: number;
+      if (chasing(view)) {
+        // On the ground only left or right matters; stacked, so two on one side do not overlap.
+        x = dx >= 0 ? W - pad : pad;
+        y = H * 0.3 + g.state.candidates.indexOf(c) * 78 * this.k;
+        ang = dx >= 0 ? 0 : Math.PI;
+      } else {
+        const t = Math.min((W / 2 - pad) / Math.max(1e-6, Math.abs(dx)), (H / 2 - pad) / Math.max(1e-6, Math.abs(dy)));
+        x = W / 2 + dx * t;
+        y = Math.max(top, Math.min(Math.max(top, bottom), H / 2 + dy * t));
+        ang = Math.atan2(dy, dx);
+      }
+      this.hex(x, y, r, fill, stroke);
+      ctx.beginPath();
+      for (const [a, b] of [[-0.35, -0.5], [0.5, 0], [-0.35, 0.5]]) ctx.lineTo(x + (a * Math.cos(ang) - b * Math.sin(ang)) * r, y + (a * Math.sin(ang) + b * Math.cos(ang)) * r);
+      ctx.closePath();
+      ctx.fillStyle = '#fff';
+      ctx.fill();
+      this.text(c.name.toUpperCase(), x, y - r - 8 * this.k, 14 * this.k, stroke);
+      this.text(String(dist), x, y + r + 9 * this.k, 13 * this.k, '#fff');
+    }
   }
 
   private nests(g: Game): void {

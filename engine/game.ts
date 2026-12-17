@@ -109,6 +109,9 @@ import {
   SERVO_SPEED,
   SITE_MOUNTAIN_DIST,
   SITE_NEST_DIST,
+  SITE_INSPECT_DIST,
+  SITE_NAMES,
+  SITE_SPREAD,
   TOOLS,
   MATERIALS,
   MINE_KG,
@@ -358,6 +361,19 @@ export interface SiteReport {
 
 /** What robots dig: water ice, stone (loose regolith) or iron ore. */
 export type Dug = 'ice' | 'regolith' | 'ore';
+/** What an inspection found: fit to land, or what is wrong with the place. */
+export type SiteVerdict = 'good' | 'uneven' | 'burrow' | 'far';
+
+/** A landing site recommended from orbit. From up there it looks fine; the rover finds out. */
+export interface Candidate {
+  name: string;
+  /** The ship's top-left tile. */
+  tx: number;
+  ty: number;
+  /** Null until the rover has been there. */
+  verdict: SiteVerdict | null;
+}
+
 export type MinerMode = 'auto' | Dug;
 
 export interface State {
@@ -381,6 +397,8 @@ export interface State {
   /** Ticks until touchdown, 0 when no ship is coming down. */
   descent: number;
   mountainFound: boolean;
+  /** Prologue: the sites Mission Control wants inspected. */
+  candidates: Candidate[];
   /** Tick Act 2 began (0 while in Act 1). */
   act2Tick: number;
   /** The colonists (counted, not simulated one by one); health is a percentage shared by all. */
@@ -595,7 +613,7 @@ export function robotSpeed(r: Robot): number {
  * Version of the simulation rules. Bump it whenever a change can alter the
  * outcome of an existing order log (balance, rules, RNG use); saves record it.
  */
-export const GAME_VERSION = '0.9.0';
+export const GAME_VERSION = '0.10.0';
 
 export class Game {
   state: State;
@@ -643,6 +661,7 @@ export class Game {
       rover: null,
       descent: 0,
       mountainFound: false,
+      candidates: [],
       act2Tick: 0,
       crew: { colonists: 0, health: 100, deaths: 0 },
       ship2Landed: false,
@@ -785,7 +804,68 @@ export class Game {
     s.rover = { x: LANDER_CX * TILE, y: LANDER_CY * TILE, to: null };
     this.setupNests();
     this.reveal(s.rover.x, s.rover.y, REVEAL_ROVER + 1);
+    s.candidates = this.pickCandidates();
     this.event('info', `Rover down on Mars. The cargo ship follows within ${PROLOGUE_TICKS / TICKS_PER_SOL} sols: find it flat ground near a mountain.`);
+  }
+
+  /** The truth about a landing site, whatever the colony has seen of it. Only for setting up and inspecting sites. */
+  private siteTruth(tx: number, ty: number): { verdict: SiteVerdict; score: number } {
+    const cx = tx + 1;
+    const cy = ty + 1;
+    const near = (tiles: { tx: number; ty: number }[]) => this.nearestKnown(tiles, cx, cy, true) ?? MAP_W;
+    const nest = near(this.state.nests);
+    const mountain = near(this.world.mountainTiles);
+    const score = near(this.world.iceTiles) * 3 + mountain + near(this.world.mineralTiles) + Math.max(0, 16 - nest) * 3;
+    let verdict: SiteVerdict = 'good';
+    for (let y = ty - 1; y <= ty + 2; y++) {
+      for (let x = tx - 1; x <= tx + 2; x++) if (this.world.ground[y * MAP_W + x] !== FLAT || this.isIce(x, y)) verdict = 'uneven';
+    }
+    if (verdict === 'good' && nest < SITE_NEST_DIST) verdict = 'burrow';
+    if (verdict === 'good' && mountain > SITE_MOUNTAIN_DIST) verdict = 'far';
+    return { verdict, score };
+  }
+
+  /**
+   * Two good sites near the mountain and one that only looks good from orbit,
+   * in a random order (its own random stream, so nothing else depends on it).
+   */
+  private pickCandidates(): Candidate[] {
+    const good: { tx: number; ty: number; score: number }[] = [];
+    const bad: { tx: number; ty: number }[] = [];
+    for (let ty = 2; ty < MAP_H - 3; ty++) {
+      for (let tx = 2; tx < MAP_W - 3; tx++) {
+        const t = this.siteTruth(tx, ty);
+        if (t.verdict === 'good') good.push({ tx, ty, score: t.score });
+        else if (t.verdict !== 'far' && this.world.ground[ty * MAP_W + tx] !== MOUNTAIN && (this.nearestKnown(this.world.mountainTiles, tx + 1, ty + 1, true) ?? MAP_W) <= SITE_MOUNTAIN_DIST) bad.push({ tx, ty });
+      }
+    }
+    good.sort((a, b) => a.score - b.score || a.ty - b.ty || a.tx - b.tx);
+    const rng = new Rng(this.state.seed ^ 0x51a7e5);
+    const picked: { tx: number; ty: number }[] = [];
+    const apart = (p: { tx: number; ty: number }) => picked.every((q) => tileDist(p.tx, p.ty, q.tx, q.ty) >= SITE_SPREAD);
+    for (const p of good) if (picked.length < 2 && apart(p)) picked.push(p);
+    const traps = bad.filter(apart);
+    if (traps.length) picked.push(traps[rng.int(traps.length)]);
+    for (let i = picked.length - 1; i > 0; i--) {
+      const j = rng.int(i + 1);
+      [picked[i], picked[j]] = [picked[j], picked[i]];
+    }
+    return picked.map((p, i) => ({ name: SITE_NAMES[i], tx: p.tx, ty: p.ty, verdict: null }));
+  }
+
+  /** The rover looks over the recommended sites it has come close to. */
+  private inspectSites(): void {
+    const s = this.state;
+    const v = s.rover!;
+    for (const c of s.candidates) {
+      if (c.verdict || s.act !== 0 || dist2(v.x, v.y, (c.tx + 1) * TILE, (c.ty + 1) * TILE) > SITE_INSPECT_DIST * TILE * (SITE_INSPECT_DIST * TILE)) continue;
+      c.verdict = this.siteTruth(c.tx, c.ty).verdict;
+      // The inspection maps the surroundings too, as far as the mountain it has to be near.
+      if (this.reveal((c.tx + 1) * TILE, (c.ty + 1) * TILE, SITE_MOUNTAIN_DIST + 1) > 0) this.checkDiscoveries();
+      if (c.verdict === 'burrow') for (const n of s.nests) if (tileDist(n.tx, n.ty, c.tx + 1, c.ty + 1) < SITE_NEST_DIST + 1) n.discovered = true;
+      const what = { good: 'flat, firm and near the mountain. The ship can land here', uneven: 'the ground is too uneven for the ship', burrow: 'there is an alien burrow too close by', far: 'too far from the mountain' }[c.verdict];
+      this.event(c.verdict === 'good' ? 'good' : 'warn', `Site ${c.name} inspected: ${what}.`);
+    }
   }
 
   private addBuilding(kind: BuildingKind, tx: number, ty: number): Building {
@@ -1377,6 +1457,7 @@ export class Game {
       this.event('warn', 'The rover stopped: the ground ahead is too steep.');
     } else if (there) v.to = null;
     if (this.reveal(v.x, v.y, REVEAL_ROVER) > 0) this.checkDiscoveries();
+    this.inspectSites();
   }
 
   /** One tick of Act 0: only the rover moves, until the ship is down and the clock restarts at 0. */

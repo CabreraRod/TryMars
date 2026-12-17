@@ -215,6 +215,8 @@ export class Terrain {
     uIce: { value: 0 },
     /** 1 while choosing a landing site: valid ground glows green. */
     uSites: { value: 0 },
+    /** How much unexplored ground is darkened: 1 on the map, less from the rover, which can see ahead of it. */
+    uVeil: { value: 1 },
   };
 
   readonly seed: number;
@@ -365,6 +367,7 @@ export class Terrain {
           uniform vec3 uGrid;
           uniform float uIce;
           uniform float uSites;
+          uniform float uVeil;
           float marsLine(vec2 p, float px) {
             vec2 w = max(fwidth(p), vec2(1e-5));
             vec2 d = abs(fract(p - 0.5) - 0.5) / w;
@@ -379,13 +382,13 @@ export class Terrain {
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.3, 0.52, 0.66) * (0.55 + 1.1 * diffuseColor.r), marsIceK * 0.85);
           diffuseColor.rgb += vec3(0.1, 0.3, 0.4) * marsIceK * uIce;
           ${ground ? 'diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.36, 0.08), smoothstep(0.25, 0.7, marsMask.b) * 0.6);\n          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.1, 0.75, 0.3), marsMask.a * uSites * 0.45);' : ''}
-          diffuseColor.rgb *= mix(vec3(0.36, 0.31, 0.36), vec3(1.0), max(marsMask.r, (1.0 - marsIn) * 0.75));`)
+          diffuseColor.rgb *= mix(vec3(0.36, 0.31, 0.36), vec3(1.0), max(max(marsMask.r, (1.0 - marsIn) * 0.75), 1.0 - uVeil));`)
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.4, marsIceK);');
       if (ground) {
         sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', `
           // Survey sectors: bright over unexplored ground, a hint elsewhere.
           float marsSec = marsLine(vMars.xz / ${SECTOR_TILES}.0, 0.9) * marsIn;
-          outgoingLight = mix(outgoingLight, vec3(0.95, 0.86, 0.8), marsSec * mix(0.42, 0.07, marsMask.r));
+          outgoingLight = mix(outgoingLight, vec3(0.95, 0.86, 0.8), marsSec * mix(0.42, 0.07, marsMask.r) * uVeil);
           // Tile grid around the hovered tile while placing.
           float marsNear = uGrid.z * marsIn * (1.0 - smoothstep(2.0, 7.0, distance(vMars.xz, uGrid.xy)));
           outgoingLight = mix(outgoingLight, vec3(0.85, 0.95, 1.0), marsLine(vMars.xz, 0.7) * marsNear * 0.6);

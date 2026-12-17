@@ -1,0 +1,84 @@
+// What Mission Control says, and when. Pure: no DOM and no speech here, so
+// the tests can read the whole script. Every line exists in both languages
+// and is said at most once per match.
+
+import { CREW_LANDING_TICK, CREW2_TICK, DUST_START, HABITAT_O2_KG, HABITAT_WATER_KG } from '../../engine/constants.ts';
+import type { Game, SiteVerdict } from '../../engine/game.ts';
+
+export type Lang = 'en' | 'es';
+export interface Line {
+  id: string;
+  text: Record<Lang, string>;
+  /** Said before anything that is waiting. */
+  urgent?: boolean;
+}
+interface Cue extends Line {
+  /** True while the moment for the line has come. */
+  when: (g: Game) => boolean;
+}
+
+/** Said over the landing, before the player has control. */
+export const LANDING_LINES: Line[] = [
+  { id: 'intro-1', text: { en: 'Mission Control here. After seven months of travel, our rover is about to touch down on the red planet.', es: 'Aquí centro de control. Después de siete meses de viaje, nuestro rover está por tocar suelo en el planeta rojo.' } },
+  { id: 'intro-2', text: { en: 'Parachute open. Nobody has ever lived down there. If we do this right, in ten days somebody will.', es: 'Paracaídas abierto. Nadie vivió jamás ahí abajo. Si lo hacemos bien, en diez días alguien lo va a hacer.' } },
+  { id: 'intro-3', text: { en: 'Touchdown confirmed. Rover, you are our eyes now.', es: 'Aterrizaje confirmado. Rover, ahora sos nuestros ojos.' } },
+];
+
+const VERDICTS: Record<SiteVerdict, Record<Lang, string>> = {
+  good: { en: 'is a good one: flat, firm and close to the mountain. The ship can land here.', es: 'es apto: plano, firme y cerca de la montaña. La nave puede aterrizar acá.' },
+  uneven: { en: 'is no good. The ground is far too uneven for the ship. Let us try another.', es: 'no sirve. El suelo es demasiado irregular para la nave. Probemos con otro.' },
+  burrow: { en: 'is a no. There is some kind of burrow close by, and it is not natural. Keep away from it.', es: 'queda descartado. Hay una especie de madriguera cerca, y no es natural. Mejor mantener distancia.' },
+  far: { en: 'is too far from the mountain. We need its shelter and its iron.', es: 'está demasiado lejos de la montaña. Necesitamos su reparo y su hierro.' },
+};
+
+const built = (g: Game, kind: string) => g.state.buildings.some((b) => b.kind === kind && b.built);
+const landed = (g: Game) => g.state.act >= 1;
+
+/** Cues in the order they are checked; several may fall due at once. */
+export const CUES: Cue[] = [
+  // ---- The rover ----
+  { id: 'sites', when: (g) => g.inPrologue(), text: { en: 'From orbit we have marked a few places that could hold a base. They show as beams of light. Drive there and tell us which ones are fit to land on.', es: 'Desde órbita marcamos algunos lugares donde podría ir la base. Los vas a ver como haces de luz. Andá hasta ahí y decinos cuáles sirven para aterrizar.' } },
+  { id: 'drive', when: (g) => g.inPrologue(), text: { en: 'Steer with the arrow keys, or click where you want to go. Press V to change the view.', es: 'Manejá con las flechas, o hacé clic donde quieras ir. Con la tecla V cambiás la vista.' } },
+  { id: 'mountain', when: (g) => g.inPrologue() && g.state.mountainFound, text: { en: 'We can see the mountain. There is iron along its foot, and shelter for the crew. That is the side we want.', es: 'Ya vemos la montaña. A sus pies hay hierro, y reparo para la tripulación. De ese lado queremos estar.' } },
+  { id: 'ready', when: (g) => g.inPrologue() && g.state.descent === 0 && g.state.candidates.some((c) => c.verdict === 'good'), text: { en: 'We have a place to land. Bring the ship down here, or keep looking for something better. You decide.', es: 'Ya tenemos dónde aterrizar. Podés bajar la nave acá, o seguir buscando algo mejor. Vos decidís.' } },
+  { id: 'hurry', when: (g) => g.inPrologue() && g.state.descent === 0 && g.state.tick > -500, urgent: true, text: { en: 'The ship cannot stay in orbit much longer. Choose a site soon, or it will choose for itself.', es: 'La nave no puede seguir mucho más en órbita. Elegí un sitio pronto, o va a elegir sola.' } },
+  { id: 'descent', when: (g) => g.state.descent > 0, urgent: true, text: { en: 'Site confirmed. The cargo ship is coming down. Keep clear.', es: 'Sitio confirmado. La nave de carga está bajando. Mantené distancia.' } },
+  // ---- Act 1 ----
+  { id: 'touchdown', when: landed, text: { en: 'The ship is down, with four robots aboard. The crew lands in ten sols, and they need a home. First thing: energy. Build three solar panels.', es: 'La nave aterrizó, con cuatro robots a bordo. La tripulación llega en diez soles y necesita un hogar. Lo primero es la energía: construí tres paneles solares.' } },
+  { id: 'stone', when: (g) => landed(g) && g.state.objectivesDone.includes('power'), text: { en: 'We have power. The robots will dig stone for the foundations, and then iron ore. Buy them upgrades to make each one good at a job.', es: 'Tenemos energía. Los robots van a juntar piedra para los cimientos, y después mineral de hierro. Comprales mejoras para que cada uno sea bueno en una tarea.' } },
+  { id: 'chain', when: (g) => landed(g) && g.state.objectivesDone.includes('ore'), text: { en: 'Good ore. To turn it into metal we need a smelter, and hydrogen from a little water. Save the parts in the kit for that, because there are no more until it works.', es: 'Buen mineral. Para convertirlo en metal hace falta una fundición, y el hidrógeno de un poco de agua. Guardá las piezas del equipo para eso: no hay más hasta que funcione.' } },
+  { id: 'metal', when: (g) => landed(g) && g.state.stats.metalMade > 0, text: { en: 'First iron made on Mars. Remember this day. With a printer, the colony can grow on its own.', es: 'El primer hierro hecho en Marte. Recordá este día. Con una impresora, la colonia puede crecer sola.' } },
+  { id: 'burrow', when: (g) => landed(g) && g.state.nests.some((n) => n.discovered), text: { en: 'That burrow is home to something. Build or dig near it and they will take it badly. Put a turret between them and us.', es: 'En esa madriguera vive algo. Si construís o cavás cerca, no les va a gustar. Poné una torreta entre ellos y nosotros.' } },
+  { id: 'watcher', when: (g) => landed(g) && g.state.stats.observersSeen > 0, text: { en: 'Something is watching the colony from a distance. It does no harm. Leave it be.', es: 'Algo observa la colonia desde lejos. No hace daño. Dejalo tranquilo.' } },
+  { id: 'raid', when: (g) => landed(g) && g.state.stats.raids > 0, urgent: true, text: { en: 'They are coming. Keep the turrets powered. If a robot falls, another one can bring it back.', es: 'Están viniendo. Mantené las torretas con energía. Si un robot cae, otro lo puede traer de vuelta.' } },
+  { id: 'habitat', when: (g) => landed(g) && !g.state.crewLanded && g.state.tick > 2500 && !built(g, 'habitat'), text: { en: 'Do not forget the habitat. Without it, the crew cannot land.', es: 'No te olvides del hábitat. Sin él, la tripulación no puede aterrizar.' } },
+  { id: 'storm', when: (g) => landed(g) && !g.state.crewLanded && g.state.tick >= DUST_START - 300 && g.state.tick < DUST_START + 1600, urgent: true, text: { en: 'A dust storm is closing in. The panels will give very little. Charge the batteries, and switch off whatever can wait.', es: 'Se acerca una tormenta de polvo. Los paneles van a rendir muy poco. Cargá las baterías y apagá lo que pueda esperar.' } },
+  { id: 'stock', when: (g) => landed(g) && !g.state.crewLanded && g.state.tick >= CREW_LANDING_TICK - 2000 && !g.habitatStatus().ok, urgent: true, text: { en: `Two sols to the landing. The habitat still needs its ${HABITAT_WATER_KG} kilos of water, ${HABITAT_O2_KG} of oxygen, and power.`, es: `Faltan dos soles para el aterrizaje. Al hábitat todavía le faltan sus ${HABITAT_WATER_KG} kilos de agua, ${HABITAT_O2_KG} de oxígeno, o energía.` } },
+  { id: 'crew', when: (g) => g.state.crewLanded, urgent: true, text: { en: 'The crew is on the ground. Four people are breathing on Mars, thanks to you. They bring weapon modules: the landing has woken every burrow. Get ready.', es: 'La tripulación está en tierra. Cuatro personas respiran en Marte gracias a vos. Traen módulos de armas: el aterrizaje despertó a todas las madrigueras. Preparate.' } },
+  // ---- Act 2 ----
+  { id: 'act2', when: (g) => g.state.act >= 2, text: { en: 'You held. Now they have to live here: food from a greenhouse, and fuel for the second ship, which lands on sol twenty.', es: 'Aguantaste. Ahora tienen que vivir acá: comida de un invernadero, y combustible para la segunda nave, que llega en el sol veinte.' } },
+  { id: 'tremors', when: (g) => g.state.mouths.length > 0, urgent: true, text: { en: 'We are reading tremors. Something is digging toward the colony, where your turrets do not reach. Keep stone at hand to fill the tunnel.', es: 'Registramos temblores. Algo está cavando hacia la colonia, donde tus torretas no llegan. Tené piedra a mano para tapar el túnel.' } },
+  { id: 'outpost', when: (g) => built(g, 'outpost'), text: { en: 'The outpost is running. It lives on what the robots bring, so guard the road as well as the base.', es: 'El puesto avanzado funciona. Vive de lo que le llevan los robots, así que cuidá el camino tanto como la base.' } },
+  { id: 'ship2-soon', when: (g) => g.state.act >= 2 && !g.state.ship2Landed && g.state.tick >= CREW2_TICK - 2500 && !g.ship2Status().ok, text: { en: 'The second ship is close. Check that there is room for everyone, and enough methane and oxygen in the depots.', es: 'La segunda nave está cerca. Revisá que haya lugar para todos, y suficiente metano y oxígeno en los depósitos.' } },
+  { id: 'ship2', when: (g) => g.state.ship2Landed, urgent: true, text: { en: 'The second crew is down. The burrows felt it too. One more fight.', es: 'Aterrizó la segunda tripulación. Las madrigueras también lo sintieron. Una pelea más.' } },
+  { id: 'won', when: (g) => g.state.outcome === 'won', urgent: true, text: { en: 'It is over. There is a colony on Mars, and it is standing. From everyone here on Earth: thank you.', es: 'Terminó. Hay una colonia en Marte, y sigue en pie. De parte de todos acá en la Tierra: gracias.' } },
+  { id: 'lost', when: (g) => g.state.outcome === 'lost', urgent: true, text: { en: 'We have lost the mission. We know what went wrong, and we can try again.', es: 'Perdimos la misión. Sabemos qué salió mal, y podemos volver a intentarlo.' } },
+];
+
+/** Lines whose moment has come and that are not in `said`, in script order. */
+export function dueLines(g: Game, said: ReadonlySet<string>): Line[] {
+  const out: Line[] = [];
+  for (const c of g.state.candidates) {
+    const id = `site-${c.name}`;
+    if (!c.verdict || said.has(id) || !g.inPrologue()) continue;
+    const v = VERDICTS[c.verdict];
+    out.push({ id, urgent: true, text: { en: `Site ${c.name} ${v.en}`, es: `El sitio ${c.name} ${v.es}` } });
+  }
+  for (const c of CUES) if (!said.has(c.id) && c.when(g)) out.push(c);
+  return out;
+}
+
+/** Ids of everything already past in this match: a loaded game does not start by retelling it. */
+export function pastLines(g: Game): string[] {
+  return [...LANDING_LINES.map((l) => l.id), ...dueLines(g, new Set()).map((l) => l.id)];
+}

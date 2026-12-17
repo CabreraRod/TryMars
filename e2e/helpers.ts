@@ -5,6 +5,7 @@
 // wall clock. The page exposes two debug hooks (web/main.ts):
 //   window.game() -> the live Game (engine API: state, order(), step(), hashState())
 //   window.tileOnPage(tx, ty) -> page position of a tile through the 3D camera
+//   window.control() -> what Mission Control is saying, has waiting and has said
 //   window.view() -> a read-only copy of the camera / selection / placing mode
 
 import { expect, type Locator, type Page } from '@playwright/test';
@@ -15,6 +16,7 @@ declare global {
   interface Window {
     game: () => Game;
     view: () => View;
+    control: () => { current: string | null; waiting: string[]; said: string[] };
     tileOnPage: (tx: number, ty: number) => { x: number; y: number };
   }
 }

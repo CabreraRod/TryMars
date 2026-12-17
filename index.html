@@ -13,6 +13,11 @@
         <div id="board">
           <canvas id="map"></canvas>
           <canvas id="marks" aria-hidden="true"></canvas>
+          <div id="control" hidden>
+            <span class="mc-ico" aria-hidden="true"><i></i><i></i><i></i></span>
+            <div role="status"><b id="mc-who"></b><p id="mc-text"></p></div>
+            <button data-act="skipline" title="Cut this message short">Skip</button>
+          </div>
         </div>
         <div id="goal" hidden></div>
         <section id="robots" aria-label="Robots"></section>
@@ -29,6 +34,23 @@
         <section id="log"></section>
       </aside>
     </main>
+    <section id="title" aria-labelledby="title-name" hidden>
+      <h2 id="title-name">Mars Colony</h2>
+      <p id="title-line"></p>
+      <div class="title-go">
+        <button class="primary" data-act="begin">Begin the landing</button>
+        <button data-act="straight" title="Start at the rover, already on the ground">Skip to the rover</button>
+        <button data-act="loadauto" id="title-continue" hidden>Continue last match</button>
+      </div>
+      <div class="title-voice" role="group" aria-label="Mission Control's voice">
+        <span>Mission Control speaks</span>
+        <button data-act="voice" data-v="en">English</button>
+        <button data-act="voice" data-v="es">Español</button>
+        <button data-act="voice" data-v="off">Subtitles only</button>
+      </div>
+      <p id="title-novoice" hidden></p>
+    </section>
+    <button id="skiplanding" data-act="straight" hidden>Skip <kbd>Esc</kbd></button>
     <header id="topbar">
       <div id="topinfo"></div>
       <div id="topspeed" class="speed"></div>
@@ -41,6 +63,14 @@
           <input type="file" id="importfile" accept=".json,application/json" hidden />
         </span>
         <label title="Pause the game automatically when a raid or wave starts"><input type="checkbox" id="opt-autopause" /> Pause on raid</label>
+        <label title="Mission Control, the voice that guides you. Subtitles always show.">Voice
+          <select id="opt-voice">
+            <option value="en">English</option>
+            <option value="es">Español</option>
+            <option value="en-off">English subtitles</option>
+            <option value="es-off">Subtítulos en español</option>
+          </select>
+        </label>
         <label title="Size of the side panel">Panel
           <select id="opt-uiscale">
             <option value="small">small</option>

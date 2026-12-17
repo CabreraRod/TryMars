@@ -328,6 +328,40 @@ function rover(): Model {
   return { ...k.done(), top: 0.95 };
 }
 
+/** The entry capsule: a heat shield below, a blunt cone above. */
+function capsule(): Model {
+  const k = new Kit();
+  k.add(new THREE.SphereGeometry(1.05, 32, 8, 0, Math.PI * 2, Math.PI * 0.76, Math.PI * 0.24), '#5a3a28', [0, 0.62, 0]).cyl(0.72, 0.74, 0.08, '#8b5a3c', 0, -0.12, 0, undefined, undefined, 32);
+  k.cyl(0.42, 0.72, 0.42, WHITE, 0, 0.13, 0, undefined, undefined, 32).cyl(0.2, 0.42, 0.26, WHITE, 0, 0.47, 0, undefined, undefined, 32).cyl(0.2, 0.2, 0.08, ORANGE, 0, 0.62, 0, undefined, undefined, 24);
+  for (let i = 0; i < 6; i++) k.box(0.09, 0.12, 0.02, DARK, Math.sin((i * Math.PI) / 3) * 0.59, 0.12, Math.cos((i * Math.PI) / 3) * 0.59, [-0.62, 0, 0]);
+  return { ...k.done(), top: 0.7 };
+}
+/** Parachute and its lines; the origin is where it ties to the capsule. */
+function chute(): Model {
+  const k = new Kit();
+  const r = 2;
+  const up = 4.6;
+  for (let i = 0; i < 16; i++) {
+    const g = new THREE.SphereGeometry(r, 3, 10, (i * Math.PI) / 8, Math.PI / 8, 0.12, Math.PI / 2 - 0.12);
+    g.scale(1, 0.62, 1);
+    k.add(g, i % 2 ? ORANGE : WHITE, [0, up, 0]);
+    const a = (i * Math.PI) / 8;
+    const end = new THREE.Vector3(-Math.cos(a) * r, up, Math.sin(a) * r);
+    const from = new THREE.Vector3(0, 0.62, 0);
+    const line = new THREE.CylinderGeometry(0.008, 0.008, end.distanceTo(from), 3);
+    line.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), end.clone().sub(from).normalize()));
+    k.add(line, '#d8d2c8', end.add(from).multiplyScalar(0.5).toArray());
+  }
+  return { ...k.done(), top: up + 1.3 };
+}
+/** The stage that lowers the rover on cables. */
+function descentStage(): Model {
+  const k = new Kit();
+  k.box(0.62, 0.12, 0.62, WHITE, 0, 0.1, 0).box(0.5, 0.05, 0.5, ORANGE, 0, 0.18, 0);
+  for (const x of [-1, 1]) for (const z of [-1, 1]) k.ball(0.13, STEEL, x * 0.17, 0.25, z * 0.17).box(0.07, 0.06, 0.34, GREY, x * 0.38, 0.06, z * 0.38, [0, (x * z * Math.PI) / 4, 0]).cyl(0.04, 0.07, 0.13, DARK, x * 0.46, 0, z * 0.46, [-z * 0.3, 0, x * 0.3]);
+  return { ...k.done(), top: 0.4 };
+}
+
 const HIDE = '#4a1f5e';
 const CHITIN = '#2b1238';
 const SPINE = '#a44fd0';
@@ -434,6 +468,9 @@ export const buildingModel = (k: BuildingKind) => cached('b:' + k, () => buildin
 export const robotModel = (tools: readonly Tool[], armed = false) => cached(`r:${[...tools].sort().join('+')}${armed ? '!' : ''}`, () => robot(tools, armed));
 export const shipModel = () => cached('ship', () => building('lander', false));
 export const roverModel = () => cached('rover', rover);
+export const capsuleModel = () => cached('capsule', capsule);
+export const chuteModel = () => cached('chute', chute);
+export const descentStageModel = () => cached('stage', descentStage);
 export const creatureModel = (k: CreatureShape) => cached('a:' + k, () => creature(k));
 export const nestModel = () => cached('nest', nest);
 export const tunnelModel = (open: boolean) => (open ? cached('tunnel', tunnel) : cached('tremor', tremor));

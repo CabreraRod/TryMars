@@ -13,6 +13,14 @@ import { openGame } from './helpers.ts';
  */
 const KNOWN: { rule: string; selector: RegExp }[] = [];
 
+test('title screen has no serious or critical axe violations', async ({ page }) => {
+  await page.goto('/?seed=1&quality=low');
+  await expect(page.locator('#title [data-act="begin"]')).toBeFocused();
+  const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).exclude('#map').analyze();
+  const found = results.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(', ')}`);
+  expect(found).toEqual([]);
+});
+
 test('main page has no new serious or critical axe violations', async ({ page }, info) => {
   await openGame(page, 1);
   await expect(page.locator('#objectives .op').first()).toBeVisible();

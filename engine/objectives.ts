@@ -61,7 +61,7 @@ export interface Objective {
 
 /** Order in which missions are suggested (the guidance the panel highlights). */
 const SUGGEST = [
-  'rover', 'site', 'touchdown', 'power', 'minerals', 'tool', 'battery', 'pad', 'ore', 'ice', 'water', 'oxygen', 'smelter', 'parts', 'nest', 'turret', 'habitat', 'berm',
+  'inspect', 'rover', 'site', 'touchdown', 'power', 'minerals', 'tool', 'battery', 'pad', 'ore', 'ice', 'water', 'oxygen', 'smelter', 'parts', 'nest', 'turret', 'habitat', 'berm',
   'reserve', 'stock', 'map', 'observer', 'repair', 'specimen', 'research', 'landing', 'crew',
   'greenhouse', 'co2', 'sabatier', 'depot', 'habitat2', 'food', 'armory', 'tunnel', 'outpost', 'propellant', 'ship2', 'assault2',
 ];
@@ -140,6 +140,12 @@ export function operations(g: Game): Operation[] {
           text: 'Drive the rover until it sights a mountain',
           hint: 'Click the ground to send the rover there. It reveals the terrain around it. The map holds one mountain, along its north, east or west edge.',
           done: s.mountainFound,
+        },
+        {
+          id: 'inspect',
+          text: `Inspect the sites Mission Control picked (${s.candidates.filter((c) => c.verdict).length}/${s.candidates.length})`,
+          hint: 'They look good from orbit, but not all of them are. Drive the rover to the light beams, or press "Go" beside a site. Arrow keys or WASD steer in the rover view (V). You can also land anywhere else that is fit.',
+          done: s.act > 0 || s.descent > 0 || s.candidates.every((c) => c.verdict),
         },
         {
           id: 'site',

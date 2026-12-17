@@ -26,6 +26,14 @@ export interface View {
   zoom: number;
   camX: number;
   camY: number;
+  /** Rover view: the camera rides behind the rover instead of looking down on the map. */
+  chase?: boolean;
+  /** Heading of the rover view, radians: 0 looks south, a quarter turn east. */
+  yaw: number;
+  /** How far behind the rover the rover view is, tiles. */
+  chaseDist: number;
+  /** Seconds into the landing scene, or null when it is not playing. */
+  intro?: number | null;
   /** Id of the current objective, for on-map guidance. */
   objective?: string | null;
 }
@@ -35,6 +43,23 @@ export function clampCamera(v: View): void {
   const span = MAP_PX / v.zoom;
   v.camX = Math.max(0, Math.min(MAP_PX - span, v.camX));
   v.camY = Math.max(0, Math.min(MAP_PX - span, v.camY));
+}
+
+/** True while the camera is behind the rover. Choosing a spot on the map needs the view from above. */
+export function chasing(v: View): boolean {
+  return !!v.chase && !v.siting && !v.placing;
+}
+
+/** Shortest turn from one heading to another, radians. */
+export function turnTo(from: number, to: number): number {
+  const d = to - from;
+  return Math.atan2(Math.sin(d), Math.cos(d));
+}
+
+/** Tile `dist` tiles from (x, y) (centi-tiles) along a heading, kept on the map. */
+export function tileAhead(x: number, y: number, yaw: number, dist: number): { tx: number; ty: number } {
+  const on = (v: number, max: number) => Math.max(0, Math.min(max - 1, Math.floor(v)));
+  return { tx: on(x / 100 + Math.sin(yaw) * dist, MAP_W), ty: on(y / 100 + Math.cos(yaw) * dist, MAP_H) };
 }
 
 /** Threat-level colours; the level number is always shown next to them. */

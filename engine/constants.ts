@@ -513,6 +513,11 @@ export const ROVER_SPEED = 35; // centi-tiles per tick
 export const REVEAL_ROVER = 5;
 /** A landing site must have a mountain within this many tiles (shelter and minerals for the base). */
 export const SITE_MOUNTAIN_DIST = 8;
+/** Sites Mission Control picks from orbit for the rover to inspect, and how close it has to get, tiles. */
+export const SITE_NAMES = ['Alpha', 'Bravo', 'Charlie'];
+export const SITE_INSPECT_DIST = 3;
+/** Recommended sites are at least this far apart, tiles. */
+export const SITE_SPREAD = 9;
 /** ...and no burrow closer than this. */
 export const SITE_NEST_DIST = 11;
 
