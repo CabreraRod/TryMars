@@ -450,6 +450,34 @@ export const DRAG_PCT = 60;
 /** Unarmed robots leave a fallen one alone while hostile creatures are this close to it, tiles. */
 export const RECOVER_DANGER = 5;
 
+// ---------- alien tunnels (Act 2 on) ----------
+// A burrow at threat 3 or more digs toward the colony. The player feels the
+// tremors while it digs; then the mouth opens, a party comes out, and raids
+// and assaults use it until robots fill it with stone.
+
+export const TUNNEL_LEVEL = 3;
+/** Mouths (open or being dug) at once, over all burrows. */
+export const TUNNEL_MAX = 2;
+/** From the start of Act 2 to a burrow's first tunnel, between tunnels, the random part of both, and the digging itself, ticks. */
+export const TUNNEL_FIRST = 1500;
+export const TUNNEL_EVERY = 4000;
+export const TUNNEL_JITTER = 1000;
+export const TUNNEL_DIG = 500;
+/** Distance band of a mouth from the lander, its clearance from buildings and from other mouths, tiles. */
+export const TUNNEL_MIN_DIST = 7;
+export const TUNNEL_MAX_DIST = 11;
+export const TUNNEL_CLEAR = 2;
+export const TUNNEL_SPACING = 5;
+/** Creatures that come out when a mouth opens, at threat 3 (one more at 4). */
+export const TUNNEL_PARTY = 2;
+/** Stone it takes to fill one, how much a robot brings at a time, the work to tamp each load, and the hostility that stirs in its burrow. */
+export const FILL_STONE_KG = 60;
+export const FILL_LOAD_KG = 20;
+export const FILL_TICKS = 40;
+/** Unarmed robots keep off a new mouth this long: the ground is loose and more may come. Armed ones go at once. */
+export const TUNNEL_SETTLE = 400;
+export const HOST_FILL = 10;
+
 // ---------- outposts ----------
 
 /** Outposts a colony may have, sites included. */

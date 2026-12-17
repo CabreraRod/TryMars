@@ -27,6 +27,7 @@ export function taskText(g: Game, r: Robot): string {
     case 'mine': return t.phase === 'deliver' ? `Delivering ${MATERIAL_NAMES[t.what].toLowerCase()} to ${name(t.dest)}` : `Mining ${MATERIAL_NAMES[t.what].toLowerCase()}`;
     case 'haul': return `Hauling ${MATERIAL_NAMES[t.material].toLowerCase()} to ${name(t.to)}`;
     case 'rescue': return `Recharging robot #${t.target}`;
+    case 'fill': return t.phase === 'work' ? 'Filling an alien tunnel' : 'Taking stone to an alien tunnel';
     case 'recover': return t.phase === 'go' ? `Going to recover robot #${t.target}` : t.phase === 'drag' ? `Dragging robot #${t.target} to the lander` : `Mending robot #${t.target}`;
     case 'charge': return r.charging ? 'Charging' : 'Going to charge';
     case 'arm': return 'Fitting a weapon module';

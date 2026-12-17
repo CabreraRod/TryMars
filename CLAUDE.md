@@ -107,6 +107,9 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
   grid on purpose (no `power`, `solar` or `storage` in the spec, so `dispatchPower` never sees them)
   and work only while `Game.supplied(b)`. Their stock of parts is the supply; `haulJobs` refills it
   unless creatures are near, which is how one gets cut off.
+- **Tunnels**: `TUNNEL_*`, `FILL_*`; `Game.tunnels` digs them (Act 2 only, threat 3 on), `Game.tunnelSite`
+  picks where, the `fill` task closes them. `state.mouths` holds open ones and those being dug
+  (`Game.mouthOpen`). Show one only on explored ground; its event gives just a direction.
 - **Robots out of action**: integrity 0 sets `Robot.down` (the tick it is lost at), not destruction;
   the `recover` task brings it back (`DOWN_TICKS`, `RECOVER_*`, `DRAG_PCT`). Anything that loops over
   working robots must skip `r.down` as well as `r.dead`.
@@ -148,7 +151,7 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
 
 1. Record the baseline: `npm run sim -- 1 20`. It prints `act1 N/M` (Act 1 completed:
    the crew assault beaten) and `won N/M` (the whole campaign: Act 2 complete); currently
-   act1 20/20, won 15/20 (add `--prologue` to play from a landing site the scripted rover picks).
+   act1 20/20, won 14/20 (add `--prologue` to play from a landing site the scripted rover picks).
 2. Change constants only (one idea per change).
 3. Re-run the same sweep, and a wider one (`npm run sim -- 1 100`) for anything that
    moves the result. Compare both rates and the loss reasons against the baseline.

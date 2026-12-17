@@ -63,7 +63,7 @@ export interface Objective {
 const SUGGEST = [
   'rover', 'site', 'touchdown', 'power', 'minerals', 'tool', 'battery', 'pad', 'ore', 'ice', 'water', 'oxygen', 'smelter', 'parts', 'nest', 'turret', 'habitat', 'berm',
   'reserve', 'stock', 'map', 'observer', 'repair', 'specimen', 'research', 'landing', 'crew',
-  'greenhouse', 'co2', 'sabatier', 'depot', 'habitat2', 'food', 'armory', 'outpost', 'propellant', 'ship2', 'assault2',
+  'greenhouse', 'co2', 'sabatier', 'depot', 'habitat2', 'food', 'armory', 'tunnel', 'outpost', 'propellant', 'ship2', 'assault2',
 ];
 
 /** Act 2: the food reserve Operation 05 asks for, kg in the habitat. */
@@ -361,6 +361,13 @@ export function operations(g: Game): Operation[] {
           text: `Research an upgrade (${s.research.points} points)`,
           hint: `Spend research points in the colony panel. The cheapest upgrade costs ${cheapest}. Weak points help turrets and armed robots alike.`,
           done: s.research.done.length > 0,
+        },
+        {
+          id: 'tunnel',
+          act2: true,
+          text: 'Fill an alien tunnel',
+          hint: 'An angry burrow digs toward the colony: tremors give it away half a sol before the mouth opens, where your turrets cover least. Raids use it from then on. Robots fill it with 60 kg of stone (job "Repair") once the ground settles and no creature is near; armed ones go at once.',
+          done: s.stats.tunnelsFilled > 0,
         },
         {
           id: 'armory',

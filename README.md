@@ -91,6 +91,10 @@ Open http://localhost:5173. Add `?seed=123` to replay a map.
   lander (3 at most). It digs by itself, charges robots and mends fallen ones, with its own panel
   and battery. It uses up 4 parts a sol, which robots carry along the dashed line on the map. They
   stay away while creatures are near it, and at 0 parts it shuts down, so guard it.
+- In Act 2 angry burrows dig tunnels. Tremors give one away half a sol before it opens, 7 to 11 tiles
+  from the lander and where your turrets cover least. A party comes out, and raids use the mouth
+  until robots fill it with 60 kg of stone ("Repair"). Unarmed robots wait for the ground to settle
+  and the creatures to leave; armed ones go at once.
 - A robot at 0 integrity is down, not destroyed. Another one drags it to the lander (or a nearer
   outpost) and mends it with 2 parts; left for 0.8 sol it is lost. Unarmed robots wait until the creatures have gone.
 - Everything past the starting kit is made on Mars. Robots sinter **stone** (any loose ground) into
