@@ -3,7 +3,7 @@
 // top of the scene, so they stay sharp and readable at night and in dust.
 // Reads the state; never changes it.
 
-import { ALIEN_KIND_SPECS, BUILDINGS, CO2_CAPTURE_TICKS, DEPOT_CAPACITY_KG, DOWN_TICKS, FILL_STONE_KG, MAP_W, NEST_HP, ROBOT_BATTERY, TILE, TUNNEL_DIG, TURRET_RANGE } from '../../engine/constants.ts';
+import { ALIEN_KIND_SPECS, BUILDINGS, CO2_CAPTURE_TICKS, DEPOT_CAPACITY_KG, DOWN_TICKS, FILL_STONE_KG, MAP_W, NEST_HP, ROBOT_BATTERY, STUDY_TICKS, TILE, TUNNEL_DIG, TURRET_RANGE } from '../../engine/constants.ts';
 import { buildingCenter, levelOf, nestCenter, type Building, type Game } from '../../engine/game.ts';
 import type { Fx } from '../fx.ts';
 import { LEVEL_COLORS, PX, chasing, type View } from '../view.ts';
@@ -47,6 +47,7 @@ export class Overlay {
     this.aliens(g, now);
     this.nests(g);
     this.mouths(g);
+    this.evidence(g);
     this.placement(g, view);
     this.turretHint(g, view);
     fx.drawTop(ctx, now, (x, y) => scene.project(x, y, 0.5), this.k);
@@ -216,10 +217,10 @@ export class Overlay {
       const p = this.scene.project(px(c.x), px(c.y), ruin ? 0.8 : 1.7);
       if (!p.front) continue;
       const r = 14 * this.k;
-      this.hex(p.x, p.y, r, ruin ? '#4a4441' : '#4a1560', ruin ? '#a59b95' : LEVEL_COLORS[lvl - 1]);
+      this.hex(p.x, p.y, r, ruin ? '#4a4441' : '#0e4448', ruin ? '#a59b95' : LEVEL_COLORS[lvl - 1]);
       this.text(ruin ? '×' : String(lvl), p.x, p.y + 1, 17 * this.k, '#fff');
       this.text(ruin ? 'RUIN' : 'BURROW', p.x, p.y - r - 7 * this.k, 13 * this.k, ruin ? '#cfc6c0' : LEVEL_COLORS[lvl - 1]);
-      if (!ruin && n.hp < NEST_HP) this.bar(p.x, p.y + r + 2, 40 * this.k, n.hp / NEST_HP, '#d06bff');
+      if (!ruin && n.hp < NEST_HP) this.bar(p.x, p.y + r + 2, 40 * this.k, n.hp / NEST_HP, '#35f2dc');
     }
   }
 
@@ -242,6 +243,26 @@ export class Overlay {
       if (open && m.filled) this.bar(p.x, p.y + r + 2, 34 * this.k, m.filled / FILL_STONE_KG, '#d9c8a8');
       if (!open) this.bar(p.x, p.y + r + 2, 34 * this.k, 1 - (m.opens - g.state.tick) / TUNNEL_DIG, '#ffd257');
     }
+  }
+
+  /** Anomalies, and where a missing robot was last heard. */
+  private evidence(g: Game): void {
+    const s = g.state;
+    const mark = (x: number, y: number, up: number, sign: string, label: string, done: boolean) => {
+      const p = this.scene.project(x, y, up);
+      if (!p.front) return null;
+      const r = 12 * this.k;
+      this.hex(p.x, p.y, r, '#0e4448', done ? '#7fb8b2' : '#35f2dc');
+      this.text(sign, p.x, p.y + 1, 16 * this.k, '#fff');
+      if (label) this.text(label, p.x, p.y - r - 7 * this.k, 13 * this.k, '#8ff5e6');
+      return { x: p.x, y: p.y + r + 2 };
+    };
+    for (const a of s.anomalies) {
+      if (!a.seen) continue;
+      const q = mark((a.tx + 0.5) * PX, (a.ty + 0.5) * PX, 1.3, a.done ? '✓' : '?', a.done ? '' : 'ANOMALY', a.done);
+      if (q && a.work && !a.done) this.bar(q.x, q.y, 32 * this.k, a.work / STUDY_TICKS, '#35f2dc');
+    }
+    if (s.missing) mark(px(s.missing.trail[0].x), px(s.missing.trail[0].y), 1, '!', `ROBOT #${s.missing.robot.id} LAST SEEN`, false);
   }
 
   private building(g: Game, b: Building, view: View): void {
@@ -290,7 +311,13 @@ export class Overlay {
     // State badge: shape carries the meaning, not the colour.
     if (b.built && spec.power > 0) {
       const r = 9 * this.k;
-      const waiting = (spec.recipe || b.kind === 'lab') && b.work === 0;
+      if (b.jam) {
+        // Stopped from outside: a turquoise wave, not the red of a power cut.
+        this.hex(top.x, y - r, r, '#0e4448', '#35f2dc');
+        this.text('∿', top.x, y - r, 17 * this.k, '#8ff5e6');
+        y -= r * 2 + 2;
+      }
+      const waiting = !!b.jam || (spec.recipe || b.kind === 'lab') && b.work === 0;
       if (!b.enabled) {
         this.hex(top.x, y - r, r, '#2a3a4a', '#cfd8e0');
         const { ctx } = this;
@@ -343,7 +370,7 @@ export class Overlay {
       if (!g.isExplored(Math.floor(a.x / TILE), Math.floor(a.y / TILE))) continue;
       const p = this.scene.project(px(a.x), px(a.y), 0.75);
       if (!p.front) continue;
-      if (a.hp < a.maxHp) this.bar(p.x, p.y, 22 * this.k, a.hp / a.maxHp, '#e07bff');
+      if (a.hp < a.maxHp) this.bar(p.x, p.y, 22 * this.k, a.hp / a.maxHp, '#ff5a48');
       if (a.kind !== 'spitter' || a.role === 'observer' || a.target?.k !== 'b') continue;
       const b = g.building(a.target.id);
       if (!b) continue;
@@ -429,7 +456,7 @@ export class Overlay {
       ctx.lineTo(-3, 0);
       ctx.lineTo(-8, 11);
       ctx.closePath();
-      ctx.fillStyle = 'rgba(208,107,255,0.95)';
+      ctx.fillStyle = 'rgba(230,58,42,0.95)';
       ctx.strokeStyle = '#fff';
       ctx.lineWidth = 2;
       ctx.fill();

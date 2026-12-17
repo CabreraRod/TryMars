@@ -150,7 +150,7 @@ export class Fx {
       if (prev.kind === 'a') {
         // Only a creature hit just before it vanished died; otherwise it walked home or into the fog.
         const hit = this.lastHit.get(key);
-        if (hit !== undefined && now - hit < KILL_WINDOW_MS) this.burst(prev.x, prev.y, 8, '#d06bff', now);
+        if (hit !== undefined && now - hit < KILL_WINDOW_MS) this.burst(prev.x, prev.y, 8, '#ff5a48', now);
       } else if (prev.kind === 'b' && this.cancelled.has(id)) {
         this.cancelled.delete(id);
       } else {

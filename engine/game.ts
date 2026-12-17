@@ -184,7 +184,27 @@ import {
   WEAPONS_2_PCT,
   WEAPONS_2_RANGE,
   joulesPerTick,
+  ANOMALIES,
+  ANOMALY_SPACING,
+  FIND_DIST,
+  HELD_DIST,
+  HELD_POINTS,
+  HELD_TICKS,
+  MEDDLE,
+  MEDDLE_FIRST,
+  MEDDLE_JITTER,
+  SEARCH_DELAY,
+  STUDY_POINTS,
+  STUDY_REACH,
+  STUDY_TICKS,
+  VANISH_BY,
+  VANISH_DIST,
+  VANISH_DIST_LATE,
+  VANISH_FROM,
+  VANISH_TEAM,
+  VANISH_UNTIL,
   type AlienKind,
+  type AnomalyKind,
   type BuildingKind,
   type JobCategory,
   type Material,
@@ -216,6 +236,8 @@ export interface Building {
   firing: number;
   /** Robot bay: robots still to assemble. */
   queue: number;
+  /** Stopped by interference from a burrow: ticks left. */
+  jam: number;
 }
 
 export type Task =
@@ -233,6 +255,10 @@ export type Task =
   | { type: 'fit'; tool: Tool }
   | { type: 'scout'; tx: number; ty: number }
   | { type: 'return' }
+  /** Look closely at an anomaly. */
+  | { type: 'study'; anomaly: number }
+  /** Follow the trail of a robot that disappeared. */
+  | { type: 'search' }
   /** Ordered: walk to a burrow and fire at it from ARMED_RANGE. */
   | { type: 'attack'; nest: number }
   /** Pick up a specimen lying on the ground and take it to a lab. */
@@ -261,6 +287,27 @@ export interface Robot {
   firingNest: number;
   /** Did something (moved, worked) this tick: draws active power. */
   active: boolean;
+  /** Wrapped in filaments: it was taken, and nobody has cut it free yet. */
+  held: boolean;
+}
+
+/** Something in the ground that should not be there. */
+export interface Anomaly {
+  id: number;
+  kind: AnomalyKind;
+  tx: number;
+  ty: number;
+  seen: boolean;
+  /** Ticks of study so far; done at STUDY_TICKS. */
+  work: number;
+  done: boolean;
+}
+
+/** A robot that stopped answering. Where it was taken is the end of the trail; the colony only knows the start. */
+export interface Missing {
+  robot: Robot;
+  since: number;
+  trail: { x: number; y: number }[];
 }
 
 /**
@@ -319,6 +366,8 @@ export interface Nest {
   hitDamage: number;
   /** Tick of its next tunnel (0 = none planned). */
   nextTunnel: number;
+  /** Before the crew lands: tick of its next interference with the colony's machines (0 = none planned). */
+  nextMeddle: number;
 }
 
 /** The end of an alien tunnel. It opens at tick `opens`; before that only the tremors give it away. */
@@ -428,6 +477,10 @@ export interface State {
     tunnelsOpened: number;
     tunnelsFilled: number;
     observersSeen: number;
+    anomaliesStudied: number;
+    meddled: number;
+    robotsTaken: number;
+    robotsFreed: number;
     raids: number;
     /** Specimens analysed by labs. */
     specimens: number;
@@ -441,6 +494,9 @@ export interface State {
   /** Fog of war: 1 = explored, one entry per tile (ty * MAP_W + tx). */
   explored: number[];
   nests: Nest[];
+  anomalies: Anomaly[];
+  /** The robot that disappeared, until it is found. */
+  missing: Missing | null;
   /** Alien tunnel mouths, open or being dug. */
   mouths: Mouth[];
   /** Colony threat level 1â€“4 (max over the burrows), as last announced. */
@@ -613,7 +669,7 @@ export function robotSpeed(r: Robot): number {
  * Version of the simulation rules. Bump it whenever a change can alter the
  * outcome of an existing order log (balance, rules, RNG use); saves record it.
  */
-export const GAME_VERSION = '0.10.0';
+export const GAME_VERSION = '0.11.0';
 
 export class Game {
   state: State;
@@ -668,11 +724,13 @@ export class Game {
       outcome: null,
       outcomeReason: '',
       waveIndex: 0,
-      stats: { waterMade: 0, o2Made: 0, partsPrinted: 0, stoneMined: 0, oreMined: 0, metalMade: 0, toolsFitted: 0, aliensKilled: 0, robotsBuilt: 0, repairs: 0, bermsBuilt: 0, outpostKg: 0, robotsRecovered: 0, tunnelsOpened: 0, tunnelsFilled: 0, observersSeen: 0, raids: 0, specimens: 0, nestsDestroyed: 0, co2Captured: 0, ch4Made: 0, foodMade: 0, modulesMade: 0 },
+      stats: { waterMade: 0, o2Made: 0, partsPrinted: 0, stoneMined: 0, oreMined: 0, metalMade: 0, toolsFitted: 0, aliensKilled: 0, robotsBuilt: 0, repairs: 0, bermsBuilt: 0, outpostKg: 0, robotsRecovered: 0, tunnelsOpened: 0, tunnelsFilled: 0, observersSeen: 0, anomaliesStudied: 0, meddled: 0, robotsTaken: 0, robotsFreed: 0, raids: 0, specimens: 0, nestsDestroyed: 0, co2Captured: 0, ch4Made: 0, foodMade: 0, modulesMade: 0 },
       objectivesDone: [],
       hashes: [],
       explored: new Array<number>(MAP_W * MAP_H).fill(0),
       nests: [],
+      anomalies: [],
+      missing: null,
       mouths: [],
       threat: 1,
       hostilityFloor: 0,
@@ -684,6 +742,7 @@ export class Game {
     else {
       this.unpackLander();
       this.setupNests();
+      this.setupAnomalies();
       this.reveal(this.cx * TILE, this.cy * TILE, REVEAL_LANDER);
     }
     // Setup drew from the generator; store its state so step() does not rewind it.
@@ -795,7 +854,32 @@ export class Game {
         nextDefence: 0,
         hitDamage: 0,
         nextTunnel: 0,
+        nextMeddle: 0,
       });
+    }
+  }
+
+  /** Places the anomalies once the landing site is known, from a random stream of their own. */
+  private setupAnomalies(): void {
+    const s = this.state;
+    const rng = new Rng(s.seed ^ 0x3a9d17);
+    const near = this.primaryNest();
+    for (const a of ANOMALIES) {
+      const c = a.from === 'burrow' && near ? near : { tx: this.cx, ty: this.cy };
+      const free: { tx: number; ty: number }[] = [];
+      for (let ty = 1; ty < MAP_H - 1; ty++) {
+        for (let tx = 1; tx < MAP_W - 1; tx++) {
+          const i = ty * MAP_W + tx;
+          const d = tileDist(tx, ty, c.tx, c.ty);
+          if (d < a.min || d > a.max || this.world.ground[i] !== FLAT || this.isIce(tx, ty) || this.world.minerals[i]) continue;
+          if (tileDist(tx, ty, this.cx, this.cy) < ANOMALY_SPACING || s.anomalies.some((o) => tileDist(o.tx, o.ty, tx, ty) < ANOMALY_SPACING)) continue;
+          if (s.nests.some((n) => tileDist(n.tx, n.ty, tx, ty) < HELD_DIST)) continue;
+          free.push({ tx, ty });
+        }
+      }
+      if (!free.length) continue;
+      const at = free[rng.int(free.length)];
+      s.anomalies.push({ id: s.nextId++, kind: a.kind, tx: at.tx, ty: at.ty, seen: false, work: 0, done: false });
     }
   }
 
@@ -883,6 +967,7 @@ export class Game {
       work: 0,
       firing: 0,
       queue: 0,
+      jam: 0,
     };
     if (kind === 'lander') b.hp = BUILDINGS.lander.hp;
     this.state.buildings.push(b);
@@ -890,7 +975,7 @@ export class Game {
   }
 
   private addRobot(x: number, y: number): Robot {
-    const r: Robot = { id: this.state.nextId++, tools: [], fitPending: null, x, y, hp: ROBOT_HP, armed: false, armPending: false, task: null, dead: false, down: 0, charging: false, firing: 0, firingNest: 0, active: false };
+    const r: Robot = { id: this.state.nextId++, tools: [], fitPending: null, x, y, hp: ROBOT_HP, armed: false, armPending: false, task: null, dead: false, down: 0, charging: false, firing: 0, firingNest: 0, active: false, held: false };
     this.state.robots.push(r);
     return r;
   }
@@ -1057,6 +1142,7 @@ export class Game {
     return best;
   }
   canPlace(kind: BuildingKind, tx: number, ty: number): string | null {
+    if (this.state.anomalies.some((a) => a.seen && a.tx === tx && a.ty === ty)) return 'There is something in the ground here';
     if (tx < 0 || ty < 0 || tx >= MAP_W || ty >= MAP_H) return 'Outside the map';
     if (this.state.act === 0) return 'Nothing can be built before the cargo ship lands';
     if (!this.isExplored(tx, ty)) return 'Unexplored ground: let robots scout it first';
@@ -1409,6 +1495,7 @@ export class Game {
     if (s.tick % REVEAL_EVERY === 0) this.updateFog();
     if (s.tick > 0 && s.tick % HOSTILITY_PERIOD === 0) this.updateHostility();
     this.nestActivity();
+    this.mystery();
     this.tunnels();
     this.spawnWaves();
     this.chooseTargets();
@@ -1469,6 +1556,7 @@ export class Game {
         s.tick = 0;
         s.act = 1;
         this.unpackLander();
+        this.setupAnomalies();
         this.pctCache.clear();
         this.frontierCache = null;
         if (this.reveal(this.cx * TILE, this.cy * TILE, REVEAL_LANDER) > 0) this.checkDiscoveries();
@@ -1552,6 +1640,13 @@ export class Game {
       const d = tileDist(c.tx, c.ty, this.cx, this.cy);
       this.event('good', `Water ice located to the ${this.dir(c.tx * TILE + TILE / 2, c.ty * TILE + TILE / 2)}${s.act === 0 ? ' of the rover' : `, ${d} tiles from the lander`}.`);
     });
+    for (const a of s.anomalies) {
+      if (a.seen || s.act === 0 || !this.isExplored(a.tx, a.ty)) continue;
+      a.seen = true;
+      const c = nestCenter(a);
+      const what = { signal: 'A radio pulse is coming from the ground', stones: 'Stones lie in a ring no wind could have made', filaments: 'Something in the ground is glowing' }[a.kind];
+      this.event('warn', `${what}, to the ${this.dir(c.x, c.y)}. Send the rover or a robot to look.`);
+    }
     for (const n of s.nests) {
       if (n.discovered) continue;
       let seen = false;
@@ -1587,6 +1682,10 @@ export class Game {
   }
 
   private scoutJob(r: Robot): Task | null {
+    const s = this.state;
+    if (s.missing && s.tick >= s.missing.since + SEARCH_DELAY && !this.reservedBy((t) => t.type === 'search')) return { type: 'search' };
+    const odd = this.nearest(r, s.anomalies.filter((a) => a.seen && !a.done && !this.reservedBy((t) => t.type === 'study' && t.anomaly === a.id)), nestCenter);
+    if (odd) return { type: 'study', anomaly: odd.id };
     const others: { tx: number; ty: number }[] = [];
     for (const x of this.state.robots) if (x !== r && x.task?.type === 'scout') others.push(x.task);
     let best = -1;
@@ -1676,11 +1775,16 @@ export class Game {
     const up = lvl > s.threat;
     s.threat = lvl;
     const why = [
-      'The burrows are quiet again. They watch, but do not attack.',
+      'It is quiet again out there.',
       'The aliens are defending their ground: expect small raids on whatever is near their territory.',
       'Territorial war: coordinated raids on factories and power.',
       'Planetary resistance: large raids on power and the habitat.',
     ][lvl - 1];
+    // Before the crew lands the colony does not know what it is dealing with.
+    if (!s.crewLanded) {
+      this.event(up ? 'warn' : 'good', up ? `More readings we cannot explain (activity level ${lvl}). They grow where we build and dig.` : 'The strange readings are fading.');
+      return;
+    }
     this.event(up ? 'bad' : 'good', `Threat level ${lvl} Â· ${threatName(lvl)}. ${why}`);
   }
 
@@ -1705,13 +1809,17 @@ export class Game {
         this.spawnObserver(n);
         n.nextObserver = s.tick + OBSERVER_EVERY + this.rng.int(OBSERVER_JITTER);
       }
+      // Nobody to drive out yet: they stay out of sight, and meddle instead of attacking.
+      if (s.act === 1) {
+        n.nextRaid = 0;
+        this.meddle(n, lvl);
+        continue;
+      }
       if (lvl < 2) {
         n.nextRaid = 0;
         continue;
       }
       if (n.nextRaid === 0) n.nextRaid = s.tick + RAID_FIRST_DELAY + this.rng.int(RAIDS[0].jitter);
-      // The burrows use the storm's cover: a raid due after STORM_RAID_TICK is brought forward to it.
-      if (s.tick === STORM_RAID_TICK - this.raidWarning() - 1 && n.nextRaid > STORM_RAID_TICK) n.nextRaid = STORM_RAID_TICK;
       const c = nestCenter(n);
       if (s.tick === n.nextRaid - this.raidWarning()) this.event('warn', `Movement detected near the ${this.dir(c.x, c.y)} burrow.`);
       if (s.tick < n.nextRaid) continue;
@@ -1726,6 +1834,111 @@ export class Game {
       this.event('bad', mouth ? `Alien raid: ${count} creatures coming out of the tunnel to the ${this.dir(from.x, from.y)}.` : `Alien raid: ${count} creatures leaving the ${this.dir(c.x, c.y)} burrow.`);
       n.nextRaid = s.tick + spec.cooldown + this.rng.int(spec.jitter);
     }
+  }
+
+  /**
+   * Interference: a stirred burrow stops the factory nearest to it for a while. From level 3 it goes for what
+   * makes most of the rest work. It uses the storm's cover: one due after STORM_RAID_TICK is brought forward to it.
+   */
+  private meddle(n: Nest, lvl: number): void {
+    const s = this.state;
+    if (lvl < 2) {
+      n.nextMeddle = 0;
+      return;
+    }
+    if (n.nextMeddle === 0) n.nextMeddle = s.tick + MEDDLE_FIRST + this.rng.int(MEDDLE_JITTER);
+    if (s.tick === STORM_RAID_TICK - 1 && n.nextMeddle > STORM_RAID_TICK) n.nextMeddle = STORM_RAID_TICK;
+    if (s.tick < n.nextMeddle) return;
+    const spec = MEDDLE[lvl - 2];
+    n.nextMeddle = s.tick + spec.every + this.rng.int(MEDDLE_JITTER);
+    let best: Building | undefined;
+    let bs = Infinity;
+    for (const b of s.buildings) {
+      if (!b.built || b.jam || !b.enabled || !BUILDINGS[b.kind].recipe) continue;
+      let d = tileDist(b.tx, b.ty, n.tx, n.ty);
+      if (lvl > 2 && (b.kind === 'electrolyzer' || b.kind === 'printer')) d = Math.floor(d / 2);
+      if (d < bs) { bs = d; best = b; }
+    }
+    if (!best) return;
+    best.jam = spec.ticks;
+    s.stats.meddled++;
+    this.event('warn', `The ${BUILDINGS[best.kind].name.toLowerCase()} stopped on its own. Nothing is broken: its controls are answering to something else.`);
+  }
+
+  /** The robot that disappears, whoever finds it, and the rover's look at the anomalies. */
+  private mystery(): void {
+    const s = this.state;
+    for (const b of s.buildings) if (b.jam > 0 && --b.jam === 0) this.event('good', `The ${BUILDINGS[b.kind].name.toLowerCase()} is running again, as if nothing had happened.`);
+    if (s.rover) for (const a of s.anomalies) this.study(a, s.rover);
+    const m = s.missing;
+    if (!m) return this.vanish();
+    const at = m.trail[m.trail.length - 1];
+    const reach = FIND_DIST * TILE * (FIND_DIST * TILE);
+    const near = (e: { x: number; y: number }) => dist2(e.x, e.y, at.x, at.y) <= reach;
+    if (!(s.rover && near(s.rover)) && !s.robots.some((r) => !r.dead && !r.down && near(r))) return;
+    // Found: it lies where they left it, until another robot cuts it free and carries it home.
+    const r = m.robot;
+    r.x = at.x;
+    r.y = at.y;
+    r.hp = 0;
+    r.dead = false;
+    r.down = s.tick + HELD_TICKS;
+    r.held = true;
+    s.robots.push(r);
+    s.robots.sort((a, b) => a.id - b.id);
+    s.missing = null;
+    if (this.reveal(at.x, at.y, REVEAL_ROBOT) > 0) this.checkDiscoveries();
+    this.event('warn', `Robot #${r.id} found, wrapped in glowing filaments. Nothing attacked it: it has been opened, and studied.`);
+  }
+
+  /** One robot, working alone far out, stops answering. */
+  private vanish(): void {
+    const s = this.state;
+    if (s.stats.robotsTaken || s.tick < VANISH_FROM || s.tick > VANISH_UNTIL || s.crewLanded) return;
+    if (s.tick < VANISH_BY && sunFactor(s.tick) > 0) return;
+    const up = s.robots.filter((r) => !r.dead && !r.down);
+    if (up.length < VANISH_TEAM) return;
+    let who: Robot | undefined;
+    const least = (s.tick < VANISH_BY ? VANISH_DIST : VANISH_DIST_LATE) * TILE;
+    let far = least * least - 1;
+    for (const r of up) {
+      const d = dist2(r.x, r.y, this.cx * TILE, this.cy * TILE);
+      if (d > far) { far = d; who = r; }
+    }
+    const n = who && this.nearest(who, this.liveNests(), nestCenter);
+    if (!who || !n) return;
+    // Drag marks toward the burrow, as far as they took it.
+    const c = nestCenter(n);
+    const e = { x: who.x, y: who.y };
+    const trail = [{ x: e.x, y: e.y }];
+    for (let i = 0; i < 60 && dist2(e.x, e.y, c.x, c.y) > HELD_DIST * TILE * (HELD_DIST * TILE); i++) {
+      this.walk(e, c.x, c.y, TILE);
+      trail.push({ x: e.x, y: e.y });
+    }
+    this.dropTask(who);
+    s.robots = s.robots.filter((r) => r !== who);
+    s.missing = { robot: who, since: s.tick, trail };
+    s.stats.robotsTaken++;
+    this.event('bad', `Robot #${who.id} has stopped answering. Its last position was to the ${this.dir(who.x, who.y)}. There are marks on the ground there.`);
+  }
+
+  /** A rover or robot close enough to anomaly `a` studies it. Returns true once there is no more to learn. */
+  private study(a: Anomaly, by: { x: number; y: number }): boolean {
+    const s = this.state;
+    if (a.done) return true;
+    const c = nestCenter(a);
+    if (!a.seen || dist2(by.x, by.y, c.x, c.y) > STUDY_REACH * STUDY_REACH) return false;
+    if (++a.work < STUDY_TICKS) return false;
+    a.done = true;
+    s.stats.anomaliesStudied++;
+    s.research.points += STUDY_POINTS;
+    const what = {
+      signal: 'The pulse repeats every 88 775 seconds: one Martian day, to the second. No machine of ours sends it.',
+      stones: 'The stones are older than any wind that could have moved them, and warm underneath.',
+      filaments: 'The filaments are alive. They run down, deeper than the radar reaches.',
+    }[a.kind];
+    this.event('good', `${what} (+${STUDY_POINTS} research)`);
+    return true;
   }
 
   /** An open tunnel of burrow `n`, the oldest first. */
@@ -2297,7 +2510,7 @@ export class Game {
         demands.push({ amount: joulesPerTick(BUILDINGS.robotbay.power), to: bAcc(b), reserve: FACTORY_RESERVE, b });
     }
     for (const b of s.buildings) {
-      if (BUILDINGS[b.kind].recipe && b.built && b.enabled && this.canWork(b))
+      if (BUILDINGS[b.kind].recipe && b.built && b.enabled && !b.jam && this.canWork(b))
         demands.push({ amount: joulesPerTick(BUILDINGS[b.kind].power), to: 'used', reserve: FACTORY_RESERVE, b });
       else if (b.kind === 'lab' && b.built && b.enabled && (b.work > 0 || this.stock(b, 'specimen') >= 1))
         demands.push({ amount: joulesPerTick(BUILDINGS.lab.power), to: 'used', reserve: FACTORY_RESERVE, b });
@@ -2970,7 +3183,12 @@ export class Game {
         d.down = 0;
         d.hp = RECOVER_HP;
         this.state.stats.robotsRecovered++;
-        this.event('good', `Robot #${r.id} brought robot #${d.id} back and mended it.`);
+        if (d.held) {
+          d.held = false;
+          this.state.stats.robotsFreed++;
+          this.state.research.points += HELD_POINTS;
+          this.event('good', `Robot #${d.id} is back on its feet. Its memory holds six hours of a signal it never recorded. (+${HELD_POINTS} research)`);
+        } else this.event('good', `Robot #${r.id} brought robot #${d.id} back and mended it.`);
         return this.dropTask(r);
       }
       case 'build': {
@@ -3069,6 +3287,26 @@ export class Game {
         if (!this.walk(r, t.tx * TILE + TILE / 2, t.ty * TILE + TILE / 2, speed)) return;
         if (this.reveal(r.x, r.y, REVEAL_ROBOT) > 0) this.checkDiscoveries();
         return this.dropTask(r);
+      }
+      case 'study': {
+        const a = this.state.anomalies.find((x) => x.id === t.anomaly);
+        if (!a || a.done) return this.dropTask(r);
+        r.active = true;
+        const c = nestCenter(a);
+        if (dist2(r.x, r.y, c.x, c.y) > TILE * TILE) {
+          this.walk(r, c.x, c.y, speed);
+          return;
+        }
+        if (this.study(a, r)) this.dropTask(r);
+        return;
+      }
+      case 'search': {
+        const m = this.state.missing;
+        if (!m) return this.dropTask(r);
+        r.active = true;
+        const at = m.trail[m.trail.length - 1];
+        this.walk(r, at.x, at.y, speed); // mystery() notices when it gets there
+        return;
       }
       case 'attack': {
         const n = this.nest(t.nest);

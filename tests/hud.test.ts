@@ -62,6 +62,7 @@ describe('alert derivation', () => {
 
   it('shows a raid from the "Movement detected" warning until it spawns', () => {
     const g = new Game(3);
+    g.state.act = 2; // raids only come after first contact
     const n = g.state.nests[0];
     n.hostility = 600; // level 3: raids are scheduled
     let warnedAt = -1;
@@ -92,6 +93,7 @@ describe('alert derivation', () => {
 
   it('flags a burrow that rose a level in the last sol, for one sol', () => {
     const g = new Game(1);
+    g.state.act = 2; // before first contact the card stays quiet
     const mem = new AlertMemory();
     g.step();
     mem.observe(g);

@@ -366,6 +366,7 @@ describe('creature kinds', () => {
   function raidKinds(seed: number, hostility: number): AlienKind[] {
     const g = new Game(seed);
     quiet(g);
+    g.state.act = 2; // raids only come after first contact
     const n = g.state.nests[0];
     n.hostility = hostility;
     n.nextRaid = g.state.tick + 2;
@@ -428,17 +429,18 @@ describe('creature kinds', () => {
   });
 });
 
-describe('the storm raid', () => {
-  it('brings a hostile burrow\'s next raid forward to the storm night', () => {
+describe('the storm\'s cover', () => {
+  it('brings a stirred burrow\'s next interference forward to the storm night', () => {
     const g = new Game(1);
     quiet(g);
-    while (g.state.tick < STORM_RAID_TICK - RAID_WARNING - 50) {
+    while (g.state.tick < STORM_RAID_TICK - 5) {
       g.state.nests[0].hostility = 400; // level 2
-      g.state.nests[0].nextRaid = STORM_RAID_TICK + 900;
+      g.state.nests[0].nextMeddle = STORM_RAID_TICK + 900;
       g.step();
     }
-    steps(g, 60);
-    expect(g.state.nests[0].nextRaid).toBe(STORM_RAID_TICK);
+    g.state.nests[0].nextMeddle = STORM_RAID_TICK + 900;
+    steps(g, 5);
+    expect(g.state.nests[0].nextMeddle).toBe(STORM_RAID_TICK);
   });
 });
 
@@ -493,9 +495,9 @@ describe('determinism and saves with the new orders', () => {
     expect(parseSave(bad({ type: 'attack', robotId: 2, nestId: 3, extra: 1 })).orderLog[0].order).toEqual({ type: 'attack', robotId: 2, nestId: 3 });
   });
 
-  it('a sol-long careful match still passes the per-tick audit with specimens flowing', () => {
+  it('a careful match into Act 2 still passes the per-tick audit with specimens flowing', () => {
     const g = new Game(3);
-    runStrategy(g, STRATEGIES.careful, 9 * TICKS_PER_SOL, (gg) => {
+    runStrategy(g, STRATEGIES.careful, 12 * TICKS_PER_SOL, (gg) => {
       const p = gg.ledger.audit();
       if (p.length) throw new Error(`tick ${gg.state.tick}: ${p.join('; ')}`);
     });

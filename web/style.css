@@ -336,3 +336,10 @@ body.cinema #control button { display: none; } /* one way to skip at a time */
   #control { z-index: 4; } /* over the minimap for as long as a message lasts */
   #topctl { flex-wrap: wrap; }
 }
+#title h2 small { display: block; font-size: 0.34em; font-weight: 500; line-height: 1.2; color: var(--accent); }
+/* What the colony knows about Mars. */
+.clue { padding: 6px 0 7px 12px; border-left: 2px solid #2f9c93; margin-bottom: 6px; }
+.clue b { font: 600 15px var(--display); color: #8ff5e6; }
+.clue p { margin: 1px 0 0; color: #d6e8f8; }
+.clue.open { border-left-style: dashed; }
+#journal[hidden] { display: none; }

@@ -4,6 +4,7 @@ import { ALIEN_KIND_SPECS, BUILDINGS, DEPOT_CAPACITY_KG, FILL_STONE_KG, MAP_H, M
 import { levelOf, threatName, type Game } from '../engine/game.ts';
 import { MOUNTAIN } from '../engine/world.ts';
 import { esc, taskText } from './format.ts';
+import { journal } from './journal.ts';
 import { PX, sectorName } from './view.ts';
 
 /** Pick radius for robots and aliens, centi-tiles (same as click selection). */
@@ -30,12 +31,19 @@ export function tooltipHtml(g: Game, mx: number, my: number): string {
   if (rover && (rover.x - x) ** 2 + (rover.y - y) ** 2 < PICK_R * PICK_R) return `<b>Rover</b><div>${rover.to ? 'Driving' : 'Parked'}</div><div class="tt-muted">${g.inPrologue() ? 'Click the ground to send it there.' : 'Select it, then click the ground to send it there.'}</div>`;
   if (!g.isExplored(tx, ty) && g.inPrologue()) return `<b>Sector ${sectorName(tx, ty)}</b><div>Not surveyed</div><div class="tt-muted">Click to send the rover here.</div>`;
   if (!g.isExplored(tx, ty)) return `<b>Sector ${sectorName(tx, ty)}</b><div>Unexplored ground</div><div class="tt-muted">Robots scout it when they have nothing else to do (job priority "Scout"). Nothing can be built here yet.</div>`;
+  const odd = g.state.anomalies.find((a) => a.seen && a.tx === tx && a.ty === ty);
+  if (odd) {
+    const clue = journal(g).find((c) => c.id === odd.kind)!;
+    return `<b>${esc(clue.title)}</b><div>${esc(clue.text)}</div>`;
+  }
+  const last = g.state.missing?.trail[0];
+  if (last && (last.x - x) ** 2 + (last.y - y) ** 2 < PICK_R * PICK_R) return `<b>Last position of robot #${g.state.missing!.robot.id}</b><div class="tt-muted">The marks on the ground lead away from here. Follow them with the rover; the other robots will search too, after a while.</div>`;
   const nest = g.state.nests.find((n) => n.discovered && n.tx === tx && n.ty === ty);
   if (nest && nest.hp <= 0) return '<b>Ruined burrow</b><div class="tt-muted">Destroyed by the colony. Nothing comes out of it any more.</div>';
   if (nest) {
     const lvl = levelOf(nest.hostility);
     return `<b>Alien burrow</b><div>Threat ${lvl} · ${threatName(lvl)} · hostility ${nest.hostility}/1000 · HP ${nest.hp}/${NEST_HP}</div>
-      <div class="tt-muted">Its territory is the dashed ring. Building or digging there, and killing its creatures, make it angrier. Armed robots can attack it; it will fight back.</div>`;
+      <div class="tt-muted">Its territory is the dashed ring. ${g.state.crewLanded ? 'Building or digging there, and killing its creatures, make it angrier. Armed robots can attack it; it will fight back.' : 'Building or digging there disturbs it, and then our machines start to fail.'}</div>`;
   }
   const mouth = g.state.mouths.find((m) => m.tx === tx && m.ty === ty);
   if (mouth) {

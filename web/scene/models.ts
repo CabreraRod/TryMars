@@ -5,16 +5,23 @@
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import type { AlienKind, BuildingKind, Tool } from '../../engine/constants.ts';
+import type { AlienKind, AnomalyKind, BuildingKind, Tool } from '../../engine/constants.ts';
 
-const WHITE = '#e9ecef';
-const GREY = '#8b949e';
-const DARK = '#2c343d';
-const ORANGE = '#e8792b';
+// Worn industrial paint: bone, graphite and muted orange. Turquoise light is kept for what is alive and
+// alien, red light for what is hostile, so no human lamp uses either.
+const WHITE = '#d8d3c9';
+const GREY = '#7d7f80';
+const DARK = '#2a2d30';
+const ORANGE = '#d06a24';
 const BLUE = '#2d6fb5';
-const STEEL = '#b9c2cb';
-const WARM = '#ffd58a';
-const CYAN = '#7fe6ff';
+const STEEL = '#a5a8aa';
+const WARM = '#ffc069';
+const H = Math.PI / 2;
+/** Screens and camera eyes: cold white. */
+const LAMP = '#dcebff';
+const BEACON = '#ff3b2a';
+/** Living light. */
+const LIFE = '#35f2dc';
 
 type Layer = 'body' | 'glow' | 'glass';
 export interface Part { body?: THREE.BufferGeometry; glow?: THREE.BufferGeometry; glass?: THREE.BufferGeometry }
@@ -85,41 +92,105 @@ function heap(r: number, squash: number, seed: number): THREE.BufferGeometry {
   return g;
 }
 
-/** Foundation plate; it reaches below ground so slopes never show a gap. */
-function base(k: Kit, w = 0.92, color = '#77808a'): Kit {
-  return k.box(w, 0.7, w, '#4a4f56', 0, -0.32, 0).box(w - 0.06, 0.04, w - 0.06, color, 0, 0.045, 0);
+/** A lattice mast with a red beacon on top. */
+function mast(k: Kit, x: number, z: number, h: number, w = 0.07): Kit {
+  for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) k.cyl(0.008, 0.012, h, DARK, x + a * w * 0.5, h / 2, z + b * w * 0.5, [-b * 0.03, 0, a * 0.03], undefined, 5);
+  for (let y = 0.14; y < h - 0.05; y += 0.13) k.box(w, 0.01, w, STEEL, x, y, z).box(0.008, 0.16, 0.008, GREY, x, y + 0.06, z + w * 0.5, [0, 0, 0.6]).box(0.008, 0.16, 0.008, GREY, x + w * 0.5, y + 0.06, z, [0.6, 0, 0]);
+  return k.cyl(0.006, 0.008, 0.16, DARK, x, h + 0.07, z, undefined, undefined, 5).ball(0.026, BEACON, x, h + 0.16, z, 'glow');
+}
+/** A stack of cargo crates. */
+function crates(k: Kit, x: number, z: number, turn = 0): Kit {
+  const c = Math.cos(turn);
+  const s = Math.sin(turn);
+  for (const [a, y, b, w] of [[-0.07, 0.07, 0, 0.13], [0.08, 0.06, 0.02, 0.11], [-0.05, 0.19, 0.01, 0.1]]) {
+    const px = x + a * c + b * s;
+    const pz = z - a * s + b * c;
+    k.box(w, w * 0.9, w, y > 0.1 ? ORANGE : '#b39a78', px, y, pz, [0, turn, 0]).box(w + 0.008, 0.012, w + 0.008, DARK, px, y + w * 0.3, pz, [0, turn, 0]).box(w + 0.008, 0.012, w + 0.008, DARK, px, y - w * 0.3, pz, [0, turn, 0]);
+  }
+  return k;
+}
+/** A geodesic dome: glass held by a net of struts. */
+function geodesic(k: Kit, r: number, y: number, squash: number, detail = 2, strut = 0.008): Kit {
+  const g = new THREE.IcosahedronGeometry(r, detail);
+  const p = g.getAttribute('position');
+  const done = new Set<string>();
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  const up = new THREE.Vector3(0, 1, 0);
+  for (let t = 0; t < p.count; t += 3) {
+    for (let e = 0; e < 3; e++) {
+      a.fromBufferAttribute(p, t + e);
+      b.fromBufferAttribute(p, t + ((e + 1) % 3));
+      if (a.y < -r * 0.12 || b.y < -r * 0.12) continue;
+      const key = [a, b].map((v) => v.toArray().map((n) => Math.round(n * 1000)).join()).sort().join('|');
+      if (done.has(key)) continue;
+      done.add(key);
+      a.y = Math.max(0, a.y) * squash;
+      b.y = Math.max(0, b.y) * squash;
+      const bar = new THREE.BoxGeometry(strut, a.distanceTo(b), strut);
+      bar.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(up, b.clone().sub(a).normalize()));
+      k.add(bar, '#c9c4b8', [(a.x + b.x) / 2, y + (a.y + b.y) / 2, (a.z + b.z) / 2]);
+    }
+  }
+  return k.dome(r * 0.985, '#ffe2bd', 0, y, 0, 'glass', squash);
+}
+/** A heavy wheel with a tread, its axle along x. */
+function wheel(k: Kit, x: number, z: number, r: number, w: number): Kit {
+  k.cyl(r * 0.93, r * 0.93, w, '#221d1b', x, r, z, [0, 0, H], undefined, 18).cyl(r * 0.5, r * 0.5, w + 0.012, '#6f665c', x, r, z, [0, 0, H], undefined, 12).cyl(r * 0.2, r * 0.2, w + 0.03, DARK, x, r, z, [0, 0, H], undefined, 8);
+  for (let i = 0; i < 14; i++) {
+    const a = (i * Math.PI) / 7;
+    k.box(w * 1.04, r * 0.14, r * 0.2, '#2f2825', x, r + Math.cos(a) * r * 0.93, z + Math.sin(a) * r * 0.93, [a, 0, 0]);
+  }
+  return k;
 }
 
-const H = Math.PI / 2;
+/** Foundation plate; it reaches below ground so slopes never show a gap. */
+function base(k: Kit, w = 0.92, color = '#6f6b66'): Kit {
+  return k.box(w, 0.7, w, '#4b4845', 0, -0.32, 0).box(w - 0.06, 0.04, w - 0.06, color, 0, 0.045, 0);
+}
 
 /** `pad` is false for the ship still in the air. */
 function building(kind: BuildingKind, pad = true): Model {
   const k = new Kit();
   switch (kind) {
     case 'lander': {
-      // A landed ship on four legs, with an orange collar and lit portholes.
-      if (pad) k.cyl(0.95, 0.95, 0.7, '#5a5f66', 0, -0.31, 0, undefined, undefined, 32).ring(0.82, 0.025, ORANGE, 0, 0.05, 0);
+      // The cargo ship: a slim white hull between two boosters, black nose and fins, on four splayed legs.
+      if (pad) {
+        k.cyl(0.97, 0.97, 0.7, '#55504b', 0, -0.31, 0, undefined, undefined, 40).cyl(0.8, 0.8, 0.02, '#3f3b38', 0, 0.048, 0, undefined, undefined, 40).ring(0.86, 0.018, '#e0b04a', 0, 0.05, 0);
+        for (let i = 0; i < 12; i++) k.ball(0.022, WARM, Math.cos((i * H) / 3) * 0.92, 0.055, Math.sin((i * H) / 3) * 0.92, 'glow');
+        crates(crates(k, 0.72, 0.5, 0.4), -0.66, 0.6, 1.2);
+      }
       for (let i = 0; i < 4; i++) {
         const a = H * i + H / 2;
-        k.cyl(0.03, 0.045, 0.75, STEEL, Math.cos(a) * 0.58, 0.32, Math.sin(a) * 0.58, [Math.sin(a) * 0.5, 0, -Math.cos(a) * 0.5]);
-        k.cyl(0.1, 0.12, 0.05, DARK, Math.cos(a) * 0.74, 0.07, Math.sin(a) * 0.74);
-        k.box(0.04, 0.42, 0.26, ORANGE, Math.cos(a) * 0.43, 0.6, Math.sin(a) * 0.43, [0, -a, 0]);
+        k.cyl(0.022, 0.034, 0.72, DARK, Math.cos(a) * 0.5, 0.3, Math.sin(a) * 0.5, [Math.sin(a) * 0.62, 0, -Math.cos(a) * 0.62]).cyl(0.014, 0.014, 0.5, STEEL, Math.cos(a) * 0.4, 0.2, Math.sin(a) * 0.4, [Math.sin(a) * 1.25, 0, -Math.cos(a) * 1.25]);
+        k.cyl(0.085, 0.11, 0.04, DARK, Math.cos(a) * 0.7, 0.065, Math.sin(a) * 0.7);
       }
-      k.cyl(0.24, 0.32, 0.2, DARK, 0, 0.24, 0).cyl(0.4, 0.34, 0.16, GREY, 0, 0.4, 0);
-      k.cyl(0.42, 0.42, 1, WHITE, 0, 0.97, 0, undefined, undefined, 28).cyl(0.425, 0.425, 0.09, ORANGE, 0, 1.3, 0, undefined, undefined, 28);
-      k.cyl(0.3, 0.42, 0.34, WHITE, 0, 1.64, 0, undefined, undefined, 28).dome(0.3, DARK, 0, 1.81, 0, undefined, 0.9);
-      for (let i = 0; i < 8; i++) k.ball(0.045, WARM, Math.cos(i * H / 2) * 0.41, 1.08, Math.sin(i * H / 2) * 0.41, 'glow');
-      k.box(0.16, 0.28, 0.05, CYAN, 0, 0.72, 0.41, undefined, 'glow');
-      return { ...k.done(), top: 2.15 };
+      k.cyl(0.14, 0.2, 0.18, DARK, 0, 0.3, 0).cyl(0.27, 0.23, 0.14, '#4a4744', 0, 0.44, 0, undefined, undefined, 28);
+      k.cyl(0.27, 0.27, 1.45, WHITE, 0, 1.23, 0, undefined, undefined, 28).cyl(0.19, 0.27, 0.34, WHITE, 0, 2.12, 0, undefined, undefined, 28).cyl(0.07, 0.19, 0.28, '#2b2a2a', 0, 2.43, 0, undefined, undefined, 24).dome(0.07, '#2b2a2a', 0, 2.57, 0);
+      for (const y of [0.7, 1.15, 1.6]) k.cyl(0.274, 0.274, 0.018, '#8d8780', 0, y, 0, undefined, undefined, 28);
+      for (const s of [-1, 1]) {
+        k.cyl(0.13, 0.14, 1.15, WHITE, s * 0.39, 0.98, 0, undefined, undefined, 20).cyl(0.02, 0.13, 0.3, '#2b2a2a', s * 0.39, 1.7, 0, undefined, undefined, 20).cyl(0.142, 0.142, 0.07, ORANGE, s * 0.39, 1.3, 0, undefined, undefined, 20).cyl(0.08, 0.12, 0.12, DARK, s * 0.39, 0.36, 0);
+        const fin = new THREE.BufferGeometry();
+        // A swept fin on the outer side of each booster.
+        fin.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0.02, 0.26, -0.16, 0.02, 0, 0.6, 0.02, 0, 0, -0.02, 0, 0.6, -0.02, 0.26, -0.16, -0.02, 0, 0.6, 0.02, 0.26, -0.16, 0.02, 0.26, -0.16, -0.02, 0, 0.6, 0.02, 0.26, -0.16, -0.02, 0, 0.6, -0.02], 3));
+        fin.computeVertexNormals();
+        k.add(fin, '#3a3836', [s * 0.51, 0.5, 0], [0, s < 0 ? Math.PI : 0, 0]);
+      }
+      k.box(0.2, 0.1, 0.03, '#17191c', 0, 2.02, 0.23, [-0.22, 0, 0]).box(0.15, 0.035, 0.02, WARM, 0, 2.02, 0.246, [-0.22, 0, 0], 'glow').box(0.16, 0.3, 0.03, '#8d8780', 0, 0.82, 0.265).box(0.05, 0.16, 0.02, WARM, 0, 0.84, 0.285, undefined, 'glow');
+      for (let i = 0; i < 6; i++) k.box(0.03, 0.05, 0.02, WARM, (i % 2 ? 1 : -1) * 0.09, 1.28 + Math.floor(i / 2) * 0.18, 0.262, undefined, 'glow');
+      return { ...k.done(), top: 2.75 };
     }
     case 'solar': {
-      base(k, 0.5);
-      k.cyl(0.035, 0.05, 0.36, STEEL, 0, 0.2, 0);
+      // Two long dark panels on a steel frame, tilted to the low sun.
+      base(k, 0.5, '#5d5954');
       const tilt: [number, number, number] = [0.5, 0, 0];
-      k.box(0.96, 0.03, 0.76, WHITE, 0, 0.42, 0, tilt).box(0.9, 0.035, 0.7, '#173a78', 0, 0.425, 0.002, tilt);
-      for (let i = -2; i <= 2; i++) k.box(0.012, 0.04, 0.7, '#7fa8e0', i * 0.18, 0.426, 0.002, tilt);
-      for (let i = -1; i <= 1; i++) k.box(0.9, 0.04, 0.012, '#7fa8e0', 0, 0.426 - i * 0.175 * Math.sin(0.5), i * 0.175 * Math.cos(0.5), tilt);
-      return { ...k.done(), top: 0.7 };
+      for (const x of [-0.34, 0.34]) k.cyl(0.015, 0.02, 0.3, STEEL, x, 0.16, 0.16).cyl(0.015, 0.02, 0.56, STEEL, x, 0.28, -0.22).box(0.02, 0.02, 0.82, STEEL, x, 0.39, 0, tilt);
+      for (const s of [-1, 1]) {
+        k.box(0.47, 0.025, 0.84, '#8c8982', s * 0.243, 0.42, 0, tilt).box(0.445, 0.03, 0.81, '#101a30', s * 0.243, 0.424, 0.002, tilt);
+        for (let i = -1; i <= 1; i++) k.box(0.006, 0.034, 0.81, '#5b6f94', s * 0.243 + i * 0.112, 0.4245, 0.002, tilt);
+      }
+      for (let i = -3; i <= 3; i++) k.box(0.92, 0.034, 0.006, '#5b6f94', 0, 0.4245 - i * 0.115 * Math.sin(0.5), i * 0.115 * Math.cos(0.5), tilt);
+      return { ...k.done(), top: 0.72 };
     }
     case 'battery': {
       base(k);
@@ -143,7 +214,7 @@ function building(kind: BuildingKind, pad = true): Model {
       // Drill derrick.
       for (const [x, z] of [[-0.1, -0.1], [0.1, -0.1], [-0.1, 0.1], [0.1, 0.1]]) k.cyl(0.013, 0.018, 0.72, STEEL, 0.08 + x * 0.7, 0.4, -0.28 + z * 0.7, [-z * 1.4, 0, x * 1.4]);
       k.box(0.12, 0.06, 0.12, ORANGE, 0.08, 0.77, -0.28).cyl(0.02, 0.02, 0.7, DARK, 0.08, 0.36, -0.28);
-      k.box(0.2, 0.07, 0.02, CYAN, 0.22, 0.2, 0.315, undefined, 'glow');
+      k.box(0.2, 0.07, 0.02, LAMP, 0.22, 0.2, 0.315, undefined, 'glow');
       return { ...k.done(), top: 0.95 };
     }
     case 'printer': {
@@ -173,44 +244,49 @@ function building(kind: BuildingKind, pad = true): Model {
         k.cyl(0.15, 0.15, 0.56, x < 0 ? WHITE : '#c9dcf2', x, 0.35, -0.14).dome(0.15, x < 0 ? BLUE : ORANGE, x, 0.63, -0.14);
         k.ring(0.152, 0.014, GREY, x, 0.28, -0.14).ring(0.152, 0.014, GREY, x, 0.5, -0.14);
       }
-      k.cyl(0.025, 0.025, 0.44, STEEL, 0, 0.56, -0.14, [0, 0, H]).box(0.5, 0.05, 0.02, CYAN, 0, 0.16, 0.405, undefined, 'glow');
+      k.cyl(0.025, 0.025, 0.44, STEEL, 0, 0.56, -0.14, [0, 0, H]).box(0.5, 0.05, 0.02, LAMP, 0, 0.16, 0.405, undefined, 'glow');
       return { ...k.done(), top: 0.95 };
     }
     case 'habitat': {
-      // Glass dome over a garden, with a lit ring and two airlocks.
-      k.cyl(0.5, 0.52, 0.7, '#565c64', 0, -0.31, 0, undefined, undefined, 32).cyl(0.48, 0.5, 0.14, WHITE, 0, 0.11, 0, undefined, undefined, 32);
-      k.ring(0.485, 0.02, WARM, 0, 0.11, 0, undefined, 'glow').cyl(0.44, 0.44, 0.02, '#4f8a3c', 0, 0.185, 0, undefined, undefined, 28);
-      k.cyl(0.09, 0.1, 0.34, WHITE, 0.02, 0.36, -0.02).cyl(0.1, 0.1, 0.05, ORANGE, 0.02, 0.5, -0.02).cyl(0.092, 0.092, 0.05, WARM, 0.02, 0.4, -0.02, undefined, 'glow');
-      for (const [x, z, r] of [[-0.22, 0.1, 0.08], [0.23, 0.12, 0.07], [0.05, 0.28, 0.06], [-0.18, -0.2, 0.09], [0.2, -0.2, 0.07]]) k.ball(r, '#3f7a35', x, 0.2 + r * 0.8, z);
-      k.box(0.12, 0.08, 0.14, WARM, -0.02, 0.23, 0.17, undefined, 'glow');
-      k.dome(0.46, '#cdeeff', 0, 0.18, 0, 'glass', 0.92);
-      for (let i = 0; i < 4; i++) k.add(new THREE.TorusGeometry(0.46, 0.009, 5, 24, Math.PI), WHITE, [0, 0.18, 0], [0, (i * Math.PI) / 4, 0]);
-      k.box(0.18, 0.2, 0.16, WHITE, 0, 0.12, 0.5).box(0.18, 0.2, 0.16, WHITE, 0.5, 0.12, 0, [0, H, 0]);
-      return { ...k.done(), top: 0.8 };
+      // A geodesic dome over a garden, on a lit metal ring, with pressure tubes for airlocks.
+      k.cyl(0.52, 0.55, 0.7, '#4b4845', 0, -0.31, 0, undefined, undefined, 36).cyl(0.5, 0.52, 0.2, WHITE, 0, 0.13, 0, undefined, undefined, 36).cyl(0.505, 0.505, 0.02, '#6c6761', 0, 0.2, 0, undefined, undefined, 36);
+      for (let i = 0; i < 20; i++) if (i % 5) k.box(0.07, 0.05, 0.02, WARM, Math.sin((i * Math.PI) / 10) * 0.51, 0.13, Math.cos((i * Math.PI) / 10) * 0.51, [0, (i * Math.PI) / 10, 0], 'glow');
+      k.cyl(0.45, 0.45, 0.02, '#3d5a34', 0, 0.225, 0, undefined, undefined, 28).cyl(0.1, 0.13, 0.22, WHITE, 0.02, 0.33, -0.02).cyl(0.134, 0.134, 0.03, WARM, 0.02, 0.3, -0.02, undefined, 'glow').cyl(0.06, 0.1, 0.08, GREY, 0.02, 0.47, -0.02);
+      for (const [x, z, r] of [[-0.24, 0.1, 0.07], [0.25, 0.12, 0.065], [0.05, 0.28, 0.055], [-0.18, -0.2, 0.08], [0.2, -0.22, 0.065], [-0.08, 0.2, 0.05], [0.3, -0.04, 0.05]]) k.ball(r, '#3f7a35', x, 0.23 + r * 0.8, z);
+      geodesic(k, 0.49, 0.21, 0.8);
+      for (const [x, z, a] of [[0, 0.5, 0], [0.5, 0, H]] as const) {
+        k.cyl(0.1, 0.1, 0.18, STEEL, x, 0.13, z, [H, 0, a === 0 ? 0 : H]);
+        k.ring(0.1, 0.016, ORANGE, x + (a ? 0.08 : 0), 0.13, z + (a ? 0 : 0.08), [0, a, 0]);
+      }
+      return { ...k.done(), top: 0.85 };
     }
     case 'turret': {
-      base(k, 0.8);
-      k.cyl(0.24, 0.32, 0.22, GREY, 0, 0.16, 0, undefined, undefined, 8).cyl(0.16, 0.2, 0.16, DARK, 0, 0.33, 0).ring(0.2, 0.015, '#ff6bd6', 0, 0.28, 0, undefined, 'glow');
-      const m = new Kit().box(0.28, 0.2, 0.34, WHITE, 0, 0.08, 0).box(0.29, 0.06, 0.35, '#c23a46', 0, 0.13, 0);
-      m.cyl(0.035, 0.045, 0.46, DARK, -0.07, 0.08, 0.36, [H, 0, 0]).cyl(0.035, 0.045, 0.46, DARK, 0.07, 0.08, 0.36, [H, 0, 0]);
-      m.ball(0.04, '#ff8be0', -0.07, 0.08, 0.6, 'glow').ball(0.04, '#ff8be0', 0.07, 0.08, 0.6, 'glow');
-      return { ...k.done(), moving: { ...m.done(), at: [0, 0.42, 0] }, top: 0.8 };
+      // Twin cannon on a plated tower.
+      base(k, 0.84);
+      k.cyl(0.3, 0.36, 0.34, WHITE, 0, 0.23, 0, undefined, undefined, 12).cyl(0.33, 0.33, 0.05, '#57534e', 0, 0.42, 0, undefined, undefined, 12);
+      for (let i = 0; i < 6; i++) k.box(0.05, 0.3, 0.05, '#8d8780', Math.sin((i * Math.PI) / 3) * 0.335, 0.2, Math.cos((i * Math.PI) / 3) * 0.335, [0, (i * Math.PI) / 3, 0]);
+      for (let i = 0; i < 3; i++) k.box(0.09, 0.03, 0.02, WARM, Math.sin(i * 2.09 + 0.52) * 0.325, 0.28, Math.cos(i * 2.09 + 0.52) * 0.325, [0, i * 2.09 + 0.52, 0], 'glow');
+      const m = new Kit().cyl(0.13, 0.17, 0.12, DARK, 0, 0.04, 0).box(0.3, 0.17, 0.36, WHITE, 0, 0.18, -0.03, [-0.06, 0, 0]).box(0.2, 0.1, 0.2, '#57534e', 0, 0.29, -0.1).box(0.31, 0.03, 0.12, ORANGE, 0, 0.21, 0.02);
+      for (const s of [-1, 1]) m.box(0.07, 0.22, 0.26, GREY, s * 0.175, 0.15, -0.04).cyl(0.042, 0.05, 0.34, DARK, s * 0.08, 0.19, 0.26, [H, 0, 0]).cyl(0.026, 0.03, 0.34, '#4a4744', s * 0.08, 0.19, 0.5, [H, 0, 0]).cyl(0.04, 0.04, 0.07, DARK, s * 0.08, 0.19, 0.64, [H, 0, 0]).ball(0.026, '#ff9a3c', s * 0.08, 0.19, 0.675, 'glow');
+      m.ball(0.022, LAMP, 0.1, 0.3, 0.005, 'glow').cyl(0.005, 0.006, 0.2, DARK, -0.08, 0.42, -0.16, undefined, undefined, 5);
+      return { ...k.done(), moving: { ...m.done(), at: [0, 0.44, 0] }, top: 0.95 };
     }
     case 'robotbay': {
       base(k);
       const roof = new THREE.CylinderGeometry(0.4, 0.4, 0.8, 24, 1, false, 0, Math.PI);
-      k.add(roof, WHITE, [0, 0.06, -0.04], [0, H, H]).box(0.5, 0.3, 0.02, DARK, 0, 0.2, 0.37).box(0.4, 0.22, 0.02, '#c9a0ff', 0, 0.17, 0.375, undefined, 'glow');
-      k.ring(0.41, 0.022, '#7c55b8', 0, 0.06, 0.36, [0, 0, 0]).ring(0.41, 0.022, '#7c55b8', 0, 0.06, -0.1, [0, 0, 0]);
+      k.add(roof, WHITE, [0, 0.06, -0.04], [0, H, H]).box(0.5, 0.3, 0.02, DARK, 0, 0.2, 0.37).box(0.4, 0.22, 0.02, WARM, 0, 0.17, 0.375, undefined, 'glow');
+      k.ring(0.41, 0.022, ORANGE, 0, 0.06, 0.36, [0, 0, 0]).ring(0.41, 0.022, '#6c6761', 0, 0.06, -0.1, [0, 0, 0]).ring(0.41, 0.022, '#6c6761', 0, 0.06, -0.36, [0, 0, 0]);
       k.box(0.5, 0.02, 0.14, '#ffe066', 0, 0.07, 0.43);
       return { ...k.done(), top: 0.7 };
     }
     case 'lab': {
       base(k);
-      k.cyl(0.36, 0.4, 0.26, WHITE, 0, 0.18, 0.04, undefined, undefined, 6).cyl(0.37, 0.37, 0.05, '#2f9c93', 0, 0.27, 0.04, undefined, undefined, 6).cyl(0.2, 0.3, 0.1, WHITE, 0, 0.35, 0.04, undefined, undefined, 6);
-      k.cyl(0.375, 0.385, 0.06, '#8ff5e6', 0, 0.17, 0.04, undefined, 'glow', 6);
+      k.cyl(0.36, 0.4, 0.26, WHITE, 0, 0.18, 0.04, undefined, undefined, 6).cyl(0.37, 0.37, 0.05, '#4d6e8c', 0, 0.27, 0.04, undefined, undefined, 6).cyl(0.2, 0.3, 0.1, WHITE, 0, 0.35, 0.04, undefined, undefined, 6);
+      k.cyl(0.375, 0.385, 0.05, LAMP, 0, 0.17, 0.04, undefined, 'glow', 6);
       const dish = new THREE.SphereGeometry(0.2, 18, 8, 0, Math.PI * 2, 0, 1.0);
       const m = new Kit().cyl(0.015, 0.02, 0.2, STEEL, 0, 0.05, 0).add(dish, WHITE, [0, 0.32, 0.12], [-2.2, 0, 0]).ball(0.025, '#ff6b6b', 0, 0.26, 0.2, 'glow');
-      return { ...k.done(), moving: { ...m.done(), at: [0, 0.42, -0.02] }, top: 0.95 };
+      mast(k, 0.36, -0.36, 1.25);
+      return { ...k.done(), moving: { ...m.done(), at: [0, 0.42, -0.02] }, top: 1.45 };
     }
     case 'co2capture': {
       base(k);
@@ -258,8 +334,9 @@ function building(kind: BuildingKind, pad = true): Model {
       for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) k.cyl(0.012, 0.018, 0.74, STEEL, 0.25 + x * 0.06, 0.42, -0.24 + z * 0.06, [-z * 0.12, 0, x * 0.12]);
       k.cyl(0.025, 0.025, 0.8, DARK, 0.25, 0.4, -0.24).box(0.14, 0.07, 0.14, ORANGE, 0.25, 0.8, -0.24);
       k.box(0.34, 0.02, 0.24, '#173a78', -0.22, 0.36, -0.3, [0.5, 0, 0]).cyl(0.015, 0.015, 0.3, STEEL, -0.22, 0.2, -0.3);
-      k.box(0.16, 0.14, 0.14, '#f3e6cf', 0.28, 0.13, 0.2).box(0.14, 0.12, 0.12, '#d9c8a8', 0.3, 0.26, 0.21).cyl(0.01, 0.012, 0.9, DARK, 0.4, 0.5, 0.4).ball(0.04, '#ff6b4a', 0.4, 0.97, 0.4, 'glow');
-      return { ...k.done(), top: 1.05 };
+      k.box(0.16, 0.14, 0.14, '#f3e6cf', 0.28, 0.13, 0.2).box(0.14, 0.12, 0.12, '#d9c8a8', 0.3, 0.26, 0.21);
+      mast(k, 0.38, 0.38, 1.05, 0.06);
+      return { ...k.done(), top: 1.25 };
     }
     case 'berm': {
       // Heaped regolith and rock, wide enough to run into the next segment, so a line reads as one bank.
@@ -288,8 +365,8 @@ function robot(tools: readonly Tool[], armed: boolean): Model {
   const has = (t: Tool) => tools.includes(t);
   const k = new Kit();
   // Torso, hips and head with a dark visor.
-  k.box(0.17, 0.07, 0.12, DARK, 0, 0.36, 0).box(0.14, 0.08, 0.1, GREY, 0, 0.43, 0).box(0.24, 0.18, 0.15, WHITE, 0, 0.55, 0).box(0.1, 0.06, 0.02, CYAN, 0, 0.57, 0.078, undefined, 'glow');
-  k.cyl(0.03, 0.035, 0.05, DARK, 0, 0.665, 0).ball(0.085, WHITE, 0, 0.75, 0, undefined, 1.08).ball(0.07, '#10161d', 0, 0.75, 0.027).box(0.08, 0.014, 0.02, CYAN, 0, 0.757, 0.09, undefined, 'glow');
+  k.box(0.17, 0.07, 0.12, DARK, 0, 0.36, 0).box(0.14, 0.08, 0.1, GREY, 0, 0.43, 0).box(0.24, 0.18, 0.15, WHITE, 0, 0.55, 0).box(0.1, 0.06, 0.02, LAMP, 0, 0.57, 0.078, undefined, 'glow');
+  k.cyl(0.03, 0.035, 0.05, DARK, 0, 0.665, 0).ball(0.085, WHITE, 0, 0.75, 0, undefined, 1.08).ball(0.07, '#10161d', 0, 0.75, 0.027).box(0.08, 0.014, 0.02, LAMP, 0, 0.757, 0.09, undefined, 'glow');
   k.box(0.17, 0.15, 0.06, GREY, 0, 0.55, -0.1);
   if (has('construction')) for (const s of [-1, 1]) k.box(0.1, 0.07, 0.15, '#ffc928', s * 0.17, 0.65, 0);
   if (has('mining')) k.box(0.25, 0.05, 0.16, '#ff7f2e', 0, 0.5, 0).ball(0.025, '#ffe08a', 0, 0.85, 0.05, 'glow');
@@ -315,17 +392,23 @@ function robot(tools: readonly Tool[], armed: boolean): Model {
   return { ...k.done(), limbs, top: 0.95 };
 }
 
-/** The scout rover: six wheels, a solar deck, a camera mast and a dish. */
+/** The scout rover: an armoured hull on six heavy wheels, a camera mast, an arm and an antenna. */
 function rover(): Model {
   const k = new Kit();
-  for (const z of [-0.36, 0, 0.36]) for (const x of [-0.3, 0.3]) k.cyl(0.12, 0.12, 0.1, '#1d2329', x, 0.12, z, [0, 0, H], undefined, 16).cyl(0.05, 0.05, 0.11, STEEL, x, 0.12, z, [0, 0, H], undefined, 10);
-  for (const x of [-0.23, 0.23]) k.box(0.03, 0.04, 0.74, GREY, x, 0.22, 0);
-  k.box(0.4, 0.14, 0.66, WHITE, 0, 0.31, 0).box(0.41, 0.03, 0.67, ORANGE, 0, 0.28, 0).box(0.62, 0.02, 0.5, '#173a78', 0, 0.395, -0.08);
-  for (let i = -2; i <= 2; i++) k.box(0.01, 0.025, 0.5, '#7fa8e0', i * 0.12, 0.396, -0.08);
-  k.cyl(0.02, 0.025, 0.4, STEEL, 0.1, 0.58, 0.26).box(0.17, 0.09, 0.09, WHITE, 0.1, 0.8, 0.27).ball(0.028, CYAN, 0.06, 0.8, 0.32, 'glow').ball(0.028, CYAN, 0.14, 0.8, 0.32, 'glow');
-  k.cyl(0.1, 0.02, 0.05, WHITE, -0.14, 0.48, -0.26, [0.5, 0, 0]).cyl(0.02, 0.02, 0.26, GREY, -0.12, 0.28, 0.42, [1.1, 0, 0]);
-  for (const x of [-0.14, 0.14]) k.ball(0.03, WARM, x, 0.3, 0.335, 'glow');
-  return { ...k.done(), top: 0.95 };
+  for (const [z, r] of [[-0.38, 0.145], [-0.02, 0.145], [0.36, 0.16]]) for (const s of [-1, 1]) {
+    wheel(k, s * 0.33, z, r, 0.13);
+    k.box(0.035, 0.035, 0.22, '#4a4642', s * 0.25, 0.25, z + (z > 0 ? -0.08 : 0.08), [z > 0 ? 0.6 : -0.6, 0, 0]).cyl(0.02, 0.02, 0.16, STEEL, s * 0.25, 0.17, z, [0, 0, H], undefined, 8);
+  }
+  // Hull: a belly tray, sloped sides and a stepped deck.
+  k.box(0.4, 0.1, 0.84, '#4a4642', 0, 0.27, 0).box(0.46, 0.12, 0.74, WHITE, 0, 0.36, -0.02).box(0.36, 0.08, 0.5, WHITE, 0, 0.455, -0.1).box(0.4, 0.1, 0.16, WHITE, 0, 0.35, 0.38, [0.5, 0, 0]);
+  for (const s of [-1, 1]) k.box(0.02, 0.07, 0.6, '#8d8780', s * 0.236, 0.36, -0.04).box(0.1, 0.04, 0.16, '#8d8780', s * 0.12, 0.505, -0.2).box(0.05, 0.04, 0.02, LAMP, s * 0.15, 0.37, 0.455, undefined, 'glow').box(0.04, 0.025, 0.02, BEACON, s * 0.16, 0.37, -0.395, undefined, 'glow');
+  k.box(0.3, 0.012, 0.22, '#101a30', 0, 0.502, 0.02).box(0.47, 0.025, 0.1, ORANGE, 0, 0.385, -0.28).box(0.16, 0.1, 0.12, '#57534e', -0.08, 0.53, -0.3);
+  // Mast with a two-eyed camera head.
+  k.cyl(0.024, 0.034, 0.3, '#57534e', 0.06, 0.63, 0.14).cyl(0.036, 0.036, 0.05, DARK, 0.06, 0.7, 0.14).box(0.25, 0.11, 0.13, WHITE, 0.06, 0.83, 0.15).box(0.2, 0.07, 0.02, DARK, 0.06, 0.83, 0.222);
+  for (const s of [-1, 1]) k.cyl(0.03, 0.03, 0.03, '#15181b', 0.06 + s * 0.055, 0.83, 0.235, [H, 0, 0]).ball(0.017, LAMP, 0.06 + s * 0.055, 0.83, 0.247, 'glow');
+  k.cyl(0.004, 0.008, 0.5, DARK, -0.18, 0.74, -0.28, undefined, undefined, 5).ball(0.014, BEACON, -0.18, 1, -0.28, 'glow');
+  k.cyl(0.018, 0.018, 0.2, STEEL, -0.16, 0.4, 0.46, [1.2, 0, 0]).cyl(0.016, 0.016, 0.16, STEEL, -0.16, 0.33, 0.58, [0.4, 0, 0]).box(0.06, 0.05, 0.06, DARK, -0.16, 0.25, 0.61);
+  return { ...k.done(), top: 1.05 };
 }
 
 /** The entry capsule: a heat shield below, a blunt cone above. */
@@ -362,71 +445,150 @@ function descentStage(): Model {
   return { ...k.done(), top: 0.4 };
 }
 
-const HIDE = '#4a1f5e';
-const CHITIN = '#2b1238';
-const SPINE = '#a44fd0';
-const EYE = '#f07bff';
+const HIDE = '#2b2a2d';
+const CHITIN = '#151619';
+const SPINE = '#8a2a24';
+const EYE = '#ff3a2a';
 
 export type CreatureShape = AlienKind | 'observer';
 
 /** Creatures are told apart by silhouette: crawler spiny and six-legged, runner a narrow blade, brute a horned dome, spitter a raised tail with a green sac, watcher a floating eye. */
 function creature(kind: CreatureShape): Model {
   const k = new Kit();
-  const legs = (n: number, reach: number, thick: number) => {
+  /** Arched, jointed legs: up and out from the body, then a long spike down to the ground. */
+  const legs = (n: number, reach: number, thick: number, knee = 0.36) => {
+    const up = new THREE.Vector3(0, 1, 0);
+    const bone = (a: THREE.Vector3, b: THREE.Vector3, r0: number, r1: number) => {
+      const g = new THREE.CylinderGeometry(r1, r0, a.distanceTo(b), 6);
+      g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(up, b.clone().sub(a).normalize()));
+      k.add(g, CHITIN, a.clone().add(b).multiplyScalar(0.5).toArray());
+    };
     for (let i = 0; i < n; i++) {
       for (const s of [-1, 1]) {
-        const z = (i - (n - 1) / 2) * 0.13;
-        k.cyl(thick, thick * 0.7, reach, CHITIN, s * reach * 0.55, 0.14, z, [0, 0, s * 1.05], undefined, 6);
-        k.cyl(thick * 0.8, 0.004, 0.2, CHITIN, s * reach * 0.98, 0.1, z, [0, 0, s * 0.25], undefined, 6);
+        const fan = n === 1 ? 0 : (i / (n - 1) - 0.5) * 1.9; // front legs reach forward, hind legs back
+        const hip = new THREE.Vector3(s * 0.06, 0.2, fan * 0.09);
+        const k1 = new THREE.Vector3(s * reach * 0.62 * Math.cos(fan * 0.6), knee, fan * reach * 0.5);
+        const foot = new THREE.Vector3(s * reach * 1.15 * Math.cos(fan * 0.6), 0, fan * reach * 0.95);
+        bone(hip, k1, thick, thick * 0.85);
+        bone(k1, foot, thick * 0.9, 0.004);
+        k.ball(thick * 1.25, SPINE, k1.x, k1.y, k1.z);
       }
     }
   };
   if (kind === 'observer') {
-    k.ball(0.15, HIDE, 0, 0.5, 0, undefined, 0.75).ball(0.08, '#e8d8ff', 0, 0.5, 0.1, 'glow').ring(0.2, 0.012, SPINE, 0, 0.5, 0);
-    for (let i = 0; i < 3; i++) k.cyl(0.012, 0.002, 0.28, SPINE, Math.cos(i * 2.1) * 0.08, 0.3, Math.sin(i * 2.1) * 0.08, undefined, undefined, 5);
+    k.ball(0.15, '#1d4a4c', 0, 0.5, 0, undefined, 0.75).ball(0.08, LIFE, 0, 0.5, 0.1, 'glow').ring(0.2, 0.01, LIFE, 0, 0.5, 0, undefined, 'glow');
+    for (let i = 0; i < 3; i++) k.cyl(0.012, 0.002, 0.28, '#2a7a78', Math.cos(i * 2.1) * 0.08, 0.3, Math.sin(i * 2.1) * 0.08, undefined, undefined, 5);
     return { ...k.done(), top: 0.75 };
   }
   if (kind === 'runner') {
-    legs(2, 0.2, 0.02);
+    legs(2, 0.3, 0.018, 0.34);
     k.add(new THREE.ConeGeometry(0.1, 0.56, 5), HIDE, [0, 0.2, 0.08], [H, 0, 0]).add(new THREE.ConeGeometry(0.05, 0.3, 4), SPINE, [0, 0.27, -0.2], [-1, 0, 0]);
     k.ball(0.022, EYE, -0.04, 0.23, 0.17, 'glow').ball(0.022, EYE, 0.04, 0.23, 0.17, 'glow');
     return { ...k.done(), top: 0.45 };
   }
   if (kind === 'brute') {
-    legs(3, 0.34, 0.045);
+    legs(3, 0.5, 0.04, 0.5);
     k.dome(0.3, HIDE, 0, 0.12, -0.04, undefined, 1.05).dome(0.31, CHITIN, 0, 0.2, -0.09, undefined, 0.85).ball(0.14, HIDE, 0, 0.2, 0.26);
-    for (const s of [-1, 1]) k.add(new THREE.ConeGeometry(0.04, 0.26, 6), '#d8c6e8', [s * 0.1, 0.28, 0.4], [1.1, 0, -s * 0.3]).ball(0.026, '#ff5a7a', s * 0.06, 0.24, 0.385, 'glow');
+    for (const s of [-1, 1]) k.add(new THREE.ConeGeometry(0.04, 0.26, 6), '#6b625c', [s * 0.1, 0.28, 0.4], [1.1, 0, -s * 0.3]).ball(0.026, EYE, s * 0.06, 0.24, 0.385, 'glow').ball(0.04, EYE, s * 0.12, 0.42, 0.02, 'glow').ball(0.03, EYE, s * 0.17, 0.35, -0.12, 'glow');
     return { ...k.done(), top: 0.65 };
   }
   if (kind === 'spitter') {
-    legs(3, 0.22, 0.025);
+    legs(3, 0.34, 0.022, 0.36);
     k.ball(0.14, HIDE, 0, 0.2, 0.06, undefined, 0.8).ball(0.11, CHITIN, 0, 0.26, -0.12).ball(0.085, HIDE, 0, 0.4, -0.2).ball(0.1, '#9cf03f', 0, 0.54, -0.12);
     k.ball(0.022, '#d8ff8a', -0.05, 0.25, 0.18, 'glow').ball(0.022, '#d8ff8a', 0.05, 0.25, 0.18, 'glow');
     return { ...k.done(), top: 0.75 };
   }
-  legs(3, 0.26, 0.025);
+  legs(4, 0.36, 0.022, 0.38);
   k.ball(0.17, HIDE, 0, 0.2, -0.04, undefined, 0.8).ball(0.1, CHITIN, 0, 0.19, 0.16);
   for (let i = 0; i < 5; i++) k.add(new THREE.ConeGeometry(0.025, 0.18, 5), SPINE, [(i % 2 ? 1 : -1) * 0.05 * (i > 0 ? 1 : 0), 0.38, -0.16 + i * 0.07], [-0.4, 0, 0]);
   k.ball(0.024, EYE, -0.045, 0.22, 0.24, 'glow').ball(0.024, EYE, 0.045, 0.22, 0.24, 'glow');
   return { ...k.done(), top: 0.55 };
 }
 
-/** A burrow: a cracked mound ringed by curved spines over a glowing shaft. */
+/** Glowing caps on thin stems, like mushrooms: living light around the burrows. */
+function caps(k: Kit, spots: [number, number, number][]): Kit {
+  for (const [x, z, h] of spots) k.cyl(0.012, 0.022, h, '#2a6d6a', x, h / 2, z, [x * 0.2, 0, -z * 0.2], undefined, 6).dome(h * 0.46, LIFE, x, h, z, 'glow', 0.42).dome(h * 0.2, '#1a8f88', x, h + h * 0.135, z, undefined, 0.4);
+  return k;
+}
+/** A burrow: ribbed arches leaning over a shaft of turquoise light, rising out of a mound. */
 function nest(): Model {
   const k = new Kit();
-  k.cyl(0.36, 0.95, 0.75, '#4b2230', 0, 0.1, 0, undefined, undefined, 11).cyl(0.3, 0.3, 0.02, '#12060f', 0, 0.485, 0).cyl(0.2, 0.24, 0.03, '#e06bff', 0, 0.495, 0, undefined, 'glow');
+  k.add(heap(0.95, 0.42, 4), '#5a3327', [0, -0.02, 0]).cyl(0.34, 0.34, 0.03, '#0a1a1c', 0, 0.38, 0).cyl(0.22, 0.3, 0.03, LIFE, 0, 0.395, 0, undefined, 'glow').add(new THREE.ConeGeometry(0.12, 1.1, 8, 1, true), '#1c8f86', [0, 0.9, 0], [0, 0, 0], 'glass');
+  for (let i = 0; i < 5; i++) {
+    // Each arch is a tapering rib that curls in over the shaft, with a lit vein along its inner side.
+    const a = (i * Math.PI * 2) / 5 + 0.2;
+    const reach = 0.92 - (i % 2) * 0.14;
+    const tall = 1.25 + (i % 3) * 0.3;
+    const at = (t: number, off = 0) => { const b = a + t * 0.4; const r = reach * Math.cos(t * 1.4) - off; return new THREE.Vector3(Math.cos(b) * r, Math.sin(t * 1.5) * tall, Math.sin(b) * r); };
+    const n = 7;
+    for (let j = 0; j < n; j++) {
+      const p = at(j / n);
+      const q = at((j + 1) / n);
+      const thick = 0.15 * (1 - (j / n) * 0.8);
+      const g = new THREE.CylinderGeometry(thick * 0.84, thick, p.distanceTo(q) * 1.12, 7);
+      g.scale(0.72, 1, 1);
+      g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), q.clone().sub(p).normalize()));
+      k.add(g, j % 2 ? '#22363a' : '#1a292d', p.clone().add(q).multiplyScalar(0.5).toArray());
+    }
+    const vein = new THREE.TubeGeometry(new THREE.CatmullRomCurve3([0.05, 0.25, 0.45, 0.65, 0.85].map((t) => at(t, 0.11 * (1 - t * 0.7)))), 14, 0.016, 5);
+    k.add(vein, LIFE, [0, 0, 0], undefined, 'glow');
+  }
+  caps(k, [[0.95, 0.4, 0.42], [1.1, 0.12, 0.24], [-0.85, 0.7, 0.36], [-1.05, -0.4, 0.28], [0.35, -1.05, 0.4], [0.1, 1.1, 0.24], [-0.3, 1.02, 0.34]]);
+  for (let i = 0; i < 9; i++) strand(k, i * 0.7, 0.85, 1.35 + (i % 3) * 0.2, 0.05, 7, 0.012);
+  return { ...k.done(), top: 1.6 };
+}
+/** A buried signal: a dark shard with a pulsing seam, half out of the ground. */
+function signal(): Model {
+  const k = new Kit().add(heap(0.32, 0.35, 8), '#7a4432', [0, 0, 0]).add(new THREE.OctahedronGeometry(0.2, 0).scale(0.7, 1.9, 0.7), '#1a2224', [0.02, 0.26, 0], [0.18, 0.4, -0.22]);
+  for (const y of [0.16, 0.3, 0.42]) k.ring(0.135 - y * 0.12, 0.011, LIFE, 0.02 + y * 0.18, y + 0.03, -y * 0.1, [H - 0.2, 0.2, 0], 'glow');
+  return { ...k.done(), top: 0.75 };
+}
+/** Standing stones in a ring, with a lit groove on their inner side. */
+function stones(): Model {
+  const k = new Kit().cyl(0.3, 0.3, 0.015, '#3d2a24', 0, 0.02, 0);
   for (let i = 0; i < 7; i++) {
     const a = (i * Math.PI * 2) / 7;
-    const tall = 0.75 + (i % 3) * 0.22;
-    k.add(new THREE.ConeGeometry(0.1, tall, 6), i % 2 ? CHITIN : '#3a1a2b', [Math.cos(a) * 0.5, 0.36 + tall * 0.25, Math.sin(a) * 0.5], [-Math.sin(a) * 0.35, 0, Math.cos(a) * 0.35]);
-    k.ball(0.04, '#e06bff', Math.cos(a + 0.4) * 0.62, 0.3, Math.sin(a + 0.4) * 0.62, 'glow');
+    const h = 0.26 + (i % 3) * 0.09;
+    k.add(new THREE.BoxGeometry(0.13, h, 0.09), i % 2 ? '#5b4238' : '#6a4d40', [Math.cos(a) * 0.44, h / 2 - 0.02, Math.sin(a) * 0.44], [Math.sin(a) * 0.12, H - a, -Math.cos(a) * 0.12]);
+    k.box(0.02, h * 0.5, 0.012, LIFE, Math.cos(a) * 0.385, h * 0.5, Math.sin(a) * 0.385, [0, H - a, 0], 'glow');
   }
-  return { ...k.done(), top: 1.35 };
+  return { ...k.done(), top: 0.6 };
+}
+/** Strands of living light coming up through the ground. */
+function strand(k: Kit, a: number, r0: number, r1: number, lift: number, seg = 7, thick = 0.014): Kit {
+  const pts = Array.from({ length: seg }, (_, i) => { const t = i / (seg - 1); const b = a + Math.sin(t * 5 + a * 3) * 0.35; const r = r0 + (r1 - r0) * t; return new THREE.Vector3(Math.cos(b) * r, 0.02 + Math.sin(t * Math.PI) * lift, Math.sin(b) * r); });
+  const g = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), seg * 3, thick, 5);
+  return k.add(g, LIFE, [0, 0, 0], undefined, 'glow');
+}
+function filaments(): Model {
+  const k = new Kit().add(heap(0.3, 0.3, 12), '#6b3a2b', [0, -0.02, 0]);
+  for (let i = 0; i < 8; i++) strand(k, i * 0.785, 0.08, 0.5 + (i % 3) * 0.12, 0.1 + (i % 2) * 0.1);
+  caps(k, [[0.28, 0.24, 0.26], [-0.3, 0.12, 0.2], [0.02, -0.34, 0.3], [-0.16, -0.12, 0.15]]);
+  return { ...k.done(), top: 0.5 };
+}
+/** The web over a robot that was taken. It lies along z, like the robot under it. */
+function wrap(): Model {
+  const k = new Kit();
+  for (let i = 0; i < 6; i++) k.add(new THREE.TorusGeometry(0.19, 0.012, 5, 16, Math.PI * 1.1), LIFE, [0, 0.06, -0.42 + i * 0.16], [0, i % 2 ? 0.35 : -0.35, 0], 'glow');
+  for (let i = 0; i < 7; i++) strand(k, i * 0.9, 0.16, 0.6 + (i % 3) * 0.14, 0.06, 7, 0.011);
+  return { ...caps(k, [[0.42, 0.3, 0.2], [-0.46, -0.1, 0.16]]).done(), top: 0.5 };
+}
+/** Drag marks in the dust: two shallow grooves, along z. */
+function drag(): Model {
+  const k = new Kit();
+  for (const s of [-1, 1]) k.box(0.07, 0.012, 0.5, '#5a2c1f', s * 0.1, 0.02, 0).box(0.03, 0.02, 0.46, '#a8674a', s * 0.155, 0.022, 0);
+  return { ...k.ball(0.018, LIFE, 0.03, 0.03, 0.1, 'glow').done(), top: 0.1 };
+}
+/** A pressure tube between two buildings side by side; it runs along x. */
+function tube(): Model {
+  const k = new Kit().cyl(0.065, 0.065, 0.5, STEEL, 0, 0.12, 0, [0, 0, H], undefined, 14);
+  for (const x of [-0.12, 0, 0.12]) k.ring(0.068, 0.01, '#57534e', x, 0.12, 0, [0, H, 0]);
+  return { ...k.done(), top: 0.2 };
 }
 /** A tunnel mouth: a torn-up rim of rock around a glowing shaft, with a few young spines. */
 function tunnel(): Model {
   const k = new Kit();
-  k.cyl(0.34, 0.34, 0.02, '#12060f', 0, 0.09, 0).cyl(0.2, 0.26, 0.02, '#e06bff', 0, 0.1, 0, undefined, 'glow');
+  k.cyl(0.34, 0.34, 0.02, '#0a1a1c', 0, 0.09, 0).cyl(0.2, 0.26, 0.02, LIFE, 0, 0.1, 0, undefined, 'glow');
   for (let i = 0; i < 9; i++) {
     const a = (i * Math.PI * 2) / 9;
     k.add(heap(0.2 + (i % 3) * 0.05, 0.9, i + 3), i % 2 ? '#6b3122' : '#83432f', [Math.cos(a) * 0.47, 0.06, Math.sin(a) * 0.47]);
@@ -474,11 +636,41 @@ export const descentStageModel = () => cached('stage', descentStage);
 export const creatureModel = (k: CreatureShape) => cached('a:' + k, () => creature(k));
 export const nestModel = () => cached('nest', nest);
 export const tunnelModel = (open: boolean) => (open ? cached('tunnel', tunnel) : cached('tremor', tremor));
+export const anomalyModel = (k: AnomalyKind) => cached('n:' + k, { signal, stones, filaments }[k]);
+export const wrapModel = () => cached('wrap', wrap);
+export const dragModel = () => cached('drag', drag);
+export const tubeModel = () => cached('tube', tube);
 export const ruinModel = () => cached('ruin', ruin);
 export const specimenModel = () => cached('specimen', specimen);
 
+/** Wear for every painted surface, worked out in the shader: grime in patches, panel seams on pale paint, rust-coloured dust near the ground. */
+function worn(mat: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vAt;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvAt = position;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+        varying vec3 vAt;
+        float wHash(vec3 p) { p = fract(p * 0.3183 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+        float wNoise(vec3 x) {
+          vec3 i = floor(x); vec3 f = fract(x); f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(mix(wHash(i), wHash(i + vec3(1,0,0)), f.x), mix(wHash(i + vec3(0,1,0)), wHash(i + vec3(1,1,0)), f.x), f.y),
+                     mix(mix(wHash(i + vec3(0,0,1)), wHash(i + vec3(1,0,1)), f.x), mix(wHash(i + vec3(0,1,1)), wHash(i + vec3(1,1,1)), f.x), f.y), f.z);
+        }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        float wGrime = wNoise(vAt * 9.0 + 3.0) * 0.6 + wNoise(vAt * 31.0) * 0.4;
+        float wPale = smoothstep(0.25, 0.6, dot(diffuseColor.rgb, vec3(0.33)));
+        vec3 wSeam = abs(fract(vAt * vec3(5.0, 6.0, 5.0) + 0.5) - 0.5);
+        float wLine = 1.0 - smoothstep(0.018, 0.045, min(wSeam.x, min(wSeam.y, wSeam.z)));
+        diffuseColor.rgb *= mix(0.68, 1.08, wGrime) * (1.0 - wLine * wPale * 0.28);
+        float wDust = smoothstep(0.42, 0.0, vAt.y) * (0.25 + 0.5 * wGrime);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.17, 0.08), wDust * 0.62);`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp(roughnessFactor + (wGrime - 0.5) * 0.5 + wDust * 0.3, 0.2, 1.0);');
+  };
+  return mat;
+}
+
 export const MATERIALS = {
-  body: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.15 }),
+  body: worn(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.22 })),
   glow: new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }),
   /** Lights of a building that is off or has no power. */
   unlit: new THREE.MeshStandardMaterial({ color: '#1c2126', roughness: 0.6 }),

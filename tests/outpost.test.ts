@@ -158,9 +158,9 @@ describe('mining', () => {
 
 describe('a whole campaign with outposts', () => {
   it('keeps the ledger closed and replays exactly', () => {
-    const g = new Game(3);
+    const g = new Game(5);
     runStrategy(g, carefulOutposts, 19_000, (x) => { if (x.state.tick % 250 === 0) expect(x.ledger.audit()).toEqual([]); });
     expect(g.state.stats.outpostKg).toBeGreaterThan(0);
-    expect(Game.replay(3, g.orderLog, g.state.tick).hashState()).toBe(g.hashState());
+    expect(Game.replay(5, g.orderLog, g.state.tick).hashState()).toBe(g.hashState());
   }, 60_000);
 });

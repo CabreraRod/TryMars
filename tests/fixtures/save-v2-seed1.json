@@ -2,7 +2,7 @@
  "format": "mars-colony-save",
  "version": 2,
  "prologue": false,
- "gameVersion": "0.10.0",
+ "gameVersion": "0.11.0",
  "seed": 1,
  "tick": 5500,
  "orderLog": [
@@ -92,14 +92,6 @@
    }
   },
   {
-   "tick": 241,
-   "order": {
-    "type": "priority",
-    "category": "scout",
-    "value": 1
-   }
-  },
-  {
    "tick": 300,
    "order": {
     "type": "place",
@@ -136,6 +128,14 @@
    }
   },
   {
+   "tick": 471,
+   "order": {
+    "type": "priority",
+    "category": "scout",
+    "value": 1
+   }
+  },
+  {
    "tick": 600,
    "order": {
     "type": "place",
@@ -157,18 +157,18 @@
    "tick": 1500,
    "order": {
     "type": "place",
-    "kind": "turret",
-    "tx": 22,
-    "ty": 22
-   }
-  },
-  {
-   "tick": 1500,
-   "order": {
-    "type": "place",
     "kind": "habitat",
     "tx": 24,
     "ty": 26
+   }
+  },
+  {
+   "tick": 1720,
+   "order": {
+    "type": "place",
+    "kind": "turret",
+    "tx": 23,
+    "ty": 27
    }
   },
   {
@@ -248,8 +248,8 @@
    "order": {
     "type": "place",
     "kind": "battery",
-    "tx": 21,
-    "ty": 21
+    "tx": 22,
+    "ty": 22
    }
   }
  ],
@@ -260,12 +260,12 @@
    "value": 4
   }
  ],
- "hash": "b530f4a8",
+ "hash": "2e7d3a28",
  "savedHashes": [
-  "ed1b51e0",
-  "661fe7f6",
-  "c5d96ae1",
-  "da1b03d9",
-  "89ba290c"
+  "2550b843",
+  "7312b308",
+  "25b3aa72",
+  "d767d64e",
+  "451aaa46"
  ]
 }

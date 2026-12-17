@@ -125,9 +125,9 @@ describe('alien tunnels', () => {
   }, 30_000);
 
   it('a whole campaign with tunnels replays exactly, with the ledger closed', () => {
-    const g = new Game(3);
+    const g = new Game(5);
     runStrategy(g, careful, 19_500, (x) => { if (x.state.tick % 250 === 0) expect(x.ledger.audit()).toEqual([]); });
     expect(g.state.stats.tunnelsOpened).toBeGreaterThan(0);
-    expect(Game.replay(3, g.orderLog, g.state.tick).hashState()).toBe(g.hashState());
+    expect(Game.replay(5, g.orderLog, g.state.tick).hashState()).toBe(g.hashState());
   }, 60_000);
 });

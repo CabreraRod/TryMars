@@ -43,7 +43,7 @@ import { LANDER_TX, LANDER_TY } from '../engine/world.ts';
 import { SHIP2_WARN, deriveAlerts } from '../web/alertRules.ts';
 
 /** A careful campaign seed that completes Act 1 and wins Act 2. */
-const WIN_SEED = 3;
+const WIN_SEED = 5;
 
 function steps(g: Game, n: number): void {
   for (let i = 0; i < n && !g.state.outcome; i++) {

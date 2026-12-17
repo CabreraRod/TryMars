@@ -219,6 +219,7 @@ describe('alien behaviour by level', () => {
   it('spawns raids at the burrow, with a warning first', () => {
     const g = new Game(1);
     quiet(g);
+    g.state.act = 2; // raids only come after first contact
     const n = g.state.nests[0];
     n.hostility = 600; // level 3
     n.nextRaid = g.state.tick + 160;
@@ -231,7 +232,7 @@ describe('alien behaviour by level', () => {
     expect(g.log.some((e) => e.text.startsWith('Alien raid'))).toBe(true);
     // They left from the burrow: still close to it a few ticks later.
     const c = nestCenter(n);
-    for (const a of raiders) expect(Math.hypot(a.x - c.x, a.y - c.y)).toBeLessThan(12 * 30 + 200);
+    for (const a of raiders) expect(Math.hypot(a.x - c.x, a.y - c.y)).toBeLessThan(12 * 50 + 200); // runners cover 50 a tick
   });
 
   it('raises every burrow to at least level 3 when the crew lands', () => {
