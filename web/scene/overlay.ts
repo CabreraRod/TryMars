@@ -3,7 +3,7 @@
 // top of the scene, so they stay sharp and readable at night and in dust.
 // Reads the state; never changes it.
 
-import { ALIEN_KIND_SPECS, BUILDINGS, CO2_CAPTURE_TICKS, DEPOT_CAPACITY_KG, MAP_W, NEST_HP, ROBOT_BATTERY, TILE, TURRET_RANGE } from '../../engine/constants.ts';
+import { ALIEN_KIND_SPECS, BUILDINGS, CO2_CAPTURE_TICKS, DEPOT_CAPACITY_KG, DOWN_TICKS, MAP_W, NEST_HP, ROBOT_BATTERY, TILE, TURRET_RANGE } from '../../engine/constants.ts';
 import { buildingCenter, levelOf, nestCenter, type Building, type Game } from '../../engine/game.ts';
 import type { Fx } from '../fx.ts';
 import { LEVEL_COLORS, PX, type View } from '../view.ts';
@@ -38,6 +38,7 @@ export class Overlay {
     this.k = Math.max(0.75, Math.min(1.5, scene.tilePx() / 42));
 
     this.ice(g, view);
+    this.landmarks(g, view);
     for (const b of g.state.buildings) this.building(g, b, view);
     this.robots(g, view);
     this.aliens(g, now);
@@ -117,6 +118,38 @@ export class Overlay {
     }
   }
 
+  /** The mountain (twin peaks) and the mineral veins (a cut gem), once seen. */
+  private landmarks(g: Game, view: View): void {
+    const { ctx } = this;
+    const r = 13 * this.k;
+    for (const v of g.world.veins) {
+      if (!g.isExplored(v.tx, v.ty)) continue;
+      const p = this.scene.project((v.tx + 0.5) * PX, (v.ty + 0.5) * PX, 0.9);
+      if (!p.front) continue;
+      ctx.globalAlpha = view.zoom > 4 ? 0.6 : 0.95;
+      this.hex(p.x, p.y, r, '#7a4a0c', '#ffe0a0');
+      ctx.beginPath();
+      for (const [a, b] of [[-0.5, -0.15], [-0.25, -0.5], [0.25, -0.5], [0.5, -0.15], [0, 0.55]]) ctx.lineTo(p.x + a * r, p.y + b * r);
+      ctx.closePath();
+      ctx.fillStyle = '#ffc94a';
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+    const known = g.world.mountainTiles.filter((t) => g.state.explored[t.ty * MAP_W + t.tx]);
+    if (!known.length) return;
+    const mx = known.reduce((a, t) => a + t.tx + 0.5, 0) / known.length;
+    const my = known.reduce((a, t) => a + t.ty + 0.5, 0) / known.length;
+    const p = this.scene.project(mx * PX, my * PX, 1.2);
+    if (!p.front) return;
+    this.hex(p.x, p.y, r, '#5b5570', '#e8e4f4');
+    ctx.beginPath();
+    for (const [a, b] of [[-0.65, 0.4], [-0.2, -0.4], [0.05, 0], [0.25, -0.2], [0.65, 0.4]]) ctx.lineTo(p.x + a * r, p.y + b * r);
+    ctx.closePath();
+    ctx.fillStyle = '#fff';
+    ctx.fill();
+    this.text('MOUNTAIN', p.x, p.y - r - 7 * this.k, 13 * this.k, '#e8e4f4');
+  }
+
   private nests(g: Game): void {
     for (const n of g.state.nests) {
       if (!n.discovered) continue;
@@ -143,7 +176,7 @@ export class Overlay {
     const w = Math.min((b.kind === 'lander' ? 52 : 30) * this.k, this.scene.tilePx() * (b.kind === 'lander' ? 1.4 : 0.8));
     let y = top.y;
     if (!b.built) {
-      const parts = b.partsDelivered / spec.parts;
+      const parts = spec.parts ? b.partsDelivered / spec.parts : 1;
       this.bar(top.x, y, w, parts < 1 ? parts : b.progress / spec.buildTicks, parts < 1 ? '#c9d6e2' : '#ffd257');
       y -= 9;
     } else {
@@ -156,6 +189,24 @@ export class Overlay {
       else if (work !== null && close) { this.bar(top.x, y, w, work, '#ffd257'); y -= 9; }
     }
     if (b.hp < (b.built ? spec.hp : Math.floor(spec.hp / 4))) { this.bar(top.x, y, w, b.hp / spec.hp, '#ff6b5e'); y -= 9; }
+    if (b.built && b.kind === 'outpost') {
+      // Supplies left; a crossed crate once it is cut off.
+      const n = g.stock(b, 'parts');
+      const r = 10 * this.k;
+      this.hex(top.x, y - r, r, n ? '#1d5f9c' : '#8c1f22', n ? '#cfeaff' : '#ffb3a6');
+      const { ctx } = this;
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 1.6;
+      ctx.strokeRect(top.x - r * 0.42, y - r * 1.35, r * 0.84, r * 0.7);
+      if (n) this.text(String(n), top.x, y - r + 1, 12 * this.k, '#fff');
+      else {
+        ctx.beginPath();
+        ctx.moveTo(top.x - r * 0.65, y - r * 1.6);
+        ctx.lineTo(top.x + r * 0.65, y - r * 0.4);
+        ctx.stroke();
+      }
+      y -= r * 2 + 2;
+    }
     // State badge: shape carries the meaning, not the colour.
     if (b.built && spec.power > 0) {
       const r = 9 * this.k;
@@ -183,15 +234,22 @@ export class Overlay {
         y -= r * 2 + 2;
       }
     }
-    if (selected || hovered || (view.zoom >= 4 && b.kind !== 'solar')) this.text(spec.name, top.x, y - 6 * this.k, 14 * this.k, '#fff');
+    if (selected || hovered || (view.zoom >= 4 && b.kind !== 'solar' && b.kind !== 'berm')) this.text(spec.name, top.x, y - 6 * this.k, 14 * this.k, '#fff');
   }
 
   private robots(g: Game, view: View): void {
     for (const r of g.state.robots) {
       const pct = g.battery(r) / ROBOT_BATTERY;
       const selected = view.selected?.k === 'r' && view.selected.id === r.id;
-      if (!selected && !r.dead && pct >= 0.5 && view.zoom < 4) continue;
-      const p = this.scene.project(px(r.x), px(r.y), 0.7);
+      if (!selected && !r.dead && !r.down && pct >= 0.5 && view.zoom < 4) continue;
+      const p = this.scene.project(px(r.x), px(r.y), 1.05);
+      if (r.down && p.front) {
+        // Time left to recover it.
+        this.hex(p.x, p.y - 12 * this.k, 11 * this.k, '#8c1f22', '#ffb3a6');
+        this.text('✚', p.x, p.y - 11 * this.k, 15 * this.k, '#fff');
+        this.bar(p.x, p.y + 2, 26 * this.k, (r.down - g.state.tick) / DOWN_TICKS, '#ff8577');
+        continue;
+      }
       if (!p.front) continue;
       this.bar(p.x, p.y, 22 * this.k, pct, pct < 0.25 ? '#ff6b5e' : pct < 0.5 ? '#ffd257' : '#7fe3a4');
       if (r.dead) this.text('!', p.x, p.y - 11 * this.k, 20 * this.k, '#ff8577');
@@ -242,7 +300,7 @@ export class Overlay {
       ctx.moveTo(c.x + s, c.y - s); ctx.lineTo(c.x - s, c.y + s);
       ctx.stroke();
     }
-    const note = why ?? (terr ? (terr.inside ? 'Inside alien territory: raises hostility' : 'Near alien territory: raises hostility') : null);
+    const note = why ?? (terr && view.placing !== 'berm' ? (terr.inside ? 'Inside alien territory: raises hostility' : 'Near alien territory: raises hostility') : null);
     if (note) this.text(note, p.x, p.y, 17, why ? '#ffc0b5' : terr?.inside ? '#ffa05a' : '#ffd257');
   }
 

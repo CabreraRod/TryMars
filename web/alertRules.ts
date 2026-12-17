@@ -19,14 +19,17 @@ import {
   ROBOT_BAY_PARTS,
   TICKS_PER_SOL,
   TILE,
+  OUTPOST_PARTS_KEEP,
 } from '../engine/constants.ts';
-import { buildingCenter, compassDir, inDustStorm, levelOf, nestCenter, sunFactor, threatName, type Building, type Game } from '../engine/game.ts';
+import { buildingCenter, inDustStorm, levelOf, nestCenter, sunFactor, threatName, type Building, type Game } from '../engine/game.ts';
 
 export type Severity = 'bad' | 'warn' | 'info';
 
 export type AlertKind =
   | 'raid'
   | 'aliensInside'
+  | 'robotDown'
+  | 'outpostCut'
   | 'stranded'
   | 'nightBattery'
   | 'unpowered'
@@ -45,7 +48,7 @@ export type AlertKind =
 
 /** Display and tie-break order inside one severity (more urgent first). */
 export const ALERT_ORDER: AlertKind[] = [
-  'raid', 'aliensInside', 'colonists', 'stranded', 'nightBattery', 'unpowered', 'crew', 'ship2', 'habitat', 'food', 'buildingDamaged',
+  'raid', 'aliensInside', 'colonists', 'robotDown', 'outpostCut', 'stranded', 'nightBattery', 'unpowered', 'crew', 'ship2', 'habitat', 'food', 'buildingDamaged',
   'hostility', 'dust', 'robotLow', 'robotDamaged', 'sitesNoParts', 'factoriesOff',
 ];
 
@@ -53,6 +56,8 @@ export const ALERT_ORDER: AlertKind[] = [
 export const ALERT_ICONS: Record<AlertKind, string> = {
   raid: '➤',
   aliensInside: '✸',
+  robotDown: '☓',
+  outpostCut: '⛌',
   stranded: '⊘',
   nightBattery: '☾',
   unpowered: '⚡',
@@ -174,6 +179,7 @@ export class AlertMemory {
 export function deriveAlerts(g: Game, mem?: AlertMemory): Alert[] {
   const s = g.state;
   const out: Alert[] = [];
+  if (g.inPrologue()) return out; // no colony yet, nothing to warn about
   const add = (a: Alert) => out.push(a);
   const lander = g.lander();
   const bTarget = (b: Building): AlertTarget => {
@@ -198,7 +204,7 @@ export function deriveAlerts(g: Game, mem?: AlertMemory): Alert[] {
       kind: 'raid',
       severity: 'bad',
       title: raids.length > 1 ? `Raids incoming: ${raids.length}` : 'Raid incoming',
-      detail: `From the ${compassDir(c.x, c.y)} burrow in ${sols(first.left)} sol`,
+      detail: `From the ${g.dir(c.x, c.y)} burrow in ${sols(first.left)} sol`,
       count: raids.length,
       // Only burrows the colony has found are shown; an unknown one is not revealed.
       targets: raids.filter((r) => r.nest.discovered).map((r) => nestCenter(r.nest)),
@@ -231,21 +237,37 @@ export function deriveAlerts(g: Game, mem?: AlertMemory): Alert[] {
 
   // Robots.
   const robots = [...s.robots].sort((a, b) => a.id - b.id);
-  const stranded = robots.filter((r) => r.dead);
+  const cut = built.filter((b) => b.kind === 'outpost' && b.enabled && !g.supplied(b));
+  if (cut.length) {
+    add({
+      kind: 'outpostCut', severity: 'bad', title: cut.length > 1 ? `Outposts without supplies: ${cut.length}` : 'Outpost without supplies',
+      detail: lander && g.stock(lander, 'parts') < OUTPOST_PARTS_KEEP ? 'The lander has no parts to spare' : 'Shut down until robots bring parts',
+      count: cut.length, targets: cut.map(bTarget),
+    });
+  }
+  const down = robots.filter((r) => r.down > 0);
+  if (down.length) {
+    const left = Math.min(...down.map((r) => r.down - s.tick));
+    add({
+      kind: 'robotDown', severity: 'bad', title: `Robots down: ${down.length}`,
+      detail: `Recover within ${sols(left)} sol or lose it`, count: down.length, targets: down.map(rTarget),
+    });
+  }
+  const stranded = robots.filter((r) => r.dead && !r.down);
   if (stranded.length) {
     add({
       kind: 'stranded', severity: 'bad', title: `Robots stranded: ${stranded.length}`,
       detail: 'Battery empty: another robot must bring a charge', count: stranded.length, targets: stranded.map(rTarget),
     });
   }
-  const low = robots.filter((r) => !r.dead && !r.charging && g.batteryPct(r) < ROBOT_LOW_PCT);
+  const low = robots.filter((r) => !r.dead && !r.down && !r.charging && g.batteryPct(r) < ROBOT_LOW_PCT);
   if (low.length) {
     add({
       kind: 'robotLow', severity: 'warn', title: `Robots low on battery: ${low.length}`,
       detail: `Below ${ROBOT_LOW_PCT}%: they head for a charger`, count: low.length, targets: low.map(rTarget),
     });
   }
-  const hurt = robots.filter((r) => r.hp * 100 < ROBOT_HP * DAMAGED_PCT);
+  const hurt = robots.filter((r) => !r.down && r.hp * 100 < ROBOT_HP * DAMAGED_PCT);
   if (hurt.length) {
     add({
       kind: 'robotDamaged', severity: 'warn', title: `Robots damaged: ${hurt.length}`,
@@ -320,7 +342,7 @@ export function deriveAlerts(g: Game, mem?: AlertMemory): Alert[] {
       add({
         kind: 'hostility', severity: lvl >= 3 ? 'bad' : 'warn',
         title: rose.length > 1 ? `Hostility rising: ${rose.length} burrows` : 'Hostility rising',
-        detail: `The ${compassDir(c.x, c.y)} burrow is now level ${lvl} · ${threatName(lvl)}`,
+        detail: `The ${g.dir(c.x, c.y)} burrow is now level ${lvl} · ${threatName(lvl)}`,
         count: rose.length, targets: rose.map((q) => nestCenter(q)),
       });
     }

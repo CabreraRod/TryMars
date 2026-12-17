@@ -10,10 +10,12 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
 - `web/` reads `game.state` and helper getters to render, and changes the game **only**
   through `game.order(o)` (the `Order` union in `engine/game.ts`). No UI code mutates
   state, posts to the ledger, or calls `step()` logic out of band.
+- `data-act` marks a clickable control and names its action. Never put it on a container: clicks and
+  the keyboard both look for the nearest one.
 - The board is 3D (Three.js), all under `web/scene/`: `terrain.ts` (ground from the seed, fog of war,
   sector grid), `models.ts` (every model, built from primitives: no asset files), `scene.ts`
   (renderer, camera, light, one object per entity) and `overlay.ts` (2D marks, bars and labels on
-  top). The relief is decoration: the engine's map is flat. `web/view.ts` holds the camera state and
+  top). Heights are decoration: movement in the engine is flat. `web/view.ts` holds the camera state and
   must stay free of Three.js and the DOM (unit tests import it). `?quality=low` / `high` forces the
   quality level; software renderers get `low`.
 - `cli/` is headless tooling (runner, scripted player, checks). It uses the same public
@@ -21,7 +23,7 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
 - Any new player action is a new `Order` variant handled in `Game.order()`, so it is
   logged and replayable, and is accepted by `validateOrder` in `engine/persist.ts` (saves
   reject unknown orders). Orders: place, cancel, toggle, priority, minerMode, arm,
-  queueRobot, attack, recall, research.
+  queueRobot, fit, attack, recall, research, rover, land.
 
 ## Determinism rules (engine/)
 
@@ -65,15 +67,17 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
   (parts, buildTicks, hp, power W; optional solar W, storage J, chargeW, `recipe`,
   `outputCap`, `act` (first act it can be placed in, default 1), hotkey `key`, `help`),
   and to `BUILDABLE` if the player can place it. Hotkeys: digits are Act 1, Act 2 uses
-  lowercase letters (`c g r p k`); never `w a s d f m` (pan, focus, minimap). Recipes
+  lowercase letters (`c g r p k`), the berm is `b`, the outpost `o`; never `w a s d f m` (pan, focus, minimap). Recipes
   must balance by mass: write the chemistry and its integer scaling in a comment. Then
   handle any special behaviour in `engine/game.ts` (power demand in `dispatchPower`,
   production in `runFactories`, routing in `haulJobs`) and its model in `web/scene/models.ts`
   (`building`; its silhouette must be recognisable, the build menu renders it too). A building without inputs (CO2 capture) posts from a
   source account (`atmosphere`), never from nothing; new sources go in `SOURCE_ACCOUNTS`
   (`engine/ledger.ts`).
-- **Robot**: add to `RobotKind` and `ROBOT_NAMES`, give it a `SPECIALTY` entry in
-  `engine/game.ts` (job categories it does at double speed), then UI in `web/`.
+- **Robot upgrade**: every robot is the same humanoid (`Robot.tools` is what differs). Add to
+  `Tool`, `TOOLS` (name, parts, help) and `TOOL_IDS`, give it a `SPECIALTY` entry in
+  `engine/game.ts` (job categories it prefers and does at double speed), and its own hardware on
+  the model (`robot` in `web/scene/models.ts`), so it can be read from the outline.
 - **Material**: add to the `Material` type, `MATERIALS` and `KG_PER_UNIT` (kg per unit;
   `J` is massless), and its name to `MATERIAL_NAMES` (`web/format.ts`). Any recipe that
   uses it must still balance.
@@ -82,6 +86,25 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
   tick order (`state.waveIndex` counts through it, `WAVE_MIX` is indexed by it). `DUST_*`,
   `STORM_RAID_TICK` (the raid the storm brings forward), `CREW_LANDING_SOL`, `CREW2_SOL`.
   Watts are converted with `joulesPerTick()`; never hand-compute J per tick.
+- **Prologue**: `new Game(seed, { prologue: true })` starts in Act 0 at tick `-PROLOGUE_TICKS` with
+  only `state.rover`; touchdown sets the tick to 0, so every Act 1 date counts from the landing.
+  Without it (tests, the balance check, `&rover=0`) the ship is already down at the map's centre.
+  The colony's centre is `state.site` (`game.cx`, `game.cy`, `game.dir()`), never `LANDER_*`. Site
+  rules are in `Game.siteReport` (`SITE_*`); a site report may only use what has been explored.
+- **Relief**: `placeRelief` in `engine/world.ts` (mountain, craters, mineral veins) has its own random
+  stream. Nothing walks over the mountain: move entities with `Game.walk` (routes from
+  `engine/path.ts`), never `moveToward` directly. The client draws what it says: a crater or a mountain on screen is one in the engine.
+- **Field works**: the berm is a `BuildingKind` that costs no parts (`BERM_MAX`, `COVER_PCT`). It stops
+  creatures only: they move with `Game.alienWalk` (routes in `alienPaths`, rebuilt when the berms
+  change), robots with `Game.walk`. It is never a target, adds no hostility and may be levelled with
+  `cancel`. Keep it a way to shape a fight, not a maze: going through costs about a six-tile detour.
+- **Outposts**: `OUTPOST_*`; rules in `Game.outpostWhy`, work in `Game.runOutposts`. They are off the
+  grid on purpose (no `power`, `solar` or `storage` in the spec, so `dispatchPower` never sees them)
+  and work only while `Game.supplied(b)`. Their stock of parts is the supply; `haulJobs` refills it
+  unless creatures are near, which is how one gets cut off.
+- **Robots out of action**: integrity 0 sets `Robot.down` (the tick it is lost at), not destruction;
+  the `recover` task brings it back (`DOWN_TICKS`, `RECOVER_*`, `DRAG_PCT`). Anything that loops over
+  working robots must skip `r.down` as well as `r.dead`.
 - **Acts**: `state.act` is 1 until the crew assault is beaten, then 2 (`startAct2` in
   `engine/game.ts`); only Act 2's end is `outcome: 'won'`. Act 2 numbers: colonists and
   supplies `CREW_*` / `CREW2_*` / `ACT2_PARTS`, life support `LIFE_PERIOD`, `CREW_O2/WATER/
@@ -95,7 +118,7 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
   index, no RNG), handle special targeting in `Game.retarget`, then give it its own
   **shape** in `web/scene/models.ts` (`creature`; never colour alone) and a tooltip line.
 - **Upgrade**: add to `Upgrade`, `UPGRADES` (name, cost in research points, optional
-  `requires`, help) and `UPGRADE_ORDER` (display order; `engine/persist.ts` validates
+  `requires`, `crew` (only after the crew lands; every weapon upgrade has it), help) and `UPGRADE_ORDER` (display order; `engine/persist.ts` validates
   upgrade ids against it). Apply the effect through a `Game` helper (`armedDps`,
   `armedRange`, `turretFireW`, `raidWarning`, `damageTo`) with an integer percentage
   constant (`WEAPONS_*`, `CAPACITOR_PCT`, `WEAK_POINTS_PCT`, `TRACKING_WARNING`).
@@ -120,7 +143,7 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
 
 1. Record the baseline: `npm run sim -- 1 20`. It prints `act1 N/M` (Act 1 completed:
    the crew assault beaten) and `won N/M` (the whole campaign: Act 2 complete); currently
-   act1 15/20, won 14/20.
+   act1 16/20, won 15/20 (add `--prologue` to play from a landing site the scripted rover picks).
 2. Change constants only (one idea per change).
 3. Re-run the same sweep, and a wider one (`npm run sim -- 1 100`) for anything that
    moves the result. Compare both rates and the loss reasons against the baseline.

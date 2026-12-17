@@ -19,14 +19,18 @@ import {
   LAB_POINTS,
   MAP_SURVEY_PCT,
   MAP_SURVEY_RADIUS,
+  MAX_TOOLS,
+  OUTPOST_MIN_DIST,
+  SITE_MOUNTAIN_DIST,
+  SITE_NEST_DIST,
+  TOOLS,
   TILE,
   TURRET_RANGE,
   UPGRADES,
   UPGRADE_ORDER,
   type BuildingKind,
 } from './constants.ts';
-import { buildingCenter, compassDir, nestCenter, type Game } from './game.ts';
-import { LANDER_CX, LANDER_CY } from './world.ts';
+import { buildingCenter, nestCenter, type Game } from './game.ts';
 
 export interface Mission {
   id: string;
@@ -57,9 +61,9 @@ export interface Objective {
 
 /** Order in which missions are suggested (the guidance the panel highlights). */
 const SUGGEST = [
-  'power', 'ice', 'battery', 'pad', 'water', 'parts', 'nest', 'turret', 'habitat', 'oxygen',
+  'rover', 'site', 'touchdown', 'power', 'minerals', 'tool', 'ice', 'battery', 'pad', 'water', 'parts', 'nest', 'turret', 'berm', 'habitat', 'oxygen',
   'reserve', 'stock', 'map', 'observer', 'repair', 'specimen', 'research', 'landing', 'crew',
-  'greenhouse', 'co2', 'sabatier', 'depot', 'habitat2', 'food', 'armory', 'propellant', 'ship2', 'assault2',
+  'greenhouse', 'co2', 'sabatier', 'depot', 'habitat2', 'food', 'armory', 'outpost', 'propellant', 'ship2', 'assault2',
 ];
 
 /** Act 2: the food reserve Operation 05 asks for, kg in the habitat. */
@@ -68,8 +72,13 @@ export const FOOD_RESERVE_KG = 100;
 /** A mission that only exists from Act 2 on. */
 type RawMission = Mission & { act2?: boolean };
 
+/** Berm segments Operation 08 asks for. */
+const BERM_GOAL = 4;
+/** Minerals Operation 02 asks for, kg. */
+const FIRST_MINERALS_KG = 50;
+
 /** Display order of the operations. */
-const OP_ORDER = ['01', '02', '03', '05', '07', '08', '06', '04'];
+const OP_ORDER = ['00', '01', '02', '03', '05', '07', '08', '06', '04'];
 
 const PARTS_RESERVE = 20;
 /** A defence turret must stand within this many tiles of the lander. */
@@ -88,8 +97,8 @@ export function turretFacesNest(g: Game): boolean {
   const n = g.nearestKnownNest();
   if (!n) return false;
   const nc = nestCenter(n);
-  const lx = LANDER_CX * TILE;
-  const ly = LANDER_CY * TILE;
+  const lx = g.cx * TILE;
+  const ly = g.cy * TILE;
   const landerD2 = (nc.x - lx) * (nc.x - lx) + (nc.y - ly) * (nc.y - ly);
   for (const b of g.state.buildings) {
     if (b.kind !== 'turret' || !b.built) continue;
@@ -108,10 +117,10 @@ export function operations(g: Game): Operation[] {
   const parts = l ? g.stock(l, 'parts') : 0;
   const mapped = g.exploredPct(MAP_SURVEY_RADIUS);
   const known = g.nearestKnownNest();
-  const nestDir = known ? compassDir(nestCenter(known).x, nestCenter(known).y) : '';
+  const nestDir = known ? g.dir(nestCenter(known).x, nestCenter(known).y) : '';
   const damaged = s.buildings.some((b) => b.built && b.hp < BUILDINGS[b.kind].hp);
   const hasLab = count(g, 'lab') > 0;
-  const cheapest = Math.min(...UPGRADE_ORDER.filter((u) => !UPGRADES[u].requires).map((u) => UPGRADES[u].cost));
+  const cheapest = Math.min(...UPGRADE_ORDER.filter((u) => !UPGRADES[u].requires && (!UPGRADES[u].crew || s.crewLanded)).map((u) => UPGRADES[u].cost));
   const act2 = s.act >= 2;
   const hab1 = g.habitat();
   const food = hab1 ? g.stock(hab1, 'food') : 0;
@@ -119,6 +128,32 @@ export function operations(g: Game): Operation[] {
   const need2 = s.ship2Landed ? s.crew.colonists : ship.need;
 
   const raw: { id: string; title: string; lockedHint: string; unlocked: boolean; missions: RawMission[] }[] = [
+    {
+      id: '00',
+      title: 'Landing',
+      lockedHint: '',
+      unlocked: true,
+      missions: [
+        {
+          id: 'rover',
+          text: 'Drive the rover until it sights a mountain',
+          hint: 'Click the ground to send the rover there. It reveals the terrain around it. The map holds one mountain, along its north, east or west edge.',
+          done: s.mountainFound,
+        },
+        {
+          id: 'site',
+          text: 'Survey flat ground near the mountain',
+          hint: `The ship needs a flat, surveyed 4x4 area within ${SITE_MOUNTAIN_DIST} tiles of the mountain and at least ${SITE_NEST_DIST} from any burrow. Ice and mineral veins nearby will save the robots long walks.`,
+          done: s.act > 0 || s.descent > 0 || (s.tick % 10 === 0 && s.mountainFound && g.bestSite() !== null),
+        },
+        {
+          id: 'touchdown',
+          text: 'Land the cargo ship',
+          hint: 'Press "Choose landing site" and click a green spot, or let the computer pick the best one you have surveyed. The base goes up around the ship, so choose well.',
+          done: s.act > 0,
+        },
+      ],
+    },
     {
       id: '01',
       title: 'Reconnaissance',
@@ -134,22 +169,34 @@ export function operations(g: Game): Operation[] {
         {
           id: 'ice',
           text: 'Locate water ice',
-          hint: 'Ice deposits lie 9–15 tiles from the lander, beyond what you can see at first. Let the robots scout until one shows up as pale blue tiles.',
+          hint: 'Ice deposits lie beyond what you can see at first. Let the robots scout until one shows up as pale blue tiles.',
           done: s.iceFound.length > 0,
         },
       ],
     },
     {
       id: '02',
-      title: 'Infrastructure & energy',
+      title: 'Energy & minerals',
       lockedHint: '',
       unlocked: true,
       missions: [
         {
           id: 'power',
           text: 'Build 3 solar panels',
-          hint: 'Everything runs on electricity, robots included. Place panels near the lander (key 1). Builders fetch parts from the lander and assemble them.',
+          hint: 'Everything runs on electricity, robots included. Place panels near the lander (key 1). Robots fetch parts from the lander and assemble them.',
           done: count(g, 'solar') >= 3,
+        },
+        {
+          id: 'minerals',
+          text: `Mine ${FIRST_MINERALS_KG} kg of minerals (${s.stats.mineralsMined} kg)`,
+          hint: 'Robots dig on their own (job priority "Mine"). Veins at the foot of the mountain, the rust-gold patches, yield far more than plain ground. A parts printer turns minerals into parts.',
+          done: s.stats.mineralsMined >= FIRST_MINERALS_KG,
+        },
+        {
+          id: 'tool',
+          text: 'Buy an upgrade for a robot',
+          hint: `The robots are all alike. Select one and spend parts on an upgrade for a job: ${TOOLS.construction.name.toLowerCase()}, ${TOOLS.mining.name.toLowerCase()}, ${TOOLS.cargo.name.toLowerCase()} or ${TOOLS.servos.name.toLowerCase()}. Each robot carries up to ${MAX_TOOLS}.`,
+          done: s.stats.toolsFitted > 0,
         },
         {
           id: 'battery',
@@ -180,7 +227,7 @@ export function operations(g: Game): Operation[] {
         {
           id: 'parts',
           text: 'Build a parts printer',
-          hint: `The kit will not cover everything. Place a printer (key 5) before the kit's parts run out: it turns regolith into parts, and the habitat alone needs ${BUILDINGS.habitat.parts}.`,
+          hint: `The kit will not cover everything. Place a printer (key 5) before the kit's parts run out: it turns minerals into parts, and the habitat alone needs ${BUILDINGS.habitat.parts}.`,
           done: count(g, 'printer') >= 1 && s.stats.partsPrinted >= 5,
         },
         {
@@ -188,6 +235,13 @@ export function operations(g: Game): Operation[] {
           text: `Build up a reserve of ${PARTS_RESERVE} parts at the lander (${parts})`,
           hint: 'Repairs and rebuilding need parts on hand. Let the printer run; lower the build priority for a while if the stock never grows.',
           done: count(g, 'printer') >= 1 && s.stats.partsPrinted >= PARTS_RESERVE && parts >= PARTS_RESERVE,
+        },
+        {
+          id: 'outpost',
+          act2: true,
+          text: `Found an outpost at a distant deposit (${s.stats.outpostKg} kg dug)`,
+          hint: `An outpost (key O, ${BUILDINGS.outpost.parts} parts) stands beside ice or minerals at least ${OUTPOST_MIN_DIST} tiles from the lander and digs by itself. Robots bring it parts as supplies along the line on the map; raiders know the way too, so guard it with a turret or berms.`,
+          done: s.stats.outpostKg >= 45,
         },
       ],
     },
@@ -268,11 +322,17 @@ export function operations(g: Game): Operation[] {
           done: turretFacesNest(g),
         },
         {
+          id: 'berm',
+          text: `Raise ${BERM_GOAL} berm segments in the raiders' way (${Math.min(BERM_GOAL, s.stats.bermsBuilt)})`,
+          hint: 'Drag a line with the earth berm (key B), across the approach and inside your turret\'s reach. Creatures go round a short line and dig through a long one, under fire either way. Berms cost robot time, not parts.',
+          done: s.stats.bermsBuilt >= BERM_GOAL,
+        },
+        {
           id: 'repair',
           text: 'Repair a damaged building',
           hint: damaged
-            ? 'Builders repair damaged buildings with one part per 40 HP (job "Repair"). Keep parts at the lander.'
-            : 'Nothing is damaged yet. When a raid hits, builders repair with parts from the lander.',
+            ? 'Robots repair damaged buildings with one part per 40 HP (job "Repair"). Keep parts at the lander.'
+            : 'Nothing is damaged yet. When a raid hits, robots repair with parts from the lander.',
           done: s.stats.repairs > 0,
         },
         {
@@ -378,7 +438,8 @@ export function operations(g: Game): Operation[] {
   ];
 
   const byId = new Map(raw.map((o) => [o.id, o]));
-  return OP_ORDER.map((id) => {
+  // The landing operation belongs to matches played with the prologue; until touchdown it is the only one.
+  return OP_ORDER.filter((id) => (id === '00' ? s.rover !== null : s.act > 0)).map((id) => {
     const o = byId.get(id)!;
     const missions: Mission[] = o.missions
       .filter((m) => act2 || !m.act2)

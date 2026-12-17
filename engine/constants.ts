@@ -138,7 +138,9 @@ export type BuildingKind =
   | 'greenhouse'
   | 'sabatier'
   | 'fueldepot'
-  | 'armory';
+  | 'armory'
+  | 'berm'
+  | 'outpost';
 
 export interface BuildingSpec {
   name: string;
@@ -224,7 +226,11 @@ export const BUILDINGS: Record<BuildingKind, BuildingSpec> = {
     help: `Home for the crew. Needs power, ${HABITAT_WATER_KG} kg water and ${HABITAT_O2_KG} kg oxygen when they land.`,
   },
   turret: { name: 'Laser turret', parts: 8, buildTicks: 50, hp: 200, power: 300, key: '8', help: 'Steady beam, 7-tile range. 0.3 kW idle, 2.5 kW firing.' },
-  robotbay: { name: 'Robot bay', parts: 12, buildTicks: 80, hp: 150, power: 3000, key: '9', help: 'Assembles a new robot from 15 parts.' },
+  robotbay: { name: 'Robot bay', parts: 12, buildTicks: 80, hp: 150, power: 3000, key: '9', help: 'Assembles a new robot from 10 parts.' },
+  // Off the grid: its own panel and battery (OUTPOST_*), so it has no power, solar or storage here.
+  outpost: { name: 'Outpost', parts: 12, buildTicks: 80, hp: 150, power: 0, act: 2, key: 'o', help: 'A forward base beside distant ice or minerals. It digs them by itself, charges robots and mends fallen ones, off the grid. It uses up parts as supplies: robots bring them, and without them it shuts down.' },
+  // Heaped from the ground it stands on: robot time, no parts (and nothing for the ledger to move).
+  berm: { name: 'Earth berm', parts: 0, buildTicks: 24, hp: 80, power: 0, key: 'b', help: 'A bank of regolith: drag to draw a line. Aliens go round it or dig through it; robots next to it take half damage, and spit has to clear it. Costs robot time, no parts.' },
   lab: {
     name: 'Research lab',
     parts: 12,
@@ -300,8 +306,8 @@ export const BUILDINGS: Record<BuildingKind, BuildingSpec> = {
 };
 
 export const BUILDABLE: BuildingKind[] = [
-  'solar', 'battery', 'pad', 'waterplant', 'printer', 'electrolyzer', 'habitat', 'turret', 'robotbay', 'lab',
-  'co2capture', 'greenhouse', 'sabatier', 'fueldepot', 'armory',
+  'solar', 'battery', 'pad', 'waterplant', 'printer', 'electrolyzer', 'habitat', 'turret', 'berm', 'robotbay', 'lab',
+  'co2capture', 'greenhouse', 'sabatier', 'fueldepot', 'armory', 'outpost',
 ];
 
 export const TURRET_FIRE_W = 2500;
@@ -312,8 +318,28 @@ export const TURRET_DPS = 8; // hp per tick
 export const CHARGE_RESERVE = 25;
 export const FACTORY_RESERVE = 50;
 
-export type RobotKind = 'builder' | 'miner' | 'hauler';
-export const ROBOT_NAMES: Record<RobotKind, string> = { builder: 'Builder', miner: 'Miner', hauler: 'Hauler' };
+/**
+ * Every robot is the same humanoid. What sets them apart is the upgrades
+ * bought for them (parts from the lander), each good at certain jobs.
+ */
+export type Tool = 'construction' | 'mining' | 'cargo' | 'servos';
+export interface ToolSpec {
+  name: string;
+  /** Parts it costs at the lander. */
+  parts: number;
+  help: string;
+}
+export const TOOLS: Record<Tool, ToolSpec> = {
+  construction: { name: 'Construction arms', parts: 5, help: 'Builds and repairs twice as fast, and takes those jobs first. Scouts when there is nothing to build.' },
+  mining: { name: 'Mining drill', parts: 5, help: 'Digs twice as much per trip, and takes mining jobs first.' },
+  cargo: { name: 'Cargo frame', parts: 5, help: 'Hauls four times the load, and takes hauling jobs first.' },
+  servos: { name: 'Servo legs', parts: 5, help: 'Walks 40% faster on every job, and scouts first.' },
+};
+export const TOOL_IDS: Tool[] = ['construction', 'mining', 'cargo', 'servos'];
+/** Upgrades one robot can carry (the weapon module is separate). */
+export const MAX_TOOLS = 2;
+/** Walking speed with servo legs, centi-tiles per tick. */
+export const SERVO_SPEED = 35;
 export const ROBOT_BATTERY = 40 * MJ;
 export const ROBOT_IDLE_W = 50;
 export const ROBOT_ACTIVE_W = 300;
@@ -325,17 +351,26 @@ export const ROBOT_FULL = 95; // percent: leave the charger above this
 export const ROBOT_CARRY_KG = 30;
 export const MINE_KG = 25;
 export const MINE_TICKS = 25;
+/** Yield (%) of digging on a mineral deposit instead of plain ground. */
+export const DEPOSIT_PCT = 250;
+/** Miners walk to a known deposit up to this far (tiles) from where the minerals are needed. */
+export const DEPOSIT_REACH = 9;
+/** Before there is a printer, robots stockpile this much at the lander, kg. */
+export const MINERAL_STOCKPILE = 100;
 export const ARMED_RANGE = 4 * TILE;
 export const ARMED_DPS = 3;
 export const RESCUE_J = 10 * MJ;
-export const ROBOT_BAY_PARTS = 15;
+/** A bare robot; its upgrades are bought separately. */
+export const ROBOT_BAY_PARTS = 10;
 export const ROBOT_BAY_TICKS = 100;
 export const ROBOT_BAY_START_J = 15 * MJ;
 export const REPAIR_TICKS = 20;
 export const REPAIR_HP = 40;
 
 /** Starting kit delivered by the cargo lander. */
-export const KIT_PARTS = 60;
+/** Includes enough for one upgrade on each of the four robots. */
+export const KIT_PARTS = 80;
+export const KIT_ROBOTS = 4;
 export const KIT_LANDER_J = 40 * MJ;
 export const KIT_ROBOT_CHARGE = 80; // percent
 export const CREW_MODULES = 4;
@@ -367,6 +402,61 @@ export const WAVES2: WaveSpec[] = [
 ];
 /** Every scripted assault wave in tick order; state.waveIndex counts through it. */
 export const ALL_WAVES: WaveSpec[] = [...WAVES, ...WAVES2];
+
+// ---------- field works and recovery ----------
+
+/** Berm segments a colony may have, planned ones included: field works, not a maze. */
+export const BERM_MAX = 40;
+/** Damage (%) that gets through to a robot beside a berm, and of spit that crosses one. */
+export const COVER_PCT = 50;
+/** A robot brought to 0 integrity is out of action, not destroyed: it can be recovered for this long. */
+export const DOWN_TICKS = 800;
+/** Parts and work it takes to put a recovered robot back on its feet, and the integrity it wakes with. */
+export const RECOVER_PARTS = 2;
+export const RECOVER_TICKS = 20;
+export const RECOVER_HP = 40;
+/** Walking speed (%) while dragging another robot. */
+export const DRAG_PCT = 60;
+/** Unarmed robots leave a fallen one alone while hostile creatures are this close to it, tiles. */
+export const RECOVER_DANGER = 5;
+
+// ---------- outposts ----------
+
+/** Outposts a colony may have, sites included. */
+export const OUTPOST_MAX = 3;
+/** An outpost stands at least this far from the lander, and from another outpost, tiles. */
+export const OUTPOST_MIN_DIST = 10;
+export const OUTPOST_SPACING = 8;
+/** Supplies: one part every OUTPOST_UPKEEP ticks; robots bring more when fewer than OUTPOST_LOW are left... */
+export const OUTPOST_UPKEEP = 250;
+export const OUTPOST_LOW = 4;
+/** ...as long as the lander keeps this many for the colony. */
+export const OUTPOST_PARTS_KEEP = 8;
+/** Its own panel (peak W), battery (J), drill draw (W) and robot charger (W). */
+export const OUTPOST_SOLAR_W = 3000;
+export const OUTPOST_STORAGE_J = 80 * MJ;
+export const OUTPOST_DRILL_W = 400;
+export const OUTPOST_CHARGE_W = 4000;
+/** What the drill brings up per cycle, kg, the cycle's length, and how much it stores before it stops. */
+export const OUTPOST_DIG_KG = 15;
+export const OUTPOST_DIG_TICKS = 100;
+export const OUTPOST_STORE_KG = 120;
+
+// ---------- the rover prologue (Act 0) ----------
+// Time runs from -PROLOGUE_TICKS to 0; tick 0 is the cargo ship's touchdown,
+// so every Act 1 date counts from the landing however long the search took.
+
+/** The cargo ship lands by itself this long after the rover does. */
+export const PROLOGUE_TICKS = 2 * TICKS_PER_SOL;
+/** From the landing order to touchdown. */
+export const DESCENT_TICKS = 80;
+export const ROVER_SPEED = 35; // centi-tiles per tick
+/** Tiles the rover reveals around itself (its mast sees further than a robot). */
+export const REVEAL_ROVER = 5;
+/** A landing site must have a mountain within this many tiles (shelter and minerals for the base). */
+export const SITE_MOUNTAIN_DIST = 8;
+/** ...and no burrow closer than this. */
+export const SITE_NEST_DIST = 11;
 
 // ---------- exploration ----------
 
@@ -548,11 +638,13 @@ export interface UpgradeSpec {
   cost: number;
   /** Must be researched first. */
   requires?: Upgrade;
+  /** Only once the human crew has landed: weapons arrive with them. */
+  crew?: boolean;
   help: string;
 }
 export const UPGRADES: Record<Upgrade, UpgradeSpec> = {
-  'weapons-1': { name: 'Weapons I', cost: 30, help: 'Armed robots deal 50% more damage.' },
-  'weapons-2': { name: 'Weapons II', cost: 60, requires: 'weapons-1', help: 'Armed robots deal double damage and reach one tile further.' },
+  'weapons-1': { name: 'Weapons I', cost: 30, crew: true, help: 'Armed robots deal 50% more damage.' },
+  'weapons-2': { name: 'Weapons II', cost: 60, requires: 'weapons-1', crew: true, help: 'Armed robots deal double damage and reach one tile further.' },
   'turret-capacitor': { name: 'Turret capacitors', cost: 40, help: 'Turrets draw 30% less power while firing.' },
   'weak-points': { name: 'Weak points', cost: 40, help: 'All damage to aliens +25%; brutes lose their armour.' },
   tracking: { name: 'Tracking', cost: 20, help: 'Raid warnings come 300 ticks earlier, and a watcher you see gives away its burrow.' },

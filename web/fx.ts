@@ -18,6 +18,8 @@ interface Snap {
   /** Footprint in map pixels (buildings) or radius-ish size. */
   size: number;
   built: boolean;
+  /** A berm: it can be levelled on purpose even when finished. */
+  soft?: boolean;
 }
 
 interface FloatText {
@@ -87,7 +89,7 @@ export class Fx {
    */
   markCancelled(id: number): void {
     const s = this.snaps.get('b' + id);
-    if (!this.game || !s || s.built) return;
+    if (!this.game || !s || (s.built && !s.soft)) return;
     this.cancelled.set(id, this.game.state.tick);
   }
 
@@ -107,7 +109,7 @@ export class Fx {
   private collect(g: Game, out: Map<string, Snap>): void {
     for (const b of g.state.buildings) {
       const size = (b.kind === 'lander' ? 2 : 1) * PX;
-      out.set('b' + b.id, { kind: 'b', hp: b.hp, x: b.tx * PX + size / 2, y: b.ty * PX + size / 2, size, built: b.built });
+      out.set('b' + b.id, { kind: 'b', hp: b.hp, x: b.tx * PX + size / 2, y: b.ty * PX + size / 2, size, built: b.built, soft: b.kind === 'berm' });
     }
     for (const r of g.state.robots) out.set('r' + r.id, { kind: 'r', hp: r.hp, x: px(r.x), y: px(r.y), size: 9, built: true });
     // Watchers never fight, and aliens in the fog must not give their position away.

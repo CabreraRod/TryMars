@@ -13,7 +13,12 @@ export const MAX_ZOOM = 6;
 export interface View {
   placing: BuildingKind | null;
   hover: { tx: number; ty: number } | null;
-  selected: { k: 'b' | 'r'; id: number } | null;
+  /** A building, a robot or the rover ('v', id 0). */
+  selected: { k: 'b' | 'r' | 'v'; id: number } | null;
+  /** Prologue: picking where the ship lands. */
+  siting?: boolean;
+  /** Tile where a berm line being dragged starts. */
+  lineFrom?: { tx: number; ty: number } | null;
   /**
    * Camera: zoom factor, and the top-left corner (map pixels) of the square of
    * ground it frames. The 3D camera looks at the centre of that square.
@@ -41,6 +46,19 @@ export const SECTOR_TILES = 8;
 /** Name of the survey sector a tile is in: a column letter and a row number ("C4"). */
 export function sectorName(tx: number, ty: number): string {
   return String.fromCharCode(65 + Math.floor(tx / SECTOR_TILES)) + (Math.floor(ty / SECTOR_TILES) + 1);
+}
+
+/** Longest berm line one drag lays. */
+export const LINE_MAX = 16;
+
+/** Tiles of a straight line from `a` toward `b`, both included, at most LINE_MAX of them. */
+export function lineTiles(a: { tx: number; ty: number }, b: { tx: number; ty: number }): { tx: number; ty: number }[] {
+  const n = Math.max(Math.abs(b.tx - a.tx), Math.abs(b.ty - a.ty));
+  const out: { tx: number; ty: number }[] = [];
+  for (let i = 0; i <= n && out.length < LINE_MAX; i++) {
+    out.push({ tx: a.tx + Math.round(((b.tx - a.tx) * i) / (n || 1)), ty: a.ty + Math.round(((b.ty - a.ty) * i) / (n || 1)) });
+  }
+  return out;
 }
 
 let iceCache: { seed: number; found: number; tiles: { tx: number; ty: number }[] } | null = null;

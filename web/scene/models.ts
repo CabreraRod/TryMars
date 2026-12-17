@@ -5,7 +5,7 @@
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import type { AlienKind, BuildingKind, RobotKind } from '../../engine/constants.ts';
+import type { AlienKind, BuildingKind, Tool } from '../../engine/constants.ts';
 
 const WHITE = '#e9ecef';
 const GREY = '#8b949e';
@@ -21,6 +21,8 @@ export interface Part { body?: THREE.BufferGeometry; glow?: THREE.BufferGeometry
 export interface Model extends Part {
   /** A part that turns: a turret head, a fan, a dish. */
   moving?: Part & { at: [number, number, number] };
+  /** Arms and legs: they swing about `at` while walking (`phase` sets which way first) and arms also work. */
+  limbs?: (Part & { at: [number, number, number]; arm: boolean; phase: 1 | -1 })[];
   /** Approximate height, for labels above it. */
   top: number;
 }
@@ -68,6 +70,21 @@ class Kit {
   }
 }
 
+/** A faceted lump of rock and soil: a sphere with every corner pushed in or out a little. */
+function heap(r: number, squash: number, seed: number): THREE.BufferGeometry {
+  const g = new THREE.IcosahedronGeometry(r, 2);
+  const p = g.getAttribute('position');
+  for (let i = 0; i < p.count; i++) {
+    // The same corner appears in several faces: displace it by where it is, so they stay together.
+    const [x, y, z] = [p.getX(i), p.getY(i), p.getZ(i)].map((v) => Math.round((v / r) * 1000) / 1000);
+    const n = Math.sin(x * 12.9 + y * 78.2 + z * 37.7 + seed * 9.1) * 43758.5;
+    const k = 0.84 + (n - Math.floor(n)) * 0.26;
+    p.setXYZ(i, p.getX(i) * k, p.getY(i) * k * squash, p.getZ(i) * k);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
 /** Foundation plate; it reaches below ground so slopes never show a gap. */
 function base(k: Kit, w = 0.92, color = '#77808a'): Kit {
   return k.box(w, 0.7, w, '#4a4f56', 0, -0.32, 0).box(w - 0.06, 0.04, w - 0.06, color, 0, 0.045, 0);
@@ -75,13 +92,13 @@ function base(k: Kit, w = 0.92, color = '#77808a'): Kit {
 
 const H = Math.PI / 2;
 
-function building(kind: BuildingKind): Model {
+/** `pad` is false for the ship still in the air. */
+function building(kind: BuildingKind, pad = true): Model {
   const k = new Kit();
   switch (kind) {
     case 'lander': {
       // A landed ship on four legs, with an orange collar and lit portholes.
-      k.cyl(0.95, 0.95, 0.7, '#5a5f66', 0, -0.31, 0, undefined, undefined, 32);
-      k.ring(0.82, 0.025, ORANGE, 0, 0.05, 0);
+      if (pad) k.cyl(0.95, 0.95, 0.7, '#5a5f66', 0, -0.31, 0, undefined, undefined, 32).ring(0.82, 0.025, ORANGE, 0, 0.05, 0);
       for (let i = 0; i < 4; i++) {
         const a = H * i + H / 2;
         k.cyl(0.03, 0.045, 0.75, STEEL, Math.cos(a) * 0.58, 0.32, Math.sin(a) * 0.58, [Math.sin(a) * 0.5, 0, -Math.cos(a) * 0.5]);
@@ -224,6 +241,22 @@ function building(kind: BuildingKind): Model {
       k.cyl(0.022, 0.022, 0.5, STEEL, 0, 0.12, 0, [H, 0.9, 0]).box(0.12, 0.1, 0.02, '#9fc4ff', -0.25, 0.14, 0.35, undefined, 'glow').box(0.2, 0.2, 0.12, GREY, -0.25, 0.14, 0.28);
       return { ...k.done(), top: 0.8 };
     }
+    case 'outpost': {
+      // A field camp: an orange pressure tent, a drill mast, a small panel and a lit beacon on a pole.
+      base(k);
+      k.dome(0.3, '#e8792b', -0.14, 0.06, 0.12, undefined, 0.85).ring(0.3, 0.025, WHITE, -0.14, 0.07, 0.12).box(0.14, 0.17, 0.08, WHITE, -0.14, 0.14, 0.4).box(0.08, 0.1, 0.02, WARM, -0.14, 0.14, 0.445, undefined, 'glow');
+      for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) k.cyl(0.012, 0.018, 0.74, STEEL, 0.25 + x * 0.06, 0.42, -0.24 + z * 0.06, [-z * 0.12, 0, x * 0.12]);
+      k.cyl(0.025, 0.025, 0.8, DARK, 0.25, 0.4, -0.24).box(0.14, 0.07, 0.14, ORANGE, 0.25, 0.8, -0.24);
+      k.box(0.34, 0.02, 0.24, '#173a78', -0.22, 0.36, -0.3, [0.5, 0, 0]).cyl(0.015, 0.015, 0.3, STEEL, -0.22, 0.2, -0.3);
+      k.box(0.16, 0.14, 0.14, '#f3e6cf', 0.28, 0.13, 0.2).box(0.14, 0.12, 0.12, '#d9c8a8', 0.3, 0.26, 0.21).cyl(0.01, 0.012, 0.9, DARK, 0.4, 0.5, 0.4).ball(0.04, '#ff6b4a', 0.4, 0.97, 0.4, 'glow');
+      return { ...k.done(), top: 1.05 };
+    }
+    case 'berm': {
+      // Heaped regolith and rock, wide enough to run into the next segment, so a line reads as one bank.
+      k.add(heap(0.72, 0.6, 1), '#8a4a33', [0, -0.06, 0]).add(heap(0.42, 0.72, 2), '#985740', [-0.2, 0.06, 0.14]).add(heap(0.38, 0.75, 3), '#7d412d', [0.26, 0.05, -0.12]);
+      for (const [x, z, r] of [[-0.46, 0.46, 0.13], [0.34, 0.5, 0.1], [0.56, 0.16, 0.11], [-0.55, -0.2, 0.1], [0.1, -0.55, 0.12]]) k.add(heap(r, 0.8, 5 + x), '#6f3a2a', [x, 0.06, z]);
+      return { ...k.done(), top: 0.5 };
+    }
     case 'armory': {
       base(k);
       k.cyl(0.36, 0.56, 0.34, '#6d7255', 0, 0.2, 0, [0, H / 2, 0], undefined, 4).box(0.44, 0.06, 0.44, '#4a4e39', 0, 0.39, 0);
@@ -234,21 +267,55 @@ function building(kind: BuildingKind): Model {
   }
 }
 
-/** Rovers share a chassis; the tool on top tells them apart. */
-function robot(kind: RobotKind): Model {
+/**
+ * The humanoid robot. The body is always the same; each upgrade adds its own
+ * hardware, so a robot's job can be read from its outline: yellow shoulders
+ * and claws (construction), an orange drill for a forearm (mining), a teal
+ * pack frame on the back (cargo), blue lit knees and calves (servos). A
+ * weapon module is a red gun on the shoulder.
+ */
+function robot(tools: readonly Tool[], armed: boolean): Model {
+  const has = (t: Tool) => tools.includes(t);
   const k = new Kit();
-  for (const z of [-0.2, 0, 0.2]) for (const x of [-0.17, 0.17]) k.cyl(0.075, 0.075, 0.06, '#20262c', x, 0.075, z, [0, 0, H], undefined, 12);
-  k.box(0.26, 0.09, 0.52, WHITE, 0, 0.15, 0).box(0.1, 0.03, 0.02, '#dff6ff', 0, 0.17, 0.265, undefined, 'glow');
-  if (kind === 'builder') {
-    k.box(0.24, 0.12, 0.2, '#ffc928', 0, 0.25, -0.12).cyl(0.02, 0.025, 0.32, '#ffc928', 0, 0.38, -0.02, [0.7, 0, 0]).cyl(0.016, 0.02, 0.26, DARK, 0, 0.42, 0.2, [1.9, 0, 0]).box(0.09, 0.04, 0.06, DARK, 0, 0.37, 0.32);
-  } else if (kind === 'miner') {
-    k.box(0.28, 0.15, 0.3, '#ff7f2e', 0, 0.26, -0.08).cyl(0.07, 0.07, 0.12, GREY, 0, 0.2, 0.28, [H, 0, 0]).cyl(0.005, 0.075, 0.2, STEEL, 0, 0.18, 0.42, [H, 0, 0]);
-  } else {
-    k.box(0.26, 0.15, 0.14, '#2cc4b4', 0, 0.26, 0.18).box(0.2, 0.07, 0.02, '#12303a', 0, 0.28, 0.252).box(0.3, 0.02, 0.34, GREY, 0, 0.205, -0.1);
-    for (const x of [-0.145, 0.145]) k.box(0.015, 0.06, 0.34, '#2cc4b4', x, 0.24, -0.1);
+  // Torso, hips and head with a dark visor.
+  k.box(0.17, 0.07, 0.12, DARK, 0, 0.36, 0).box(0.14, 0.08, 0.1, GREY, 0, 0.43, 0).box(0.24, 0.18, 0.15, WHITE, 0, 0.55, 0).box(0.1, 0.06, 0.02, CYAN, 0, 0.57, 0.078, undefined, 'glow');
+  k.cyl(0.03, 0.035, 0.05, DARK, 0, 0.665, 0).ball(0.085, WHITE, 0, 0.75, 0, undefined, 1.08).ball(0.07, '#10161d', 0, 0.75, 0.027).box(0.08, 0.014, 0.02, CYAN, 0, 0.757, 0.09, undefined, 'glow');
+  k.box(0.17, 0.15, 0.06, GREY, 0, 0.55, -0.1);
+  if (has('construction')) for (const s of [-1, 1]) k.box(0.1, 0.07, 0.15, '#ffc928', s * 0.17, 0.65, 0);
+  if (has('mining')) k.box(0.25, 0.05, 0.16, '#ff7f2e', 0, 0.5, 0).ball(0.025, '#ffe08a', 0, 0.85, 0.05, 'glow');
+  if (has('cargo')) {
+    k.box(0.3, 0.02, 0.2, '#2cc4b4', 0, 0.42, -0.2).box(0.3, 0.34, 0.02, '#2cc4b4', 0, 0.58, -0.135);
+    for (const s of [-1, 1]) k.box(0.02, 0.36, 0.02, '#2cc4b4', s * 0.14, 0.6, -0.29);
   }
-  k.cyl(0.006, 0.006, 0.16, DARK, 0.09, 0.36, -0.2).ball(0.018, '#ff6b4a', 0.09, 0.45, -0.2, 'glow');
-  return { ...k.done(), top: 0.5 };
+  if (armed) k.cyl(0.028, 0.03, 0.3, DARK, 0.15, 0.75, 0.05, [H, 0, 0]).box(0.07, 0.07, 0.12, '#d8343f', 0.15, 0.74, -0.04).ball(0.022, '#ff6b5e', 0.15, 0.75, 0.205, 'glow');
+  const limbs: NonNullable<Model['limbs']> = [];
+  for (const s of [-1, 1] as const) {
+    const leg = new Kit().cyl(0.042, 0.036, 0.17, WHITE, 0, -0.085, 0, undefined, undefined, 10).ball(0.036, DARK, 0, -0.17, 0).cyl(0.034, 0.028, 0.14, has('servos') ? '#4b93ff' : GREY, 0, -0.24, 0, undefined, undefined, 10).box(0.06, 0.035, 0.12, DARK, 0, -0.32, 0.02);
+    if (has('servos')) leg.ring(0.042, 0.012, '#8fd0ff', 0, -0.17, 0, undefined, 'glow');
+    limbs.push({ ...leg.done(), at: [s * 0.065, 0.34, 0], arm: false, phase: s });
+    const arm = new Kit().ball(0.042, DARK, 0, 0, 0).cyl(0.03, 0.027, 0.14, WHITE, 0, -0.08, 0, undefined, undefined, 10).ball(0.028, DARK, 0, -0.155, 0);
+    if (has('mining') && s === 1) arm.cyl(0.045, 0.05, 0.1, '#ff7f2e', 0, -0.21, 0).cyl(0.045, 0.004, 0.17, STEEL, 0, -0.34, 0, undefined, undefined, 8);
+    else {
+      arm.cyl(0.027, 0.024, 0.12, has('construction') ? '#ffc928' : WHITE, 0, -0.22, 0, undefined, undefined, 10);
+      if (has('construction')) arm.box(0.02, 0.08, 0.05, DARK, -0.025, -0.32, 0).box(0.02, 0.08, 0.05, DARK, 0.025, -0.32, 0);
+      else arm.ball(0.028, DARK, 0, -0.295, 0);
+    }
+    limbs.push({ ...arm.done(), at: [s * 0.155, 0.62, 0], arm: true, phase: s === 1 ? -1 : 1 });
+  }
+  return { ...k.done(), limbs, top: 0.95 };
+}
+
+/** The scout rover: six wheels, a solar deck, a camera mast and a dish. */
+function rover(): Model {
+  const k = new Kit();
+  for (const z of [-0.36, 0, 0.36]) for (const x of [-0.3, 0.3]) k.cyl(0.12, 0.12, 0.1, '#1d2329', x, 0.12, z, [0, 0, H], undefined, 16).cyl(0.05, 0.05, 0.11, STEEL, x, 0.12, z, [0, 0, H], undefined, 10);
+  for (const x of [-0.23, 0.23]) k.box(0.03, 0.04, 0.74, GREY, x, 0.22, 0);
+  k.box(0.4, 0.14, 0.66, WHITE, 0, 0.31, 0).box(0.41, 0.03, 0.67, ORANGE, 0, 0.28, 0).box(0.62, 0.02, 0.5, '#173a78', 0, 0.395, -0.08);
+  for (let i = -2; i <= 2; i++) k.box(0.01, 0.025, 0.5, '#7fa8e0', i * 0.12, 0.396, -0.08);
+  k.cyl(0.02, 0.025, 0.4, STEEL, 0.1, 0.58, 0.26).box(0.17, 0.09, 0.09, WHITE, 0.1, 0.8, 0.27).ball(0.028, CYAN, 0.06, 0.8, 0.32, 'glow').ball(0.028, CYAN, 0.14, 0.8, 0.32, 'glow');
+  k.cyl(0.1, 0.02, 0.05, WHITE, -0.14, 0.48, -0.26, [0.5, 0, 0]).cyl(0.02, 0.02, 0.26, GREY, -0.12, 0.28, 0.42, [1.1, 0, 0]);
+  for (const x of [-0.14, 0.14]) k.ball(0.03, WARM, x, 0.3, 0.335, 'glow');
+  return { ...k.done(), top: 0.95 };
 }
 
 const HIDE = '#4a1f5e';
@@ -330,7 +397,9 @@ function cached(key: string, make: () => Model): Model {
   return m;
 }
 export const buildingModel = (k: BuildingKind) => cached('b:' + k, () => building(k));
-export const robotModel = (k: RobotKind) => cached('r:' + k, () => robot(k));
+export const robotModel = (tools: readonly Tool[], armed = false) => cached(`r:${[...tools].sort().join('+')}${armed ? '!' : ''}`, () => robot(tools, armed));
+export const shipModel = () => cached('ship', () => building('lander', false));
+export const roverModel = () => cached('rover', rover);
 export const creatureModel = (k: CreatureShape) => cached('a:' + k, () => creature(k));
 export const nestModel = () => cached('nest', nest);
 export const ruinModel = () => cached('ruin', ruin);
@@ -353,6 +422,7 @@ export const MATERIALS = {
 export class Instance {
   readonly root = new THREE.Group();
   readonly moving: THREE.Group | null = null;
+  private limbs: { group: THREE.Group; arm: boolean; phase: number }[] = [];
   private meshes: { mesh: THREE.Mesh; layer: Layer }[] = [];
   private look = '';
 
@@ -374,6 +444,24 @@ export class Instance {
       this.moving.position.set(...model.moving.at);
       fill(model.moving, this.moving);
       this.root.add(this.moving);
+    }
+    for (const l of model.limbs ?? []) {
+      const group = new THREE.Group();
+      group.position.set(...l.at);
+      fill(l, group);
+      this.root.add(group);
+      this.limbs.push({ group, arm: l.arm, phase: l.phase });
+    }
+  }
+
+  /**
+   * Poses the limbs. `walk` is the stride angle (0 = standing), `speed` 0–1
+   * how wide it is, and `work` swings both arms at something in front.
+   */
+  pose(walk: number, speed: number, work: number): void {
+    for (const l of this.limbs) {
+      const swing = Math.sin(walk) * l.phase * speed * (l.arm ? 0.55 : 0.7);
+      l.group.rotation.x = l.arm && work ? -1.15 + Math.sin(work + l.phase) * 0.4 : swing;
     }
   }
 

@@ -6,12 +6,11 @@
 
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { BUILDABLE, BUILDINGS, LAB_TICKS, MAP_H, MAP_SURVEY_RADIUS, MAP_W, NEST_TERRITORY, TICKS_PER_SOL, TILE, TURRET_RANGE, type BuildingKind, type RobotKind } from '../../engine/constants.ts';
+import { BUILDABLE, BUILDINGS, DESCENT_TICKS, LAB_TICKS, MAP_H, MAP_SURVEY_RADIUS, MAP_W, NEST_TERRITORY, TICKS_PER_SOL, TILE, TOOL_IDS, TURRET_RANGE, type BuildingKind, type Tool } from '../../engine/constants.ts';
 import { buildingCenter, inDustStorm, levelOf, nestCenter, sunFactor, timeOfDay, type Building, type Game, type Nest } from '../../engine/game.ts';
-import { LANDER_CX, LANDER_CY } from '../../engine/world.ts';
 import type { Fx } from '../fx.ts';
-import { LEVEL_COLORS, MAP_PX, PX, nearestIceDeposit, type View } from '../view.ts';
-import { Instance, MATERIALS, buildingModel, creatureModel, nestModel, robotModel, ruinModel, specimenModel, type Model } from './models.ts';
+import { LEVEL_COLORS, MAP_PX, PX, lineTiles, nearestIceDeposit, type View } from '../view.ts';
+import { Instance, MATERIALS, buildingModel, creatureModel, nestModel, robotModel, roverModel, ruinModel, shipModel, specimenModel, type Model } from './models.ts';
 import { Terrain } from './terrain.ts';
 
 const FOV = 34;
@@ -22,7 +21,7 @@ const DUST_COUNT = 700;
 /** Milliseconds between frames at low quality, so a software renderer leaves the CPU to the game. */
 const LOW_FRAME_MS = 200;
 
-interface Mover { inst: Instance; x: number; z: number; yaw: number; yawTo: number; seen: number }
+interface Mover { inst: Instance; x: number; z: number; yaw: number; yawTo: number; seen: number; stride: number; gait: number }
 interface Placed { inst: Instance; plan: Instance | null; halo: THREE.Mesh; y: number; seen: number; spin: number }
 
 /** Centre of a building in tiles. */
@@ -43,6 +42,9 @@ export class Scene3D {
   private haloMat: THREE.MeshBasicMaterial;
   private buildings = new Map<number, Placed>();
   private robots = new Map<number, Mover>();
+  private rover = new Map<number, Mover>();
+  /** The cargo ship coming down, and its exhaust. */
+  private ship: { inst: Instance; flame: THREE.Mesh; up: number } | null = null;
   private aliens = new Map<number, Mover>();
   private drops = new Map<number, Instance>();
   private nests = new Map<number, { inst: Instance; ruin: boolean; ring: THREE.Mesh | null; level: number }>();
@@ -53,6 +55,7 @@ export class Scene3D {
   private beams: THREE.Mesh[] = [];
   private beamGeo = new THREE.CylinderGeometry(1, 1, 1, 6, 1, true).rotateX(Math.PI / 2);
   private marks = new Map<string, { mesh: THREE.Mesh; key: string }>();
+  private line: Instance[] = [];
   private ghost: { kind: BuildingKind; inst: Instance } | null = null;
   private debris: THREE.InstancedMesh;
   private dust: THREE.Points;
@@ -247,16 +250,18 @@ export class Scene3D {
         this.scene.remove(this.terrain.group);
         this.terrain.dispose();
       }
-      this.terrain = new Terrain(g.state.seed, this.low);
+      this.terrain = new Terrain(g.world, g.state.seed, this.low);
       this.scene.add(this.terrain.group);
     }
     for (const b of this.buildings.values()) b.halo.geometry.dispose();
     for (const n of this.nests.values()) if (n.ring) disposeMesh(n.ring);
     for (const m of this.marks.values()) disposeMesh(m.mesh);
     this.things.clear();
-    for (const m of [this.buildings, this.robots, this.aliens, this.drops, this.nests, this.crates, this.armed, this.marks]) m.clear();
+    for (const m of [this.buildings, this.robots, this.rover, this.aliens, this.drops, this.nests, this.crates, this.armed, this.marks]) m.clear();
     this.beams = [];
     this.ghost = null;
+    this.line = [];
+    this.ship = null;
     this.mood.ready = false;
   }
 
@@ -282,8 +287,8 @@ export class Scene3D {
         this.buildings.set(b.id, p);
       }
       p.seen = this.frameNo;
-      const lit = b.built && b.enabled && (spec.power === 0 || b.powered);
-      p.halo.visible = lit && b.kind !== 'solar';
+      const lit = b.built && b.enabled && (b.kind === 'outpost' ? g.supplied(b) : spec.power === 0 || b.powered);
+      p.halo.visible = lit && b.kind !== 'solar' && b.kind !== 'berm';
       p.inst.setLook(fx.flash('b' + b.id, now) > 0.4 ? 'flash' : lit || !b.built ? 'normal' : 'unlit');
       if (!b.built) {
         // A site is the building's hologram, filling up from the ground as it is assembled.
@@ -326,8 +331,14 @@ export class Scene3D {
     const z = ey / TILE;
     let m = map.get(id);
     if (!m) {
-      m = { inst: this.instance(model), x, z, yaw: id % 6, yawTo: id % 6, seen: 0 };
+      m = { inst: this.instance(model), x, z, yaw: id % 6, yawTo: id % 6, seen: 0, stride: id, gait: 0 };
       map.set(id, m);
+    } else if (m.inst.model !== model) {
+      // An upgrade changed its outline: swap the model, keep the motion.
+      this.things.remove(m.inst.root);
+      m.inst = this.instance(model);
+      this.crates.delete(id);
+      this.armed.delete(id);
     }
     const dx = x - m.x;
     const dz = z - m.z;
@@ -337,6 +348,10 @@ export class Scene3D {
     const k = d > 3 ? 1 : 1 - Math.exp(-dt * 10);
     m.x += dx * k;
     m.z += dz * k;
+    // Stride follows the distance actually covered, so feet do not slide.
+    const moved = d > 3 ? 0 : d * k;
+    m.stride += moved * 11;
+    m.gait += (Math.min(1, moved / Math.max(1e-3, dt) / 0.8) - m.gait) * (1 - Math.exp(-dt * 10));
     const turn = Math.atan2(Math.sin(m.yawTo - m.yaw), Math.cos(m.yawTo - m.yaw));
     m.yaw += turn * (1 - Math.exp(-dt * 9));
     m.inst.root.position.set(m.x, this.height(m.x, m.z), m.z);
@@ -380,17 +395,24 @@ export class Scene3D {
         const n = g.nest(r.firingNest);
         if (n) { const c = nestCenter(n); to = { x: c.x / TILE, z: c.y / TILE }; }
       }
-      const m = this.move(this.robots, r.id, robotModel(r.kind), r.x, r.y, dt, to);
-      m.inst.setLook(fx.flash('r' + r.id, now) > 0.4 ? 'flash' : r.dead ? 'unlit' : 'normal');
-      m.inst.root.rotation.z = r.dead ? 0.22 : 0;
+      const m = this.move(this.robots, r.id, robotModel(r.tools, r.armed), r.x, r.y, dt, to);
+      const working = r.active && m.gait < 0.15 && r.task !== null;
+      m.inst.pose(m.stride, m.gait, working ? now / 130 + r.id : 0);
+      m.inst.setLook(fx.flash('r' + r.id, now) > 0.4 ? 'flash' : r.dead || r.down ? 'unlit' : 'normal');
+      // Flat on its back when out of action, slumped when only the battery is empty.
+      m.inst.root.rotation.order = 'YXZ';
+      m.inst.root.rotation.x = r.down ? -Math.PI / 2 : r.dead ? 0.35 : 0;
+      if (r.down) m.inst.root.position.y += 0.12;
       const p = m.inst.root.position;
-      if (to) this.beam(beams++, p.x, p.y + 0.4, p.z, to.x, this.height(to.x, to.z) + 0.25, to.z, '#5cf4ff', 0.022);
+      if (to) this.beam(beams++, p.x, p.y + 0.75, p.z, to.x, this.height(to.x, to.z) + 0.25, to.z, '#5cf4ff', 0.022);
       // What it carries rides on top.
       let crate = this.crates.get(r.id);
       const carrying = !!g.carrying(r);
       if (carrying && !crate) {
         crate = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.16, 0.2), new THREE.MeshStandardMaterial({ color: '#f3e6cf', roughness: 0.7 }));
-        crate.position.set(0, r.kind === 'hauler' ? 0.3 : 0.42, -0.1);
+        // On the pack frame, or in its arms.
+        if (r.tools.includes('cargo')) crate.position.set(0, 0.53, -0.22);
+        else crate.position.set(0, 0.46, 0.2);
         crate.castShadow = !this.low;
         m.inst.root.add(crate);
         this.crates.set(r.id, crate);
@@ -419,6 +441,15 @@ export class Scene3D {
     }
     this.sweep(this.aliens);
 
+    if (s.rover) {
+      const v = this.move(this.rover, 0, roverModel(), s.rover.x, s.rover.y, dt, s.rover.to ? { x: s.rover.to.x / TILE, z: s.rover.to.y / TILE } : undefined);
+      // Nose up and down with the ground.
+      const ahead = this.height(v.x + Math.sin(v.yaw) * 0.4, v.z + Math.cos(v.yaw) * 0.4) - this.height(v.x - Math.sin(v.yaw) * 0.4, v.z - Math.cos(v.yaw) * 0.4);
+      v.inst.root.rotation.order = 'YXZ';
+      v.inst.root.rotation.x = -Math.atan2(ahead, 0.8);
+    }
+    this.sweep(this.rover);
+
     for (const b of s.buildings) {
       if (!b.firing || !b.powered) continue;
       const to = alienAt(b.firing);
@@ -439,6 +470,28 @@ export class Scene3D {
       i.root.rotation.y = now / 900;
     }
     for (const [id, i] of this.drops) if (!s.drops.some((d) => d.id === id)) { this.things.remove(i.root); this.drops.delete(id); }
+  }
+
+  /** The cargo ship riding its exhaust down to the chosen site. */
+  private syncShip(g: Game, dt: number, now: number): void {
+    const s = g.state;
+    if (!s.descent) {
+      if (this.ship) {
+        this.things.remove(this.ship.inst.root);
+        this.ship = null;
+      }
+      return;
+    }
+    if (!this.ship) {
+      const inst = this.instance(shipModel());
+      const flame = new THREE.Mesh(new THREE.ConeGeometry(0.34, 2.6, 20, 1, true).rotateX(Math.PI).translate(0, -1.15, 0), new THREE.MeshBasicMaterial({ color: '#ff9a3c', transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, fog: false }));
+      inst.root.add(flame);
+      this.ship = { inst, flame, up: 30 };
+    }
+    const t = s.descent / DESCENT_TICKS;
+    this.ship.up += (30 * t * t - this.ship.up) * (1 - Math.exp(-dt * 8));
+    this.ship.flame.scale.set(1, 0.8 + 0.25 * Math.sin(now / 23) + 0.15 * Math.sin(now / 11), 1);
+    this.ship.inst.root.position.set(g.cx, this.height(g.cx, g.cy) + this.ship.up, g.cy);
   }
 
   private syncNests(g: Game, now: number): void {
@@ -475,7 +528,7 @@ export class Scene3D {
     const obj = view.objective;
     const lc = l ? centre(l) : null;
     const survey = obj === 'map' || obj === 'ice' || obj === 'nest';
-    this.mark('survey', survey ? 'on' : null, () => this.markMesh(this.circle(LANDER_CX, LANDER_CY, MAP_SURVEY_RADIUS), 0.08, '#cfe8ff', 0.5, true));
+    this.mark('survey', survey ? 'on' : null, () => this.markMesh(this.circle(g.cx, g.cy, MAP_SURVEY_RADIUS), 0.08, '#cfe8ff', 0.5, true));
     const cover = obj === 'turret' && lc;
     this.mark('cover', cover ? `${lc.x},${lc.z}` : null, () => this.markMesh(this.circle(lc!.x, lc!.z, TURRET_RANGE / TILE), 0.07, '#ffc878', 0.6, true));
     const n = cover ? g.nearestKnownNest() : undefined;
@@ -491,6 +544,23 @@ export class Scene3D {
     if (iceMark) (iceMark.mesh.material as THREE.MeshBasicMaterial).opacity = 0.4 + pulse * 0.5;
     this.terrain!.uniforms.uIce.value = obj === 'water' ? pulse * 0.35 : 0;
 
+    // Supply lines: the way robots walk to each outpost, blue while it has supplies, red once cut off.
+    for (const b of g.state.buildings) {
+      if (b.kind !== 'outpost' || !l) continue;
+      const on = g.supplied(b);
+      this.mark('supply' + b.id, `${on || !b.built}`, () => {
+        const corners = g.route(l, b).map((p) => [p.x / TILE, p.y / TILE] as [number, number]);
+        const pts: [number, number][] = [];
+        for (let i = 0; i + 1 < corners.length; i++) {
+          const n = Math.max(1, Math.round(Math.hypot(corners[i + 1][0] - corners[i][0], corners[i + 1][1] - corners[i][1]) * 4));
+          for (let j = 0; j < n; j++) pts.push([corners[i][0] + ((corners[i + 1][0] - corners[i][0]) * j) / n, corners[i][1] + ((corners[i + 1][1] - corners[i][1]) * j) / n]);
+        }
+        pts.push(corners[corners.length - 1]);
+        return this.markMesh(pts, 0.1, on || !b.built ? '#7fd0ff' : '#ff6a5a', 0.7, true);
+      });
+    }
+    for (const name of [...this.marks.keys()]) if (name.startsWith('supply') && !g.building(Number(name.slice(6)))) this.mark(name, null, () => null as never);
+
     // Selection: a ring under the robot or building.
     let sx = 0;
     let sz = 0;
@@ -498,7 +568,10 @@ export class Scene3D {
     let range = '';
     if (view.selected?.k === 'r') {
       const m = this.robots.get(view.selected.id);
-      if (m) { sx = m.x; sz = m.z; sr = 0.52; }
+      if (m) { sx = m.x; sz = m.z; sr = 0.46; }
+    } else if (view.selected?.k === 'v') {
+      const m = this.rover.get(0);
+      if (m) { sx = m.x; sz = m.z; sr = 0.75; }
     } else if (view.selected) {
       const b = g.building(view.selected.id);
       if (b) {
@@ -510,23 +583,37 @@ export class Scene3D {
     this.mark('sel', sr ? `${sx.toFixed(2)},${sz.toFixed(2)},${sr}` : null, () => this.markMesh(this.circle(sx, sz, sr), 0.07, '#ffffff', 1, false));
 
     // Placement: the building's ghost, the tile grid, and the turret's range.
-    const placing = view.placing && view.hover ? view.placing : null;
+    // (The landing site works the same way, with the ship as the building.)
+    const to = g.state.rover?.to;
+    this.mark('roverTo', to ? `${to.x},${to.y}` : null, () => this.markMesh(this.circle(to!.x / TILE, to!.y / TILE, 0.45), 0.09, '#7fe6ff', 0.9, true));
+    const siting = !!view.siting && g.inPrologue();
+    const placing = !view.hover ? null : siting ? 'lander' : view.placing;
     if (this.ghost && this.ghost.kind !== placing) { this.things.remove(this.ghost.inst.root); this.ghost = null; }
     if (placing) {
       const { tx, ty } = view.hover!;
-      const x = tx + 0.5;
-      const z = ty + 0.5;
+      const x = siting ? tx + 1 : tx + 0.5;
+      const z = siting ? ty + 1 : ty + 0.5;
       if (!this.ghost) this.ghost = { kind: placing, inst: this.instance(buildingModel(placing)) };
-      const ok = g.canPlace(placing, tx, ty) === null;
+      const ok = siting ? g.siteReport(tx, ty).why === null : g.canPlace(placing, tx, ty) === null;
       this.ghost.inst.setLook(ok ? 'ok' : 'no');
       this.ghost.inst.root.position.set(x, this.height(x, z) + 0.08, z);
-      this.mark('tile', `${tx},${ty},${ok}`, () => this.decal(x, z, 1, (ok ? MATERIALS.ok : MATERIALS.no).clone()));
+      this.mark('tile', `${tx},${ty},${ok}`, () => this.decal(x, z, siting ? 4 : 1, (ok ? MATERIALS.ok : MATERIALS.no).clone()));
       if (placing === 'turret') range = `${x},${z}`;
       this.terrain!.uniforms.uGrid.value.set(x, z, 1);
     } else {
       this.mark('tile', null, () => null as never);
       this.terrain!.uniforms.uGrid.value.z = 0;
     }
+    // A berm line being dragged: one ghost per segment.
+    const tiles = view.lineFrom && view.hover && view.placing === 'berm' ? lineTiles(view.lineFrom, view.hover) : [];
+    while (this.line.length < tiles.length) this.line.push(this.instance(buildingModel('berm')));
+    this.line.forEach((inst, i) => {
+      const t = tiles[i];
+      inst.root.visible = !!t;
+      if (!t) return;
+      inst.setLook(g.canPlace('berm', t.tx, t.ty) === null ? 'ok' : 'no');
+      inst.root.position.set(t.tx + 0.5, this.height(t.tx + 0.5, t.ty + 0.5) + 0.06, t.ty + 0.5);
+    });
     this.mark('range', range || null, () => {
       const [x, z] = range.split(',').map(Number);
       return this.markMesh(this.circle(x, z, TURRET_RANGE / TILE), 0.08, '#ff8ae0', 0.85, true);
@@ -619,8 +706,10 @@ export class Scene3D {
     this.tune(ms);
     this.aim(view);
     this.terrain!.updateMask(g);
+    this.terrain!.updateSites(g, !!view.siting);
     this.syncBuildings(g, fx, now, dt);
     this.syncUnits(g, fx, now, dt);
+    this.syncShip(g, dt, now);
     this.syncNests(g, now);
     this.syncGuides(g, view, now);
     this.syncDebris(fx);
@@ -660,7 +749,7 @@ function disposeMesh(m: THREE.Mesh): void {
 }
 
 /** Small pictures of the buildings and robots for the HUD, as data URLs. One short-lived renderer draws them all. */
-export function thumbnails(): { buildings: Partial<Record<BuildingKind, string>>; robots: Partial<Record<RobotKind, string>> } {
+export function thumbnails(): { buildings: Partial<Record<BuildingKind, string>>; robots: Partial<Record<Tool | 'bare' | 'rover', string>> } {
   const size = 112;
   const r = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
   r.setSize(size, size, false);
@@ -683,7 +772,9 @@ export function thumbnails(): { buildings: Partial<Record<BuildingKind, string>>
   };
   const out: ReturnType<typeof thumbnails> = { buildings: {}, robots: {} };
   for (const k of BUILDABLE) { const m = buildingModel(k); out.buildings[k] = shot(m, 0.62, m.top * 0.36); }
-  for (const k of ['builder', 'miner', 'hauler'] as const) out.robots[k] = shot(robotModel(k), 0.37, 0.2);
+  out.robots.bare = shot(robotModel([]), 0.5, 0.45);
+  for (const t of TOOL_IDS) out.robots[t] = shot(robotModel([t]), 0.5, 0.45);
+  out.robots.rover = shot(roverModel(), 0.6, 0.38);
   r.dispose();
   r.forceContextLoss();
   return out;

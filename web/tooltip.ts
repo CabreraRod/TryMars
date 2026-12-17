@@ -1,7 +1,8 @@
 // Hover tooltip for the map: what is under the cursor, in words.
 
-import { ALIEN_KIND_SPECS, BUILDINGS, DEPOT_CAPACITY_KG, MAP_H, MAP_W, NEST_HP, ROBOT_HP, ROBOT_NAMES, TILE } from '../engine/constants.ts';
+import { ALIEN_KIND_SPECS, BUILDINGS, DEPOT_CAPACITY_KG, MAP_H, MAP_W, NEST_HP, ROBOT_HP, TILE, TOOLS } from '../engine/constants.ts';
 import { levelOf, threatName, type Game } from '../engine/game.ts';
+import { MOUNTAIN } from '../engine/world.ts';
 import { esc, taskText } from './format.ts';
 import { PX, sectorName } from './view.ts';
 
@@ -25,6 +26,9 @@ export function tooltipHtml(g: Game, mx: number, my: number): string {
     return best;
   };
 
+  const rover = g.state.rover;
+  if (rover && (rover.x - x) ** 2 + (rover.y - y) ** 2 < PICK_R * PICK_R) return `<b>Rover</b><div>${rover.to ? 'Driving' : 'Parked'}</div><div class="tt-muted">${g.inPrologue() ? 'Click the ground to send it there.' : 'Select it, then click the ground to send it there.'}</div>`;
+  if (!g.isExplored(tx, ty) && g.inPrologue()) return `<b>Sector ${sectorName(tx, ty)}</b><div>Not surveyed</div><div class="tt-muted">Click to send the rover here.</div>`;
   if (!g.isExplored(tx, ty)) return `<b>Sector ${sectorName(tx, ty)}</b><div>Unexplored ground</div><div class="tt-muted">Robots scout it when they have nothing else to do (job priority "Scout"). Nothing can be built here yet.</div>`;
   const nest = g.state.nests.find((n) => n.discovered && n.tx === tx && n.ty === ty);
   if (nest && nest.hp <= 0) return '<b>Ruined burrow</b><div class="tt-muted">Destroyed by the colony. Nothing comes out of it any more.</div>';
@@ -35,7 +39,7 @@ export function tooltipHtml(g: Game, mx: number, my: number): string {
   }
   const r = near(g.state.robots);
   if (r) {
-    return `<b>${ROBOT_NAMES[r.kind]} #${r.id}</b>${r.armed ? ' · armed' : ''}
+    return `<b>Robot #${r.id}</b>${r.armed ? ' · armed' : ''}<div>${r.tools.length ? r.tools.map((t) => TOOLS[t].name).join(' + ') : 'No upgrades'}</div>
       <div>Battery ${g.batteryPct(r)}% · HP ${r.hp}/${ROBOT_HP}</div>
       <div class="tt-muted">${esc(taskText(g, r))}</div>`;
   }
@@ -55,7 +59,7 @@ export function tooltipHtml(g: Game, mx: number, my: number): string {
     const sp = BUILDINGS[b.kind];
     let html = `<b>${esc(sp.name)}</b>`;
     if (!b.built) {
-      html += `<div>Site · parts ${b.partsDelivered}/${sp.parts} · assembly ${Math.floor((b.progress * 100) / sp.buildTicks)}%</div>`;
+      html += sp.parts === 0 ? `<div>Planned · ${Math.floor((b.progress * 100) / sp.buildTicks)}% raised</div>` : `<div>Site · parts ${b.partsDelivered}/${sp.parts} · assembly ${Math.floor((b.progress * 100) / sp.buildTicks)}%</div>`;
     } else if (sp.power > 0) {
       const st = !b.enabled
         ? '⏻ Switched off'
@@ -82,6 +86,16 @@ export function tooltipHtml(g: Game, mx: number, my: number): string {
     if (ice) html += `<div class="tt-muted">On an ice deposit</div>`;
     return html;
   }
+  if (g.world.minerals[ty * MAP_W + tx]) return `<b>Mineral vein</b><div class="tt-muted">Robots dig far more here than on plain ground, as long as it is within 9 tiles of where the minerals go.</div>`;
+  if (g.world.ground[ty * MAP_W + tx] === MOUNTAIN) return `<b>Mountain</b><div class="tt-muted">Too steep to build on or drive over. Minerals surface along its foot.</div>`;
   if (ice) return `<b>Ice deposit</b><div class="tt-muted">A miner can dig ice here for a water plant.</div>`;
   return '';
+}
+
+/** What the survey says about landing with the ship's top-left tile at (tx, ty). */
+export function siteHtml(g: Game, tx: number, ty: number): string {
+  const r = g.siteReport(tx, ty);
+  const d = (v: number | null) => (v === null ? 'not found yet' : `${v} tiles`);
+  return `<b>${r.why ? 'Cannot land here' : 'Good landing site'}</b>${r.why ? `<div class="tt-bad">${esc(r.why)}</div>` : ''}
+    <div class="kv"><span>Mountain</span><span>${d(r.mountain)}</span><span>Water ice</span><span>${d(r.ice)}</span><span>Minerals</span><span>${d(r.minerals)}</span><span>Burrow</span><span>${d(r.nest)}</span></div>`;
 }
