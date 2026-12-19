@@ -169,3 +169,7 @@ Saves store the seed and the order log and replay them on load. GAME_VERSION 0.4
 changed the rules (colonists use life support from the landing on, the match continues after
 the crew assault), so saves written by 0.3.x builds no longer load; the game says so instead
 of loading a different colony. (0.3.0 did the same for 0.2.x saves.)
+
+## License
+
+MIT: see [LICENSE](LICENSE).
