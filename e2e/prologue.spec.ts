@@ -116,3 +116,25 @@ test('the arrow keys drive the rover from behind, and a site is judged on arriva
   await expect(page.locator('#topinfo')).toContainText('descending');
   expect((await view(page)).chase).toBe(false);
 });
+
+test('the missing robot: alert, evidence panel, and the rover finds it', async ({ page }) => {
+  const errors = collectErrors(page);
+  await page.goto('/?seed=3&rover=0&quality=low');
+  await page.waitForFunction(() => typeof window.game === 'function');
+  await pause(page);
+  await expect(page.locator('#topinfo')).toContainText('Unexplained activity');
+  await expect(page.locator('#journal')).toBeHidden();
+  // The scripted colony plays until one of its robots does not come back.
+  await page.evaluate(async () => {
+    const g = window.game();
+    const path = '/cli/strategies.ts';
+    const play = (await import(/* @vite-ignore */ path)).careful(g);
+    while (g.state.tick < 7000 && !g.state.missing) { for (const o of play(g)) g.order(o); g.step(); }
+  });
+  await expect(page.locator('#journal')).toContainText('is missing');
+  await expect(page.locator('#alerts')).toContainText('is not answering');
+  await expect(page.locator('#goal')).toContainText(/Find robot #\d+/);
+  await page.evaluate(() => { const g = window.game(); for (let i = 0; i < 4000 && g.state.missing; i++) g.step(); });
+  await expect(page.locator('#journal')).toContainText('opened');
+  expect(errors).toEqual([]);
+});

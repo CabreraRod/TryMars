@@ -10,7 +10,7 @@ import { BUILDABLE, BUILDINGS, DESCENT_TICKS, LAB_TICKS, MAP_H, MAP_SURVEY_RADIU
 import { buildingCenter, inDustStorm, levelOf, nestCenter, sunFactor, timeOfDay, type Building, type Game, type Nest } from '../../engine/game.ts';
 import type { Fx } from '../fx.ts';
 import { LEVEL_COLORS, MAP_PX, PX, chasing, lineTiles, nearestIceDeposit, type View } from '../view.ts';
-import { Instance, MATERIALS, buildingModel, creatureModel, nestModel, robotModel, roverModel, ruinModel, shipModel, specimenModel, tunnelModel, type Model } from './models.ts';
+import { Instance, MATERIALS, anomalyModel, buildingModel, dragModel, tubeModel, wrapModel, creatureModel, nestModel, robotModel, roverModel, ruinModel, shipModel, specimenModel, tunnelModel, type Model } from './models.ts';
 import { Landing } from './landing.ts';
 import { Terrain } from './terrain.ts';
 
@@ -60,6 +60,12 @@ export class Scene3D {
   private nests = new Map<number, { inst: Instance; ruin: boolean; ring: THREE.Mesh | null; level: number }>();
   private mouths = new Map<number, { inst: Instance; open: boolean }>();
   private crates = new Map<number, THREE.Mesh>();
+  private anomalies = new Map<number, { inst: Instance; halo: THREE.Mesh }>();
+  private wraps = new Map<number, Instance>();
+  /** Drag marks of the missing robot, by place on its trail; tubes between neighbouring buildings, by their ids. */
+  private drags = new Map<string, Instance>();
+  private tubes = new Map<string, Instance>();
+  private lifeMat: THREE.MeshBasicMaterial;
   private armed = new Map<number, THREE.Mesh>();
   private armedGeo = new THREE.RingGeometry(0.38, 0.43, 32).rotateX(-Math.PI / 2).translate(0, 0.08, 0);
   private armedMat = new THREE.MeshBasicMaterial({ color: '#ff5a5a', toneMapped: false });
@@ -144,6 +150,8 @@ export class Scene3D {
     beam.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: fade.count }, (_, i) => Array(3).fill(fade.getY(i) > 8 ? 0 : 1)).flat(), 3));
     this.siteGeo = beam;
     this.haloMat = new THREE.MeshBasicMaterial({ map: soft, color: '#ffb566', transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
+
+    this.lifeMat = new THREE.MeshBasicMaterial({ map: soft, color: '#1fd8c4', transparent: true, opacity: 0.4, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
 
     this.debris = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: '#4a403b', roughness: 1 }), MAX_DEBRIS);
     this.debris.count = 0;
@@ -327,7 +335,9 @@ export class Scene3D {
     for (const n of this.nests.values()) if (n.ring) disposeMesh(n.ring);
     for (const m of this.marks.values()) disposeMesh(m.mesh);
     this.things.clear();
-    for (const m of [this.buildings, this.robots, this.rover, this.aliens, this.drops, this.nests, this.mouths, this.crates, this.armed, this.marks]) m.clear();
+    for (const m of [this.buildings, this.robots, this.rover, this.aliens, this.drops, this.nests, this.mouths, this.crates, this.armed, this.marks, this.wraps, this.drags, this.tubes]) m.clear();
+    for (const a of this.anomalies.values()) a.halo.geometry.dispose();
+    this.anomalies.clear();
     this.beams = [];
     this.ghost = null;
     this.line = [];
@@ -359,7 +369,7 @@ export class Scene3D {
         this.buildings.set(b.id, p);
       }
       p.seen = this.frameNo;
-      const lit = b.built && b.enabled && (b.kind === 'outpost' ? g.supplied(b) : spec.power === 0 || b.powered);
+      const lit = b.built && b.enabled && !b.jam && (b.kind === 'outpost' ? g.supplied(b) : spec.power === 0 || b.powered);
       p.halo.visible = lit && b.kind !== 'solar' && b.kind !== 'berm';
       p.inst.setLook(fx.flash('b' + b.id, now) > 0.4 ? 'flash' : lit || !b.built ? 'normal' : 'unlit');
       if (!b.built) {
@@ -476,7 +486,7 @@ export class Scene3D {
       m.inst.root.rotation.x = r.down ? -Math.PI / 2 : r.dead ? 0.35 : 0;
       if (r.down) m.inst.root.position.y += 0.12;
       const p = m.inst.root.position;
-      if (to) this.beam(beams++, p.x, p.y + 0.75, p.z, to.x, this.height(to.x, to.z) + 0.25, to.z, '#5cf4ff', 0.022);
+      if (to) this.beam(beams++, p.x, p.y + 0.75, p.z, to.x, this.height(to.x, to.z) + 0.25, to.z, '#ffb84a', 0.022);
       // What it carries rides on top.
       let crate = this.crates.get(r.id);
       const carrying = !!g.carrying(r);
@@ -528,7 +538,7 @@ export class Scene3D {
       const p = this.buildings.get(b.id);
       if (!to || !p) continue;
       const c = centre(b);
-      this.beam(beams++, c.x, p.y + 0.5, c.z, to.x, this.height(to.x, to.z) + 0.2, to.z, '#ff5ad6', 0.035);
+      this.beam(beams++, c.x, p.y + 0.63, c.z, to.x, this.height(to.x, to.z) + 0.2, to.z, '#ff9a3c', 0.035);
     }
     for (let i = beams; i < this.beams.length; i++) this.beams[i].visible = false;
 
@@ -619,7 +629,7 @@ export class Scene3D {
         e = undefined;
       }
       if (!e) e = this.addNest(n, ruin, level);
-      if (!ruin) e.inst.root.scale.setScalar(1 + Math.sin(now / 700 + n.id) * 0.015);
+      if (!ruin) e.inst.root.scale.setScalar(1.25 + Math.sin(now / 700 + n.id) * 0.015);
     }
   }
   /** Tunnel mouths on known ground: heaving earth while they are dug, then the open shaft. */
@@ -644,6 +654,69 @@ export class Scene3D {
     for (const [id, e] of this.mouths) if (!g.state.mouths.some((m) => m.id === id)) { this.things.remove(e.inst.root); this.mouths.delete(id); }
   }
 
+  /** What the mystery leaves on the ground: anomalies, the web over a taken robot, and the marks where it was dragged. */
+  private syncEvidence(g: Game, now: number): void {
+    const s = g.state;
+    const pulse = 0.5 + 0.5 * Math.sin(now / 900);
+    this.lifeMat.opacity = 0.22 + pulse * 0.2 + this.mood.dark * 0.25;
+    for (const a of s.anomalies) {
+      if (!a.seen) continue;
+      let e = this.anomalies.get(a.id);
+      const x = a.tx + 0.5;
+      const z = a.ty + 0.5;
+      if (!e) {
+        e = { inst: this.instance(anomalyModel(a.kind)), halo: this.decal(x, z, 3.4, this.lifeMat) };
+        e.inst.root.position.set(x, this.height(x, z), z);
+        e.inst.root.scale.setScalar(1.35);
+        e.inst.root.rotation.y = a.id;
+        this.things.add(e.halo);
+        this.anomalies.set(a.id, e);
+      }
+    }
+    for (const r of s.robots) {
+      let w = this.wraps.get(r.id);
+      if (r.held && !w) this.wraps.set(r.id, (w = this.instance(wrapModel())));
+      if (w && !r.held) { this.things.remove(w.root); this.wraps.delete(r.id); w = undefined; }
+      const m = this.robots.get(r.id);
+      if (w && m) { w.root.position.set(m.x, this.height(m.x, m.z), m.z); w.root.rotation.y = m.yaw; }
+    }
+    const m = s.missing;
+    if (!m) { for (const d of this.drags.values()) this.things.remove(d.root); this.drags.clear(); return; }
+    for (let i = 0; i + 1 < m.trail.length; i++) {
+      const p = m.trail[i];
+      const q = m.trail[i + 1];
+      if (this.drags.has(String(i)) || !g.isExplored(Math.floor(p.x / TILE), Math.floor(p.y / TILE))) continue;
+      const d = this.instance(dragModel());
+      const x = p.x / TILE;
+      const z = p.y / TILE;
+      d.root.position.set(x, this.height(x, z) + 0.02, z);
+      d.root.rotation.y = Math.atan2(q.x - p.x, q.y - p.y);
+      this.drags.set(String(i), d);
+    }
+  }
+
+  /** Pressure tubes and conduits between buildings that stand side by side. */
+  private syncTubes(g: Game): void {
+    const live = new Set<string>();
+    for (const b of g.state.buildings) {
+      if (!b.built || b.kind === 'berm' || b.kind === 'lander' || b.kind === 'outpost') continue;
+      for (const [dx, dy] of [[1, 0], [0, 1]]) {
+        const o = g.occupied(b.tx + dx, b.ty + dy);
+        if (!o || !o.built || o.kind === 'berm' || o.kind === 'lander' || o.kind === 'outpost' || (b.kind === 'solar' && o.kind === 'solar')) continue;
+        const key = `${b.id}-${o.id}`;
+        live.add(key);
+        if (this.tubes.has(key)) continue;
+        const t = this.instance(tubeModel());
+        const x = b.tx + 0.5 + dx * 0.5;
+        const z = b.ty + 0.5 + dy * 0.5;
+        t.root.position.set(x, Math.max(this.height(x, z), ((this.buildings.get(b.id)?.y ?? 0) + (this.buildings.get(o.id)?.y ?? 0)) / 2), z);
+        t.root.rotation.y = dy ? Math.PI / 2 : 0;
+        this.tubes.set(key, t);
+      }
+    }
+    for (const [k, t] of this.tubes) if (!live.has(k)) { this.things.remove(t.root); this.tubes.delete(k); }
+  }
+
   private addNest(n: Nest, ruin: boolean, level: number) {
     const x = n.tx + 0.5;
     const z = n.ty + 0.5;
@@ -652,6 +725,7 @@ export class Scene3D {
     // Territory: a dashed ring in the threat level's colour.
     const ring = ruin ? null : this.markMesh(this.circle(x, z, NEST_TERRITORY + 0.5), 0.09, LEVEL_COLORS[level - 1], 0.75, true);
     if (ring) this.things.add(ring);
+    if (!ruin) this.things.add(this.decal(x, z, 6.5, this.lifeMat));
     const e = { inst, ruin, ring, level };
     this.nests.set(n.id, e);
     return e;
@@ -787,12 +861,12 @@ export class Scene3D {
       cam.updateProjectionMatrix();
     }
     const c = (x: string, y: string, t: number) => new THREE.Color(x).lerp(new THREE.Color(y), t);
-    this.sun.color.copy(c('#ffe6cc', '#8fa9ff', m.dark)).lerp(new THREE.Color('#ff9a50'), m.storm * 0.6);
+    this.sun.color.copy(c('#ffd8ae', '#8fa9ff', m.dark)).lerp(new THREE.Color('#ff9a50'), m.storm * 0.6);
     this.sun.intensity = (4.2 + (1.15 - 4.2) * m.dark) * (1 - m.storm * 0.6);
-    this.sky.color.copy(c('#f2d3c0', '#5f7fd8', m.dark)).lerp(new THREE.Color('#e08a4a'), m.storm * 0.7);
+    this.sky.color.copy(c('#f0c3a2', '#5f7fd8', m.dark)).lerp(new THREE.Color('#e08a4a'), m.storm * 0.7);
     this.sky.groundColor.copy(c('#7a3a22', '#1c1a38', m.dark));
     this.sky.intensity = 1.15 - m.dark * 0.15 + m.storm * 0.5;
-    this.fog.color.copy(c('#a85f3d', '#141a38', m.dark)).lerp(c('#b8652f', '#3a2530', m.dark), m.storm);
+    this.fog.color.copy(c('#b4653c', '#141a38', m.dark)).lerp(c('#b8652f', '#3a2530', m.dark), m.storm);
     if (this.mode === 'map') {
       this.fog.near = this.dist * (1.25 - m.storm * 0.75);
       this.fog.far = this.dist + (95 - m.storm * 62);
@@ -870,6 +944,8 @@ export class Scene3D {
     this.syncShip(g, dt, now);
     this.syncNests(g, now);
     this.syncMouths(g, now);
+    this.syncEvidence(g, now);
+    this.syncTubes(g);
     this.syncGuides(g, view, now);
     this.syncDebris(fx);
     this.light(g.state.tick, view, dt, now);

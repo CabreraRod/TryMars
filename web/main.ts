@@ -48,6 +48,7 @@ import { AlertsPanel } from './alertsPanel.ts';
 import { MOUNTAIN } from '../engine/world.ts';
 import { MATERIAL_NAMES, esc, taskText, unit } from './format.ts';
 import { Fx } from './fx.ts';
+import { journal } from './journal.ts';
 import { Minimap } from './minimap.ts';
 import '@fontsource/barlow-condensed/500.css';
 import '@fontsource/barlow-condensed/600.css';
@@ -447,8 +448,9 @@ function renderTop() {
   // Threat meter: level number and name in words, plus a bar of the angriest burrow's hostility.
   const lvl = game.threatLevel();
   const host = game.maxHostility();
-  const threat = `<span class="stat threat" title="Hostility of the angriest burrow: ${host}/${HOSTILITY_MAX}. Building or digging near a burrow, and killing its creatures, raise it; leaving it alone lets it fall.">` +
-    `Threat <b>${lvl}</b> · <b>${threatName(lvl)}</b>` +
+  // Until the crew lands nobody knows it is a threat: only that something reacts.
+  const threat = `<span class="stat threat" title="${s.crewLanded ? `Hostility of the angriest burrow: ${host}/${HOSTILITY_MAX}. Building or digging near a burrow, and killing its creatures, raise it; leaving it alone lets it fall.` : 'Readings nobody can explain yet. They grow when the colony builds or digs close to their source, and fade when it keeps away.'}">` +
+    (s.crewLanded ? `Threat <b>${lvl}</b> · <b>${threatName(lvl)}</b>` : `Unexplained activity <b>${['none', 'some', 'growing', 'strong'][lvl - 1]}</b>`) +
     `<span class="tbar" aria-hidden="true"><span style="width:${Math.round((host * 100) / HOSTILITY_MAX)}%;background:${LEVEL_COLORS[lvl - 1]}"></span></span></span>`;
   setHtml($('topinfo'), `<h1 id="act" data-act-number="${s.act}">${s.act ? `Act ${s.act}` : 'Landing'}</h1>
     <span class="stat sol">Sol <b>${sol < 0 ? `−${-sol}` : sol}</b> <span class="solbar" aria-hidden="true"><span style="width:${Math.round(timeOfDay(s.tick) / 10)}%"></span></span> <b>${clock(s.tick)}</b></span>${badge}${crew}${colonists}${threat}
@@ -699,13 +701,19 @@ function renderRobots() {
     const sel = view.selected?.k === 'r' && view.selected.id === r.id;
     const pct = game.batteryPct(r);
     const level = r.dead || r.down || pct < 25 ? 'low' : pct < 50 ? 'mid' : '';
-    const badge = r.down ? '✖' : r.dead ? '!' : r.charging ? '⚡' : r.armed ? '⚔' : '';
+    const badge = r.held ? '∿' : r.down ? '✖' : r.dead ? '!' : r.charging ? '⚡' : r.armed ? '⚔' : '';
     const name = `Robot #${r.id}${r.tools.length ? ` (${r.tools.map((t) => TOOLS[t].name.toLowerCase()).join(', ')})` : ''}`;
     const label = `${name}${r.armed ? ', armed' : ''}: ${taskText(game, r)}. Battery ${pct}%`;
     return `<button class="hex ${sel ? 'sel' : ''}" data-act="selrobot" data-id="${r.id}" aria-pressed="${sel}" aria-label="${esc(label)}" title="${esc(label)}">` +
       `<img src="${thumbs.robots[r.tools[0] ?? 'bare']}" alt="" draggable="false" />` +
       `<span class="hex-val ${level}">${pct}%</span></button>${badge ? `<span class="hex-badge" aria-hidden="true">${badge}</span>` : ''}`;
   })).map((x) => `<span class="hexcell">${x}</span>`).join(''));
+}
+
+function renderJournal() {
+  const clues = journal(game);
+  $('journal').hidden = !clues.length;
+  setHtml($('journal'), `<h3>What we know</h3>${clues.map((c) => `<div class="clue${c.open ? ' open' : ''}"><b>${esc(c.title)}</b><p>${esc(c.text)}</p></div>`).join('')}`);
 }
 
 function renderLog() {
@@ -734,6 +742,7 @@ function renderPanels() {
   renderSelection();
   renderColony();
   renderRobots();
+  renderJournal();
   renderLog();
   renderOverlay();
   updateTooltip();

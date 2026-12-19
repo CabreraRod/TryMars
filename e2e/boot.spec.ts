@@ -7,7 +7,7 @@ test('boots with no console errors and shows the HUD', async ({ page }) => {
 
   const top = page.locator('#topinfo');
   await expect(top).toContainText('Sol');
-  await expect(top).toContainText('Threat');
+  await expect(top).toContainText('Unexplained activity');
   await expect(top).toContainText('Seed 1');
 
   const ops = page.locator('#objectives');

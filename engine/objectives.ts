@@ -61,7 +61,7 @@ export interface Objective {
 
 /** Order in which missions are suggested (the guidance the panel highlights). */
 const SUGGEST = [
-  'inspect', 'rover', 'site', 'touchdown', 'power', 'minerals', 'tool', 'battery', 'pad', 'ore', 'ice', 'water', 'oxygen', 'smelter', 'parts', 'nest', 'turret', 'habitat', 'berm',
+  'inspect', 'rover', 'site', 'touchdown', 'power', 'minerals', 'tool', 'battery', 'pad', 'ore', 'ice', 'water', 'oxygen', 'smelter', 'parts', 'missing', 'anomaly', 'nest', 'turret', 'habitat', 'berm',
   'reserve', 'stock', 'map', 'observer', 'repair', 'specimen', 'research', 'landing', 'crew',
   'greenhouse', 'co2', 'sabatier', 'depot', 'habitat2', 'food', 'armory', 'tunnel', 'outpost', 'propellant', 'ship2', 'assault2',
 ];
@@ -126,6 +126,7 @@ export function operations(g: Game): Operation[] {
   const hab1 = g.habitat();
   const food = hab1 ? g.stock(hab1, 'food') : 0;
   const ship = g.ship2Status();
+  const held = s.robots.find((r) => r.held);
   const need2 = s.ship2Landed ? s.crew.colonists : ship.need;
 
   const raw: { id: string; title: string; lockedHint: string; unlocked: boolean; missions: RawMission[] }[] = [
@@ -306,20 +307,35 @@ export function operations(g: Game): Operation[] {
     },
     {
       id: '07',
-      title: 'Discovery',
+      title: 'Evidence',
       lockedHint: 'Explore further (Operation 01).',
-      unlocked: s.objectivesDone.includes('ice') || s.objectivesDone.includes('map') || s.nests.some((n) => n.discovered) || s.stats.observersSeen > 0,
+      unlocked: s.objectivesDone.includes('ice') || s.objectivesDone.includes('map') || s.nests.some((n) => n.discovered) || s.stats.observersSeen > 0 || s.stats.robotsTaken > 0 || s.anomalies.some((a) => a.seen),
       missions: [
         {
+          id: 'anomaly',
+          text: `Study the anomalies (${s.stats.anomaliesStudied}/${s.anomalies.length})`,
+          hint: 'Things in the ground that should not be there. Drive the rover up to one and wait a moment, or let an idle robot do it (job priority "Scout"). Each one is worth research points.',
+          done: s.anomalies.length > 0 && s.anomalies.every((a) => a.done),
+        },
+        // Only once it has happened: the panel must not give it away.
+        ...(s.stats.robotsTaken > 0 ? [{
+          id: 'missing',
+          text: held ? `Bring robot #${held.id} home` : s.missing ? `Find robot #${s.missing.robot.id}` : 'Bring the missing robot home',
+          hint: held
+            ? 'Another robot will cut it free and carry it to the lander, where it takes 2 parts to mend. It must get there before its time runs out.'
+            : 'It left marks on the ground where it was last seen. Follow them with the rover. The other robots start searching on their own after a while.',
+          done: s.stats.robotsFreed > 0,
+        }] : []),
+        {
           id: 'nest',
-          text: 'Detect alien activity: find a burrow',
-          hint: 'Something lives out there. Scouts find burrows; their territory (a dashed ring) is theirs, and building or digging there angers them.',
+          text: 'Find the source of the strange readings',
+          hint: 'They grow stronger in one direction. Scouts or the rover will find the source. Building or digging close to it makes them worse: keep your distance until you know what it is.',
           done: s.nests.some((n) => n.discovered),
         },
         {
           id: 'observer',
-          text: 'Observe the watchers',
-          hint: 'While the burrows are calm they send a watcher to the edge of their ground. Keep that ground explored and you will see one. It does no harm. Once the aliens turn to war (threat 3) they stop watching.',
+          text: 'Catch sight of whatever is watching',
+          hint: 'Something moves at the edge of the explored ground, looks at the colony and goes away. Keep that ground explored and you will see it. It does no harm.',
           // Watchers only come at threat 1-2 before the crew lands; once that window has closed the mission
           // can no longer be done, so it stops blocking Operation 07.
           done: s.stats.observersSeen > 0 || s.threat >= 3 || s.crewLanded,
@@ -329,15 +345,15 @@ export function operations(g: Game): Operation[] {
     {
       id: '08',
       title: 'Defence & survival',
-      lockedHint: 'Find a burrow, or wait until the aliens grow hostile.',
-      unlocked: s.nests.some((n) => n.discovered) || s.threat >= 2,
+      lockedHint: 'Find out what is out there first (Operation 07).',
+      unlocked: s.nests.some((n) => n.discovered) || s.stats.robotsTaken > 0 || s.crewLanded,
       missions: [
         {
           id: 'turret',
           text: known ? `Build a laser turret facing the ${nestDir} burrow` : 'Build a laser turret facing the nearest burrow (find one first)',
           hint: known
-            ? `Raids come from the burrows. Put a turret (key 8) between the lander and the ${nestDir} burrow, within ${TURRET_COLONY_TILES} tiles of the lander. Its range is ${TURRET_RANGE / TILE} tiles.`
-            : 'Raids come from the burrows, so you need to know where they are. Scout until one is found.',
+            ? `${s.crewLanded ? 'They come from the burrows.' : 'Nothing has attacked us. But four people are about to land, and something out there takes our machines.'} Put a turret (key 8) between the lander and the ${nestDir} burrow, within ${TURRET_COLONY_TILES} tiles of the lander. Its range is ${TURRET_RANGE / TILE} tiles.`
+            : 'You need to know where they would come from. Scout until a burrow is found.',
           done: turretFacesNest(g),
         },
         {
@@ -351,7 +367,7 @@ export function operations(g: Game): Operation[] {
           text: 'Repair a damaged building',
           hint: damaged
             ? 'Robots repair damaged buildings with one part per 40 HP (job "Repair"). Keep parts at the lander.'
-            : 'Nothing is damaged yet. When a raid hits, robots repair with parts from the lander.',
+            : 'Nothing is damaged yet. When something is, robots repair it with parts from the lander.',
           done: s.stats.repairs > 0,
         },
         {

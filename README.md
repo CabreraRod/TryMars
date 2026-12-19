@@ -1,4 +1,12 @@
-# Mars Colony — Acts 1 and 2 (playable slice)
+# Marte: The First Colony
+
+> You came to Mars to build a new home for humanity. You built a whole civilisation before finding
+> out that you were building on somebody else's home.
+
+A strategy game of construction, automation, exploration and combat, with a mystery under it. The
+story has five acts; what is playable today is acts I to III and part of IV, in two phases the code
+calls Act 1 and Act 2. The direction, the story and what is planned (human factions, aliens that adapt
+to how you play, what lies under Mars, four endings) are in the design document.
 
 A deterministic colony and defence strategy game on a realistic Mars. It opens with a rover
 alone on the map: you drive it through the unknown to find the mountain, then flat ground near
@@ -9,17 +17,25 @@ not end the match: Act 2, "Arrival and growth", has the colony feed its colonist
 propellant and get ready for a second ship on sol 20. The core is exploration, building,
 automation and resource management, played out as numbered Operations (01 Reconnaissance,
 02 Energy & stone, 03 Resource extraction, 05 Habitats & life support, 07
-Discovery, 08 Defence & survival, 06 Colonization, and in Act 2 04 Fuel production).
+Evidence, 08 Defence & survival, 06 Colonization, and in Act 2 04 Fuel production).
 
-Mars is not empty. Two or three alien burrows lie 13–20 tiles from the lander, one of them
-near the closest ice. The aliens are not evil: they defend their home. Each burrow has a
-territory (a dashed ring once you find it) and a hostility that rises when the colony builds
-or digs near it, or kills its creatures, and slowly by itself; it falls again if you pull
-back. The angriest burrow sets the colony's threat level: 1 Observation (watchers only),
-2 Hostility (small raids on whatever is near their ground), 3 Territorial war (raids on
-factories and power), 4 Planetary resistance (large raids on power and the habitat). Raids
-leave from the burrow after a "Movement detected" warning, so you know where they come
-from. The crew's landing rouses every burrow to level 3 or more and brings an assault.
+Mars is not empty, but nobody knows that yet. **Before the crew lands nothing attacks you.** What
+there is instead is evidence, gathered in the "What we know" panel:
+
+- Three anomalies lie on every map: a radio pulse under the ground, a ring of stones, and filaments
+  that glow. Drive the rover up to one, or let an idle robot study it, for 15 research points.
+- The more you build and dig near a burrow, the more it is disturbed ("Unexplained activity" in the
+  bottom bar), and then a factory stops on its own for a while. Keep away and it calms down.
+- Around sol 3 to 5 a robot working far from the lander stops answering. It leaves marks on the
+  ground. Follow them with the rover, or wait: after 0.6 sol the other robots go looking too. Once
+  found, another robot cuts it free and carries it home (2 parts to mend it, 25 research points).
+
+Two or three alien burrows lie 13–20 tiles from the lander, one of them near the closest ice. The
+aliens are not evil: they defend their home. The crew's landing on sol 10 rouses every burrow and
+brings the first assault. From then on the bar shows the threat level: 2 Hostility (small raids on
+whatever is near their ground), 3 Territorial war (factories and power), 4 Planetary resistance
+(large raids on power and the habitat). Raids leave from the burrow after a "Movement detected"
+warning, so you know where they come from.
 
 The aliens are not all alike. Level-2 raids are crawlers; from level 3 runners (fast,
 frail, they hunt robots) and spitters (they hit buildings from 2.5 tiles) join them, and at
@@ -34,14 +50,13 @@ Armed robots can also attack a burrow (select the robot, pick the burrow). It fi
 with defenders, its hostility climbs as it takes damage, and destroying it leaves a ruin
 that never raids again but enrages every other burrow (+250). Turrets never shoot burrows.
 
-The dust storm (sol 6.0–7.6) cuts solar power to 20%, and the burrows use its cover: every
-burrow at threat 2+ raids on the storm's last night. Go in prepared: a spare battery,
-factories (and spare turrets) switched off, robots charged.
+The dust storm (sol 6.0–7.6) cuts solar power to 15%, and the burrows use its cover to interfere with
+your machines. Go in prepared: a spare battery, factories switched off, robots charged.
 
 ## Act 2: arrival and growth
 
 When the crew assault is beaten, Act 1 is complete and Act 2 begins (the top bar says
-`ACT 2`). The crew unpacks 40 parts, and the burrows pull back to regroup: their hostility
+`ACT 2`). The crew unpacks 80 parts, and the burrows pull back to regroup: their hostility
 drops to its floor (500, threat 3), which now grows with the colony (+6 per building beyond
 24), and kills and building near them push it toward level 4. Raids resume until the second
 ship lands.

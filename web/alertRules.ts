@@ -30,6 +30,9 @@ export type AlertKind =
   | 'raid'
   | 'aliensInside'
   | 'robotDown'
+  | 'missing'
+  | 'jammed'
+  | 'anomaly'
   | 'tunnel'
   | 'tremors'
   | 'outpostCut'
@@ -53,8 +56,8 @@ export type AlertKind =
 
 /** Display and tie-break order inside one severity (more urgent first). */
 export const ALERT_ORDER: AlertKind[] = [
-  'raid', 'aliensInside', 'tunnel', 'colonists', 'robotDown', 'outpostCut', 'stranded', 'nightBattery', 'unpowered', 'partsRunningOut', 'crew', 'ship2', 'habitat', 'food', 'buildingDamaged',
-  'tremors', 'hostility', 'dust', 'robotLow', 'robotDamaged', 'sitesNoParts', 'sitesNoStone', 'factoriesOff',
+  'raid', 'aliensInside', 'tunnel', 'colonists', 'missing', 'robotDown', 'outpostCut', 'stranded', 'nightBattery', 'unpowered', 'partsRunningOut', 'crew', 'ship2', 'habitat', 'food', 'buildingDamaged',
+  'jammed', 'tremors', 'hostility', 'dust', 'robotLow', 'robotDamaged', 'sitesNoParts', 'sitesNoStone', 'anomaly', 'factoriesOff',
 ];
 
 /** Glyph per alert kind: the shape carries the meaning, never colour alone. */
@@ -62,6 +65,9 @@ export const ALERT_ICONS: Record<AlertKind, string> = {
   raid: '➤',
   aliensInside: '✸',
   robotDown: '☓',
+  missing: '?',
+  jammed: '≈',
+  anomaly: '◈',
   tunnel: '◎',
   tremors: '∿',
   outpostCut: '⛌',
@@ -273,6 +279,28 @@ export function deriveAlerts(g: Game, mem?: AlertMemory): Alert[] {
       count: cut.length, targets: cut.map(bTarget),
     });
   }
+  if (s.missing) {
+    const at = s.missing.trail[0];
+    add({
+      kind: 'missing', severity: 'bad', title: `Robot #${s.missing.robot.id} is not answering`,
+      detail: `Last seen to the ${g.dir(at.x, at.y)}: follow the marks on the ground`, count: 1, targets: [{ x: at.x, y: at.y }],
+    });
+  }
+  const jammed = built.filter((b) => b.jam > 0);
+  if (jammed.length) {
+    add({
+      kind: 'jammed', severity: 'warn', title: `Stopped on its own: ${BUILDINGS[jammed[0].kind].name.toLowerCase()}${jammed.length > 1 ? ` and ${jammed.length - 1} more` : ''}`,
+      detail: `Nothing is broken. Back in about ${sols(Math.max(...jammed.map((b) => b.jam)))} sol`, count: jammed.length, targets: jammed.map(bTarget),
+    });
+  }
+  const odd = s.anomalies.filter((a) => a.seen && !a.done);
+  if (odd.length) {
+    const c = nestCenter(odd[0]);
+    add({
+      kind: 'anomaly', severity: 'info', title: odd.length > 1 ? `Anomalies to study: ${odd.length}` : 'Anomaly to study',
+      detail: `To the ${g.dir(c.x, c.y)}: send the rover or leave it to an idle robot`, count: odd.length, targets: odd.map(nestCenter),
+    });
+  }
   const down = robots.filter((r) => r.down > 0);
   if (down.length) {
     const left = Math.min(...down.map((r) => r.down - s.tick));
@@ -314,7 +342,7 @@ export function deriveAlerts(g: Game, mem?: AlertMemory): Alert[] {
   }
   const unpowered = built.filter((b) => {
     const sp = BUILDINGS[b.kind];
-    if (sp.power <= 0 || !b.enabled || b.powered) return false;
+    if (sp.power <= 0 || !b.enabled || b.powered || b.jam) return false;
     if (b.kind === 'robotbay') return b.queue > 0 && g.stock(b, 'parts') >= ROBOT_BAY_PARTS;
     // A factory with no batch under way is idle (no input), not short of power.
     if (sp.recipe) return b.work > 0;
@@ -381,7 +409,8 @@ export function deriveAlerts(g: Game, mem?: AlertMemory): Alert[] {
         return r && n.discovered && n.hp > 0 && s.tick - r.tick < TICKS_PER_SOL && levelOf(n.hostility) >= r.to;
       })
       .sort((a, b) => b.hostility - a.hostility || a.id - b.id);
-    if (rose.length) {
+    // Before first contact the alert column does not name what nobody has understood yet.
+    if (rose.length && (s.crewLanded || s.act >= 2)) {
       const n = rose[0];
       const lvl = levelOf(n.hostility);
       const c = nestCenter(n);

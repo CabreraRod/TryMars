@@ -1,6 +1,8 @@
-# Mars Colony: engineering standards
+# Marte: The First Colony — engineering standards
 
-Deterministic colony + alien-defence strategy game in TypeScript. These rules are
+Deterministic strategy game in TypeScript: construction, automation, exploration and combat, with a mystery.
+The aliens are defending their home; nothing in the game may call them invaders, and before the crew lands
+nothing may name them or attack. (The story has five acts; `state.act` 1 and 2 are the two phases built so far.) These rules are
 enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge.
 
 ## Architecture boundary
@@ -89,7 +91,7 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
 - **Waves / timing**: `WAVES` (the crew-arrival assault) and `WAVES2` (the second
   arrival's); both spawn at the burrows and are scaled by hostility. `ALL_WAVES` is both in
   tick order (`state.waveIndex` counts through it, `WAVE_MIX` is indexed by it). `DUST_*`,
-  `STORM_RAID_TICK` (the raid the storm brings forward), `CREW_LANDING_SOL`, `CREW2_SOL`.
+  `STORM_RAID_TICK` (the interference the storm brings forward), `CREW_LANDING_SOL`, `CREW2_SOL`.
   Watts are converted with `joulesPerTick()`; never hand-compute J per tick.
 - **Prologue**: `new Game(seed, { prologue: true })` starts in Act 0 at tick `-PROLOGUE_TICKS` with
   only `state.rover`; touchdown sets the tick to 0, so every Act 1 date counts from the landing.
@@ -104,6 +106,14 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
   browser's own voices (some of which run on the browser maker's servers) and always shows the subtitle.
 - **Title and landing**: `web/scene/landing.ts`; `view.intro` is its clock and the match does not step while it plays.
   `&intro=0` skips both (tests). `view.chase` is the rover view; picking a spot on the map switches to the view from above.
+- **Mystery (before the crew lands)**: `state.act === 1` has no raids. `Game.meddle` stops factories instead
+  (`MEDDLE*`, `Building.jam`), `Game.vanish` takes one robot (`VANISH_*`; `state.missing` holds it and its trail, outside
+  `state.robots`, so loops over robots never see it), `Game.mystery` finds it (`Robot.held` until it is mended).
+  Anomalies: `ANOMALIES`, `Game.setupAnomalies` (own random stream), `Game.study`. What the player knows is
+  derived from the state in `web/journal.ts`: a new clue goes there and gets a Mission Control line. The client must not show
+  the end of the trail, or name a threat, before the colony has found it.
+- **Art direction**: worn industrial paint for humans (the wear is in the shader, `worn` in `web/scene/models.ts`).
+  Turquoise light (`LIFE`) is only for what is alive and alien, red light for what is hostile, warm or white light for human lamps.
 - **Relief**: `placeRelief` in `engine/world.ts` (mountain, craters, ore veins) has its own random
   stream. Nothing walks over the mountain: move entities with `Game.walk` (routes from
   `engine/path.ts`), never `moveToward` directly. The client draws what it says: a crater or a mountain on screen is one in the engine.
@@ -159,7 +169,7 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
 
 1. Record the baseline: `npm run sim -- 1 20`. It prints `act1 N/M` (Act 1 completed:
    the crew assault beaten) and `won N/M` (the whole campaign: Act 2 complete); currently
-   act1 20/20, won 14/20 (add `--prologue` to play from a landing site the scripted rover picks).
+   act1 19/20, won 13/20 (add `--prologue` to play from a landing site the scripted rover picks).
 2. Change constants only (one idea per change).
 3. Re-run the same sweep, and a wider one (`npm run sim -- 1 100`) for anything that
    moves the result. Compare both rates and the loss reasons against the baseline.

@@ -197,7 +197,7 @@ export class Minimap {
         c.setLineDash([]);
       }
       c.fillStyle = ruin ? '#3a3330' : '#2a1036';
-      c.strokeStyle = ruin ? '#7a6f6a' : '#d06bff';
+      c.strokeStyle = ruin ? '#7a6f6a' : '#35f2dc';
       c.lineWidth = 2;
       c.beginPath();
       c.arc(x, y, T * 1.1, 0, Math.PI * 2);
@@ -235,6 +235,22 @@ export class Minimap {
       c.beginPath();
       c.arc(k(r.x), k(r.y), 3.2, 0, Math.PI * 2);
       c.fill();
+      c.stroke();
+    }
+    // Evidence: turquoise crosses for anomalies, a ring where the missing robot was last heard.
+    c.strokeStyle = '#35f2dc';
+    c.lineWidth = 2.5;
+    for (const a of g.state.anomalies) {
+      if (!a.seen) continue;
+      const x = (a.tx + 0.5) * T;
+      const y = (a.ty + 0.5) * T;
+      c.beginPath();
+      c.moveTo(x - 4, y); c.lineTo(x + 4, y); c.moveTo(x, y - 4); c.lineTo(x, y + 4);
+      c.stroke();
+    }
+    if (g.state.missing) {
+      c.beginPath();
+      c.arc(k(g.state.missing.trail[0].x), k(g.state.missing.trail[0].y), T * 1.2, 0, Math.PI * 2);
       c.stroke();
     }
     for (const m of g.state.mouths) {
@@ -276,10 +292,10 @@ export class Minimap {
       c.closePath();
       c.lineWidth = 1.5;
       if (a.role === 'observer') {
-        c.strokeStyle = '#c9a6ff';
+        c.strokeStyle = '#35f2dc';
         c.stroke();
       } else {
-        c.fillStyle = '#e04cff';
+        c.fillStyle = '#ff4a38';
         c.strokeStyle = '#fff';
         c.fill();
         c.stroke();

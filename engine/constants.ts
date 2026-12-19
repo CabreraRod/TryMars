@@ -32,7 +32,7 @@ export const HABITAT_CAPACITY = 4;
 /** Food the first crew brings, delivered to the habitat at the landing (kg). */
 export const CREW_FOOD_KG = 120;
 /** Parts unpacked from the crew ship's cargo hold when Act 2 begins. */
-export const ACT2_PARTS = 40;
+export const ACT2_PARTS = 80;
 /** The second ship lands at the start of this sol. */
 export const CREW2_SOL = 20;
 export const CREW2_TICK = CREW2_SOL * TICKS_PER_SOL;
@@ -85,7 +85,7 @@ export const ARMORY_MODULE_STOCK = 4;
 /** Scripted dust storm (ticks). Solar output falls to DUST_FACTOR / 1000. */
 export const DUST_START = 6 * TICKS_PER_SOL;
 export const DUST_END = 7 * TICKS_PER_SOL + 600;
-export const DUST_FACTOR = 200;
+export const DUST_FACTOR = 150;
 /**
  * The burrows use the storm's cover: every burrow at threat level 2 or more
  * whose next raid is due later raids at this tick instead (the storm's last
@@ -422,13 +422,13 @@ export interface WaveSpec {
   arrival: boolean;
 }
 export const WAVES: WaveSpec[] = [
-  { tick: 10200, count: 16, hp: 100, dmg: 3, arrival: true },
-  { tick: 10600, count: 14, hp: 120, dmg: 4, arrival: true },
+  { tick: 10200, count: 21, hp: 100, dmg: 3, arrival: true },
+  { tick: 10600, count: 17, hp: 120, dmg: 4, arrival: true },
 ];
 /** The second arrival's assault (Act 2), after the second ship lands at CREW2_TICK. Same scaling as WAVES. */
 export const WAVES2: WaveSpec[] = [
-  { tick: CREW2_TICK + 200, count: 15, hp: 120, dmg: 4, arrival: true },
-  { tick: CREW2_TICK + 600, count: 13, hp: 140, dmg: 5, arrival: true },
+  { tick: CREW2_TICK + 200, count: 13, hp: 120, dmg: 4, arrival: true },
+  { tick: CREW2_TICK + 600, count: 11, hp: 140, dmg: 5, arrival: true },
 ];
 /** Every scripted assault wave in tick order; state.waveIndex counts through it. */
 export const ALL_WAVES: WaveSpec[] = [...WAVES, ...WAVES2];
@@ -449,6 +449,52 @@ export const RECOVER_HP = 40;
 export const DRAG_PCT = 60;
 /** Unarmed robots leave a fallen one alone while hostile creatures are this close to it, tiles. */
 export const RECOVER_DANGER = 5;
+
+// ---------- the first act's mystery ----------
+// Until the crew lands nothing attacks. The burrows answer the colony's
+// footprint without showing themselves: machines stop for no reason, and one
+// robot working far from the lander disappears. Anomalies in the ground are
+// the first evidence that Mars is somebody's home.
+
+export type AnomalyKind = 'signal' | 'stones' | 'filaments';
+/** In the order the evidence builds up, with their distance band in tiles: from the lander, or from a burrow for the last. */
+export const ANOMALIES: { kind: AnomalyKind; name: string; from: 'lander' | 'burrow'; min: number; max: number }[] = [
+  { kind: 'signal', name: 'Buried signal', from: 'lander', min: 7, max: 11 },
+  { kind: 'stones', name: 'Ring of stones', from: 'lander', min: 10, max: 15 },
+  { kind: 'filaments', name: 'Glowing filaments', from: 'burrow', min: 5, max: 7 },
+];
+export const ANOMALY_SPACING = 6;
+/** The rover or a robot studies one from this close (centi-tiles), for this many ticks; research points it gives. */
+export const STUDY_REACH = 150;
+export const STUDY_TICKS = 40;
+export const STUDY_POINTS = 15;
+
+/** Interference by threat level (index 0 = level 2): ticks between two of them, and how long the machine stays stopped. */
+export const MEDDLE: { every: number; ticks: number }[] = [
+  { every: 1300, ticks: 250 },
+  { every: 1100, ticks: 400 },
+  { every: 900, ticks: 600 },
+];
+export const MEDDLE_FIRST = 400;
+export const MEDDLE_JITTER = 400;
+
+/** A robot may disappear from VANISH_FROM on, at night; from VANISH_BY at any hour; never in the last sols before the crew. */
+export const VANISH_FROM = 2800;
+export const VANISH_BY = 4500;
+export const VANISH_UNTIL = CREW_LANDING_TICK - 2500;
+/** It has to be this far from the lander, tiles, and the colony must keep enough others. */
+export const VANISH_DIST = 7;
+/** From VANISH_BY on this is far enough: a compact colony has its mystery too. */
+export const VANISH_DIST_LATE = 4;
+export const VANISH_TEAM = 4;
+/** Where it is kept: this far from the burrow, tiles. Anyone this close to it finds it. */
+export const HELD_DIST = 4;
+export const FIND_DIST = 3;
+/** The other robots only go after it once it has been gone this long: the player gets there first, if they want to. */
+export const SEARCH_DELAY = 600;
+/** Found, it can still be brought back for this long; what its memory is worth in research points. */
+export const HELD_TICKS = 4000;
+export const HELD_POINTS = 25;
 
 // ---------- alien tunnels (Act 2 on) ----------
 // A burrow at threat 3 or more digs toward the colony. The player feels the

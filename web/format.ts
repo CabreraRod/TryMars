@@ -9,6 +9,7 @@ export const MATERIAL_NAMES: Record<Material, string> = { ice: 'Ice', water: 'Wa
 export const unit = (m: Material) => (m === 'parts' || m === 'module' || m === 'specimen' ? '' : ' kg');
 
 export function taskText(g: Game, r: Robot): string {
+  if (r.held) return 'Wrapped in filaments, waiting to be cut free';
   if (r.down) return 'Out of action, waiting to be recovered';
   if (r.dead) return 'Battery empty, waiting for help';
   if (r.firing) return 'Firing at an alien';
@@ -33,6 +34,8 @@ export function taskText(g: Game, r: Robot): string {
     case 'arm': return 'Fitting a weapon module';
     case 'fit': return `Getting ${TOOLS[t.tool].name.toLowerCase()} fitted`;
     case 'scout': return 'Scouting unexplored ground';
+    case 'study': return 'Studying an anomaly';
+    case 'search': return g.state.missing ? `Following the trail of robot #${g.state.missing.robot.id}` : 'Searching';
     case 'return': return 'Returning cargo to the lander';
     case 'attack': return 'Moving to attack a burrow';
     case 'collect': return t.phase === 'pickup' ? 'Fetching an alien specimen' : `Taking a specimen to the ${name(t.to)}`;
