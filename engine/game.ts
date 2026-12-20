@@ -733,7 +733,7 @@ export function robotSpeed(r: Robot): number {
  * Version of the simulation rules. Bump it whenever a change can alter the
  * outcome of an existing order log (balance, rules, RNG use); saves record it.
  */
-export const GAME_VERSION = '0.12.0';
+export const GAME_VERSION = '0.12.1';
 
 export class Game {
   state: State;
@@ -1577,6 +1577,10 @@ export class Game {
   }
   carryKg(r: Robot): number {
     return r.tools.includes('cargo') ? 40 : 20;
+  }
+  /** What a robot takes on one haul: a full load if hauling is its specialty, half otherwise. */
+  private loadKg(r: Robot): number {
+    return skilled(r, 'haul') ? this.carryKg(r) : Math.floor(this.carryKg(r) / 2);
   }
   hashState(): string {
     return fnv1a(JSON.stringify(this.state));
@@ -2760,7 +2764,10 @@ export class Game {
       if (b.kind === 'robotbay' && b.built && b.enabled && b.queue > 0 && this.stock(b, 'parts') >= ROBOT_BAY_PARTS)
         demands.push({ amount: joulesPerTick(BUILDINGS.robotbay.power), to: bAcc(b), reserve: FACTORY_RESERVE, b });
     }
-    for (const b of s.buildings) {
+    // Life support before industry: the plants that make water and oxygen draw first, then the rest in id order.
+    const lifeFirst = (b: Building) => (b.kind === 'waterplant' ? 0 : b.kind === 'electrolyzer' ? 1 : 2);
+    const byNeed = s.buildings.slice().sort((x, y) => lifeFirst(x) - lifeFirst(y) || x.id - y.id);
+    for (const b of byNeed) {
       if (BUILDINGS[b.kind].recipe && b.built && b.enabled && !b.jam && this.canWork(b))
         demands.push({ amount: joulesPerTick(BUILDINGS[b.kind].power), to: 'used', reserve: FACTORY_RESERVE, b });
       else if (b.kind === 'lab' && b.built && b.enabled && (b.work > 0 || this.stock(b, 'specimen') >= 1))
@@ -3093,9 +3100,12 @@ export class Game {
         const t = this.collectJob(r);
         if (t) return t;
       }
-      const jobs = this.haulJobs().filter(
-        (j) => !this.reservedBy((t) => t.type === 'haul' && t.from === j.from && t.material === j.material),
-      );
+      // One hauler for each load waiting, so a far plant is not left full while robots stand idle.
+      const jobs = this.haulJobs().filter((j) => {
+        let going = 0;
+        for (const x of this.state.robots) if (x.task?.type === 'haul' && x.task.phase === 'pickup' && x.task.from === j.from && x.task.material === j.material) going += this.loadKg(x);
+        return this.stock(this.building(j.from)!, j.material) * KG_PER_UNIT[j.material] > going;
+      });
       const j = this.nearest(r, jobs, (x) => buildingCenter(this.building(x.from)!));
       if (j) return { type: 'haul', from: j.from, to: j.to, material: j.material, phase: 'pickup' };
       if (act2 && !this.reservedBy((t) => t.type === 'collect')) return this.collectJob(r);
@@ -3631,8 +3641,7 @@ export class Game {
         if (t.phase === 'pickup') {
           if (!from || !to) return this.dropTask(r);
           if (!this.goTo(r, from)) return;
-          const kg = fast('haul') ? this.carryKg(r) : Math.floor(this.carryKg(r) / 2);
-          const q = Math.min(Math.floor(kg / KG_PER_UNIT[t.material]), this.stock(from, t.material));
+          const q = Math.min(Math.floor(this.loadKg(r) / KG_PER_UNIT[t.material]), this.stock(from, t.material));
           if (q <= 0) return this.dropTask(r);
           L.post(t.material, bAcc(from), rAcc(r), q);
           t.phase = 'deliver';
