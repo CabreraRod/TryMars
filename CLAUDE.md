@@ -178,7 +178,7 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
 
 1. Record the baseline: `npm run sim -- 1 20`. It prints `act1 N/M` (Act 1 completed:
    the crew assault beaten) and `won N/M` (the whole campaign: Act 2 complete); currently
-   act1 17/20, won 17/20. It plays from the rover on, like the real game (`--no-rover` starts with the ship down).
+   act1 18/20, won 17/20. It plays from the rover on, like the real game (`--no-rover` starts with the ship down).
    The reference player is `guided`: the robots build, and it only turns them to defence before each landing.
 2. Change constants only (one idea per change).
 3. Re-run the same sweep, and a wider one (`npm run sim -- 1 100`) for anything that
