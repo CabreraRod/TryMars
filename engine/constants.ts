@@ -425,7 +425,7 @@ export interface WaveSpec {
 }
 export const WAVES: WaveSpec[] = [
   { tick: 10200, count: 32, hp: 100, dmg: 3, arrival: true },
-  { tick: 10600, count: 27, hp: 120, dmg: 4, arrival: true },
+  { tick: 10600, count: 33, hp: 120, dmg: 4, arrival: true },
 ];
 /** The second arrival's assault (Act 2), after the second ship lands at CREW2_TICK. Same scaling as WAVES. */
 export const WAVES2: WaveSpec[] = [
