@@ -2,7 +2,7 @@
  "format": "mars-colony-save",
  "version": 2,
  "prologue": false,
- "gameVersion": "0.12.1",
+ "gameVersion": "0.13.0",
  "seed": 1,
  "tick": 5500,
  "orderLog": [
@@ -21,12 +21,12 @@
    "value": 4
   }
  ],
- "hash": "413d16ee",
+ "hash": "8828363d",
  "savedHashes": [
-  "989b97aa",
-  "5b8a4129",
-  "924e5760",
-  "23d81c4d",
-  "aaefee64"
+  "8100f4cb",
+  "41b2c5ce",
+  "09cf2750",
+  "343ca26d",
+  "682a5392"
  ]
 }

@@ -30,6 +30,14 @@ export function journal(g: Game): Clue[] {
   if (s.missing) out.push({ id: 'missing', title: `Robot #${s.missing.robot.id} is missing`, text: 'It did not break down: something moved it. The marks on the ground lead away from the colony.', open: true });
   else if (held) out.push({ id: 'missing', title: `Robot #${held.id}, opened`, text: 'Its panels were taken off one by one and laid in a row. Whoever did it was trying to understand it.', open: true });
   else if (s.stats.robotsFreed) out.push({ id: 'missing', title: 'The robot that came back', text: 'Its memory holds six hours of a signal it never recorded. It is the same pulse that comes from the ground.' });
+  if (s.stats.strays) {
+    out.push({ id: 'stray', title: 'It goes back', text: `${s.stats.strays > 1 ? `${s.stats.strays} times now, the` : 'The'} robot that came back has left its work and walked out toward where it was found. It stacks three stones and stands there, still. Its log shows nothing for those minutes.`, open: !s.crewLanded && !!s.stray });
+  }
+  if (s.stats.robotsTurned) {
+    out.push({ id: 'turned', title: 'One of ours, on their side', text: s.stats.robotsReclaimed
+      ? 'Its controller had been written over, line by line, by something that has learned our code. We wrote it back. It does not remember.'
+      : 'It came out of a burrow with them, lamps red, and does not answer. Bring it down, carry it home, and its controller can be written back.', open: !s.stats.robotsReclaimed });
+  }
   if (s.nests.some((n) => n.discovered)) out.push({ id: 'burrow', title: 'The burrows', text: 'Built, not dug. The readings are strongest there, and grow when we come close.' });
   if (s.crewLanded) out.push({ id: 'contact', title: 'First contact', text: 'They came out only when people landed. Before that, they never attacked.' });
   return out;

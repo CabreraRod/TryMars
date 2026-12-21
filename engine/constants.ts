@@ -703,9 +703,10 @@ export const JOB_CATEGORIES: JobCategory[] = ['build', 'repair', 'mine', 'haul',
  * - runner: fast and frail; hunts robots.
  * - brute: slow, tough, smashes buildings; armoured (takes `armour`% damage) unless 'weak-points' is researched.
  * - spitter: attacks buildings from `range` (2.5 tiles), out of reach of melee.
+ * - turned: one of our own robots, taken and rewritten; never in a mix, only made by Game.turn.
  */
-export type AlienKind = 'crawler' | 'runner' | 'brute' | 'spitter';
-export const ALIEN_KINDS: AlienKind[] = ['crawler', 'runner', 'brute', 'spitter'];
+export type AlienKind = 'crawler' | 'runner' | 'brute' | 'spitter' | 'turned';
+export const ALIEN_KINDS: AlienKind[] = ['crawler', 'runner', 'brute', 'spitter', 'turned'];
 export interface AlienKindSpec {
   name: string;
   hpPct: number;
@@ -725,6 +726,7 @@ export const ALIEN_KIND_SPECS: Record<AlienKind, AlienKindSpec> = {
   runner: { name: 'Runner', hpPct: 60, dmgPct: 100, bldPct: 50, speed: 50, range: 110, armour: 100 },
   brute: { name: 'Brute', hpPct: 250, dmgPct: 150, bldPct: 250, speed: 18, range: 120, armour: 50 },
   spitter: { name: 'Spitter', hpPct: 70, dmgPct: 100, bldPct: 100, speed: 26, range: 250, armour: 100 },
+  turned: { name: 'Turned robot', hpPct: 160, dmgPct: 100, bldPct: 120, speed: ROBOT_SPEED, range: ALIEN_RANGE, armour: 100 },
 };
 /** Runners prefer robots within this distance, centi-tiles. */
 export const RUNNER_HUNT = 8 * TILE;
@@ -798,3 +800,22 @@ export const WEAPONS_2_RANGE = TILE;
 export const CAPACITOR_PCT = 70;
 export const WEAK_POINTS_PCT = 125;
 export const TRACKING_WARNING = 300;
+
+// ---------- turned robots ----------
+
+/**
+ * The robot that was taken and studied strays, once mended: STRAY_FIRST ticks later, then every STRAY_EVERY,
+ * STRAY_TIMES in all, and only before the crew lands. It walks up to STRAY_DIST tiles toward the burrow that had it,
+ * stacks stones there and stands still until STRAY_TICKS have passed since it left its work.
+ */
+export const STRAY_FIRST = 500;
+export const STRAY_EVERY = 1400;
+export const STRAY_TIMES = 3;
+export const STRAY_DIST = 5;
+export const STRAY_TICKS = 450;
+/** After the crew lands, a robot lost this close to a standing burrow (tiles) is taken, and comes back turned after TURN_TICKS. */
+export const CAPTURE_DIST = NEST_TERRITORY;
+export const TURN_TICKS = 1200;
+/** What a captured robot comes back with (scaled by ALIEN_KIND_SPECS.turned). One never found comes with the crew assault, on its wave's numbers. */
+export const TURNED_HP = 100;
+export const TURNED_DMG = 4;

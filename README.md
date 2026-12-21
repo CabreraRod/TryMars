@@ -29,6 +29,12 @@ there is instead is evidence, gathered in the "What we know" panel:
 - Around sol 3 to 5 a robot working far from the lander stops answering. It leaves marks on the
   ground. Follow them with the rover, or wait: after 0.6 sol the other robots go looking too. Once
   found, another robot cuts it free and carries it home (2 parts to mend it, 25 research points).
+- The robot that came back is not quite the same. Up to three times before the crew lands it drops
+  its work, walks out toward where it was found, stacks three stones and stands still. If it is
+  never found, it comes back with the crew assault on their side, lamps red.
+- After the crew lands, a robot that falls near a burrow and is not recovered in time is dragged
+  in, and comes back turned. Bring a turned robot down and recover it like any fallen robot: once
+  mended, its controller is written back and it is yours again.
 
 Two or three alien burrows lie 13–20 tiles from the lander, one of them near the closest ice. The
 aliens are not evil: they defend their home. The crew's landing on sol 10 rouses every burrow and
