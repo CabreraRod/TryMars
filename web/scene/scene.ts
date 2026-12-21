@@ -16,7 +16,7 @@ import { buildingCenter, inDustStorm, levelOf, nestCenter, sunFactor, timeOfDay,
 import type { Fx } from '../fx.ts';
 import { LEVEL_COLORS, MAP_PX, PX, chasing, lineTiles, nearestIceDeposit, type View } from '../view.ts';
 import { Particles } from './particles.ts';
-import { Instance, MATERIALS, setBevels, anomalyModel, buildingModel, dragModel, flagModel, tubeModel, wrapModel, creatureModel, nestModel, robotModel, roverModel, ruinModel, shipModel, specimenModel, tunnelModel, type Model } from './models.ts';
+import { Instance, MATERIALS, setBevels, anomalyModel, cairnModel, buildingModel, dragModel, flagModel, tubeModel, wrapModel, creatureModel, nestModel, robotModel, roverModel, ruinModel, shipModel, specimenModel, tunnelModel, type Model } from './models.ts';
 import { Landing } from './landing.ts';
 import { Terrain } from './terrain.ts';
 
@@ -96,6 +96,8 @@ export class Scene3D {
   private ship: { inst: Instance; flame: THREE.Mesh; up: number } | null = null;
   private aliens = new Map<number, Mover>();
   private drops = new Map<number, Instance>();
+  /** Stones stacked by the robot that strays, by index in state.cairns (they are never removed). */
+  private cairns: Instance[] = [];
   private nests = new Map<number, { inst: Instance; ruin: boolean; ring: THREE.Mesh | null; level: number }>();
   private mouths = new Map<number, { inst: Instance; open: boolean }>();
   private crates = new Map<number, THREE.Mesh>();
@@ -449,6 +451,8 @@ export class Scene3D {
     for (const n of this.nests.values()) if (n.ring) disposeMesh(n.ring);
     for (const m of this.marks.values()) disposeMesh(m.mesh);
     this.things.clear();
+    for (const c of this.cairns) this.things.remove(c.root);
+    this.cairns = [];
     for (const m of [this.buildings, this.robots, this.rover, this.aliens, this.drops, this.nests, this.mouths, this.crates, this.armed, this.marks, this.wraps, this.drags, this.tubes]) m.clear();
     for (const a of this.anomalies.values()) a.halo.geometry.dispose();
     for (const s of this.signs.values()) s.patch.geometry.dispose();
@@ -638,8 +642,15 @@ export class Scene3D {
       m.inst.root.scale.setScalar(a.arrival ? 1.35 : 1.1);
       m.inst.root.position.y += Math.abs(Math.sin(now / 110 + a.id)) * (shape === 'observer' ? 0.1 : 0.035);
       m.inst.setLook(fx.flash('a' + a.id, now) > 0.4 ? 'flash' : 'normal');
+      if (shape === 'turned') m.inst.pose(m.stride, m.gait, 0); // it still walks like one of ours
     }
     this.sweep(this.aliens);
+    for (let i = this.cairns.length; i < s.cairns.length; i++) {
+      const c = s.cairns[i];
+      const inst = this.instance(cairnModel());
+      inst.root.position.set(c.x / TILE + 0.25, this.height(c.x / TILE + 0.25, c.y / TILE), c.y / TILE);
+      this.cairns.push(inst);
+    }
 
     if (s.rover) {
       const v = this.move(this.rover, 0, roverModel(), s.rover.x, s.rover.y, dt, s.rover.to ? { x: s.rover.to.x / TILE, z: s.rover.to.y / TILE } : undefined);

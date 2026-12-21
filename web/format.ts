@@ -40,5 +40,6 @@ export function taskText(g: Game, r: Robot): string {
     case 'return': return 'Returning cargo to the lander';
     case 'attack': return 'Moving to attack a burrow';
     case 'collect': return t.phase === 'pickup' ? 'Fetching an alien specimen' : `Taking a specimen to the ${name(t.to)}`;
+    case 'stray': return t.there ? 'Standing still. Nobody knows why' : 'Walking off on its own. Nobody sent it';
   }
 }

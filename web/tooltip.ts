@@ -67,7 +67,7 @@ export function tooltipHtml(g: Game, mx: number, my: number): string {
   if (a) {
     if (a.role === 'observer') return '<b>Watcher</b><div class="tt-muted">It watches the colony from the edge of its territory, then goes home. It does no harm.</div>';
     const k = ALIEN_KIND_SPECS[a.kind];
-    const what = { crawler: 'Goes for buildings and nearby robots.', runner: 'Fast and frail; hunts robots.', brute: 'Slow and armoured; smashes buildings. Weak points research removes its armour.', spitter: 'Spits at buildings from 2.5 tiles away.' }[a.kind];
+    const what = { crawler: 'Goes for buildings and nearby robots.', runner: 'Fast and frail; hunts robots.', brute: 'Slow and armoured; smashes buildings. Weak points research removes its armour.', spitter: 'Spits at buildings from 2.5 tiles away.', turned: `Robot #${a.robot?.id ?? '?'}, taken and rewritten. Bring it down and recover it, and it is ours again.` }[a.kind];
     return `<b>${k.name}${a.role === 'defender' ? ' (burrow defender)' : a.arrival ? ' (assault)' : ''}</b><div>HP ${a.hp}/${a.maxHp}</div><div class="tt-muted">${what}</div>`;
   }
   const d = near(g.state.drops);

@@ -368,12 +368,15 @@ function building(kind: BuildingKind, pad = true): Model {
  * pack frame on the back (cargo), blue lit knees and calves (servos). A
  * weapon module is a red gun on the shoulder.
  */
-function robot(tools: readonly Tool[], armed: boolean): Model {
+function robot(tools: readonly Tool[], armed: boolean, turned = false): Model {
   const has = (t: Tool) => tools.includes(t);
   const k = new Kit();
+  // Turned: the same humanoid, its paint fouled, its lamps red (hostile), dark growth over its back.
+  const skin = turned ? '#6c645c' : WHITE;
+  const lamp = turned ? EYE : LAMP;
   // Torso, hips and head with a dark visor.
-  k.box(0.17, 0.07, 0.12, DARK, 0, 0.36, 0).box(0.14, 0.08, 0.1, GREY, 0, 0.43, 0).box(0.24, 0.18, 0.15, WHITE, 0, 0.55, 0).box(0.1, 0.06, 0.02, LAMP, 0, 0.57, 0.078, undefined, 'glow');
-  k.cyl(0.03, 0.035, 0.05, DARK, 0, 0.665, 0).ball(0.085, WHITE, 0, 0.75, 0, undefined, 1.08).ball(0.07, '#10161d', 0, 0.75, 0.027).box(0.08, 0.014, 0.02, LAMP, 0, 0.757, 0.09, undefined, 'glow');
+  k.box(0.17, 0.07, 0.12, DARK, 0, 0.36, 0).box(0.14, 0.08, 0.1, GREY, 0, 0.43, 0).box(0.24, 0.18, 0.15, skin, 0, 0.55, 0).box(0.1, 0.06, 0.02, lamp, 0, 0.57, 0.078, undefined, 'glow');
+  k.cyl(0.03, 0.035, 0.05, DARK, 0, 0.665, 0).ball(0.085, skin, 0, 0.75, 0, undefined, 1.08).ball(0.07, '#10161d', 0, 0.75, 0.027).box(0.08, 0.014, 0.02, lamp, 0, 0.757, 0.09, undefined, 'glow');
   k.box(0.17, 0.15, 0.06, GREY, 0, 0.55, -0.1);
   if (has('construction')) for (const s of [-1, 1]) k.box(0.1, 0.07, 0.15, '#ffc928', s * 0.17, 0.65, 0);
   if (has('mining')) k.box(0.25, 0.05, 0.16, '#ff7f2e', 0, 0.5, 0).ball(0.025, '#ffe08a', 0, 0.85, 0.05, 'glow');
@@ -384,19 +387,29 @@ function robot(tools: readonly Tool[], armed: boolean): Model {
   if (armed) k.cyl(0.028, 0.03, 0.3, DARK, 0.15, 0.75, 0.05, [H, 0, 0]).box(0.07, 0.07, 0.12, '#d8343f', 0.15, 0.74, -0.04).ball(0.022, '#ff6b5e', 0.15, 0.75, 0.205, 'glow');
   const limbs: NonNullable<Model['limbs']> = [];
   for (const s of [-1, 1] as const) {
-    const leg = new Kit().cyl(0.042, 0.036, 0.17, WHITE, 0, -0.085, 0, undefined, undefined, 10).ball(0.036, DARK, 0, -0.17, 0).cyl(0.034, 0.028, 0.14, has('servos') ? '#4b93ff' : GREY, 0, -0.24, 0, undefined, undefined, 10).box(0.06, 0.035, 0.12, DARK, 0, -0.32, 0.02);
+    const leg = new Kit().cyl(0.042, 0.036, 0.17, skin, 0, -0.085, 0, undefined, undefined, 10).ball(0.036, DARK, 0, -0.17, 0).cyl(0.034, 0.028, 0.14, has('servos') ? '#4b93ff' : GREY, 0, -0.24, 0, undefined, undefined, 10).box(0.06, 0.035, 0.12, DARK, 0, -0.32, 0.02);
     if (has('servos')) leg.ring(0.042, 0.012, '#8fd0ff', 0, -0.17, 0, undefined, 'glow');
     limbs.push({ ...leg.done(), at: [s * 0.065, 0.34, 0], arm: false, phase: s });
-    const arm = new Kit().ball(0.042, DARK, 0, 0, 0).cyl(0.03, 0.027, 0.14, WHITE, 0, -0.08, 0, undefined, undefined, 10).ball(0.028, DARK, 0, -0.155, 0);
+    const arm = new Kit().ball(0.042, DARK, 0, 0, 0).cyl(0.03, 0.027, 0.14, skin, 0, -0.08, 0, undefined, undefined, 10).ball(0.028, DARK, 0, -0.155, 0);
     if (has('mining') && s === 1) arm.cyl(0.045, 0.05, 0.1, '#ff7f2e', 0, -0.21, 0).cyl(0.045, 0.004, 0.17, STEEL, 0, -0.34, 0, undefined, undefined, 8);
     else {
-      arm.cyl(0.027, 0.024, 0.12, has('construction') ? '#ffc928' : WHITE, 0, -0.22, 0, undefined, undefined, 10);
+      arm.cyl(0.027, 0.024, 0.12, has('construction') ? '#ffc928' : skin, 0, -0.22, 0, undefined, undefined, 10);
       if (has('construction')) arm.box(0.02, 0.08, 0.05, DARK, -0.025, -0.32, 0).box(0.02, 0.08, 0.05, DARK, 0.025, -0.32, 0);
       else arm.ball(0.028, DARK, 0, -0.295, 0);
     }
     limbs.push({ ...arm.done(), at: [s * 0.155, 0.62, 0], arm: true, phase: s === 1 ? -1 : 1 });
   }
+  if (turned) {
+    for (let i = 0; i < 4; i++) k.add(new THREE.ConeGeometry(0.022, 0.2, 5), SPINE, [(i % 2 ? 1 : -1) * 0.05, 0.5 + i * 0.07, -0.16], [-0.7, 0, (i % 2 ? -1 : 1) * 0.3]);
+    for (const s of [-1, 1]) k.cyl(0.012, 0.012, 0.42, CHITIN, s * 0.09, 0.52, 0.05, [0.2, 0, s * 0.5], undefined, 5);
+  }
   return { ...k.done(), limbs, top: 0.95 };
+}
+
+/** Three stones stacked by a robot nobody sent. */
+function cairn(): Model {
+  const k = new Kit().ball(0.11, '#6b5446', 0, 0.06, 0, undefined, 0.6).ball(0.08, '#7a6152', 0.01, 0.15, 0.01, undefined, 0.65).ball(0.055, '#5e4a3e', -0.01, 0.22, 0, undefined, 0.7);
+  return { ...k.done(), top: 0.3 };
 }
 
 /** The scout rover: an armoured hull on six heavy wheels, a camera mast, an arm and an antenna. */
@@ -482,6 +495,7 @@ function creature(kind: CreatureShape): Model {
       }
     }
   };
+  if (kind === 'turned') return robot([], false, true);
   if (kind === 'observer') {
     k.ball(0.15, '#1d4a4c', 0, 0.5, 0, undefined, 0.75).ball(0.08, LIFE, 0, 0.5, 0.1, 'glow').ring(0.2, 0.01, LIFE, 0, 0.5, 0, undefined, 'glow');
     for (let i = 0; i < 3; i++) k.cyl(0.012, 0.002, 0.28, '#2a7a78', Math.cos(i * 2.1) * 0.08, 0.3, Math.sin(i * 2.1) * 0.08, undefined, undefined, 5);
@@ -655,6 +669,7 @@ export const flagModel = (frost: boolean) => cached('flag' + frost, () => flag(f
 export const tubeModel = () => cached('tube', tube);
 export const ruinModel = () => cached('ruin', ruin);
 export const specimenModel = () => cached('specimen', specimen);
+export const cairnModel = () => cached('cairn', cairn);
 
 /** Wear for every painted surface, worked out in the shader: grime in patches, panel seams on pale paint, rust-coloured dust near the ground. */
 function worn(mat: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {

@@ -203,6 +203,15 @@ import {
   HELD_DIST,
   HELD_POINTS,
   HELD_TICKS,
+  STRAY_FIRST,
+  STRAY_EVERY,
+  STRAY_TIMES,
+  STRAY_DIST,
+  STRAY_TICKS,
+  CAPTURE_DIST,
+  TURN_TICKS,
+  TURNED_HP,
+  TURNED_DMG,
   MEDDLE,
   MEDDLE_FIRST,
   MEDDLE_JITTER,
@@ -280,7 +289,9 @@ export type Task =
   /** Ordered: walk to a burrow and fire at it from ARMED_RANGE. */
   | { type: 'attack'; nest: number }
   /** Pick up a specimen lying on the ground and take it to a lab. */
-  | { type: 'collect'; drop: number; to: number; phase: 'pickup' | 'deliver' };
+  | { type: 'collect'; drop: number; to: number; phase: 'pickup' | 'deliver' }
+  /** Nobody ordered it: the studied robot walks toward the burrow that had it, and stands there until `until`. */
+  | { type: 'stray'; x: number; y: number; until: number; there: boolean };
 
 export interface Robot {
   id: number;
@@ -307,6 +318,8 @@ export interface Robot {
   active: boolean;
   /** Wrapped in filaments: it was taken, and nobody has cut it free yet. */
   held: boolean;
+  /** Fought against the colony: once mended, it is ours again. */
+  reclaim: boolean;
 }
 
 /** Frost on the ground, or a rust-dark patch: a sign of ice or iron that may mean nothing. */
@@ -390,6 +403,8 @@ export interface Alien {
   wy: number;
   /** Observer: seen by the colony (stood on an explored tile). */
   seen: boolean;
+  /** A turned robot: the robot itself, given back where it falls. */
+  robot?: Robot | null;
   /** Hundredths of hp of damage carried over between hits (see damageTo). */
   chip?: number;
 }
@@ -535,6 +550,9 @@ export interface State {
     meddled: number;
     robotsTaken: number;
     robotsFreed: number;
+    strays: number;
+    robotsTurned: number;
+    robotsReclaimed: number;
     raids: number;
     /** Specimens analysed by labs. */
     specimens: number;
@@ -551,6 +569,12 @@ export interface State {
   anomalies: Anomaly[];
   /** The robot that disappeared, until it is found. */
   missing: Missing | null;
+  /** The robot that was found and mended, while it still strays: robot id, next tick, times left. */
+  stray: { robot: number; next: number; left: number } | null;
+  /** Robots taken by a burrow after the crew landed, and the tick each comes back turned. */
+  taken: { robot: Robot; nest: number; back: number }[];
+  /** Stones stacked by a straying robot, centi-tiles. */
+  cairns: { x: number; y: number }[];
   /** Alien tunnel mouths, open or being dug. */
   mouths: Mouth[];
   /** Colony threat level 1â€“4 (max over the burrows), as last announced. */
@@ -733,7 +757,7 @@ export function robotSpeed(r: Robot): number {
  * Version of the simulation rules. Bump it whenever a change can alter the
  * outcome of an existing order log (balance, rules, RNG use); saves record it.
  */
-export const GAME_VERSION = '0.12.1';
+export const GAME_VERSION = '0.13.0';
 
 export class Game {
   state: State;
@@ -788,13 +812,16 @@ export class Game {
       outcome: null,
       outcomeReason: '',
       waveIndex: 0,
-      stats: { waterMade: 0, o2Made: 0, partsPrinted: 0, stoneMined: 0, oreMined: 0, metalMade: 0, toolsFitted: 0, aliensKilled: 0, robotsBuilt: 0, repairs: 0, bermsBuilt: 0, outpostKg: 0, robotsRecovered: 0, tunnelsOpened: 0, tunnelsFilled: 0, observersSeen: 0, anomaliesStudied: 0, coresTaken: 0, coresAnalysed: 0, meddled: 0, robotsTaken: 0, robotsFreed: 0, raids: 0, specimens: 0, nestsDestroyed: 0, co2Captured: 0, ch4Made: 0, foodMade: 0, modulesMade: 0 },
+      stats: { waterMade: 0, o2Made: 0, partsPrinted: 0, stoneMined: 0, oreMined: 0, metalMade: 0, toolsFitted: 0, aliensKilled: 0, robotsBuilt: 0, repairs: 0, bermsBuilt: 0, outpostKg: 0, robotsRecovered: 0, tunnelsOpened: 0, tunnelsFilled: 0, observersSeen: 0, anomaliesStudied: 0, coresTaken: 0, coresAnalysed: 0, meddled: 0, robotsTaken: 0, robotsFreed: 0, strays: 0, robotsTurned: 0, robotsReclaimed: 0, raids: 0, specimens: 0, nestsDestroyed: 0, co2Captured: 0, ch4Made: 0, foodMade: 0, modulesMade: 0 },
       objectivesDone: [],
       hashes: [],
       explored: new Array<number>(MAP_W * MAP_H).fill(0),
       nests: [],
       anomalies: [],
       missing: null,
+      stray: null,
+      taken: [],
+      cairns: [],
       mouths: [],
       threat: 1,
       hostilityFloor: 0,
@@ -1206,7 +1233,7 @@ export class Game {
   }
 
   private addRobot(x: number, y: number): Robot {
-    const r: Robot = { id: this.state.nextId++, tools: [], fitPending: null, x, y, hp: ROBOT_HP, armed: false, armPending: false, task: null, dead: false, down: 0, charging: false, firing: 0, firingNest: 0, active: false, held: false };
+    const r: Robot = { id: this.state.nextId++, tools: [], fitPending: null, x, y, hp: ROBOT_HP, armed: false, armPending: false, task: null, dead: false, down: 0, charging: false, firing: 0, firingNest: 0, active: false, held: false, reclaim: false };
     this.state.robots.push(r);
     return r;
   }
@@ -1751,6 +1778,7 @@ export class Game {
     this.mystery();
     this.tunnels();
     this.spawnWaves();
+    this.returnTaken();
     this.chooseTargets();
     for (const r of s.robots) this.robotStep(r);
     this.dispatchPower();
@@ -2125,6 +2153,7 @@ export class Game {
     const s = this.state;
     for (const b of s.buildings) if (b.jam > 0 && --b.jam === 0) this.event('good', `The ${BUILDINGS[b.kind].name.toLowerCase()} is running again, as if nothing had happened.`);
     if (s.rover) for (const a of s.anomalies) this.study(a, s.rover);
+    this.strayStep();
     const m = s.missing;
     if (!m) return this.vanish();
     const at = m.trail[m.trail.length - 1];
@@ -2144,6 +2173,51 @@ export class Game {
     s.missing = null;
     if (this.reveal(at.x, at.y, REVEAL_ROBOT) > 0) this.checkDiscoveries();
     this.event('warn', `Robot #${r.id} found, wrapped in glowing filaments. Nothing attacked it: it has been opened, and studied.`);
+  }
+
+  /** The robot they studied leaves its work, now and then, and walks toward the burrow that had it. */
+  private strayStep(): void {
+    const s = this.state;
+    const st = s.stray;
+    if (!st) return;
+    if (s.crewLanded || st.left <= 0) { s.stray = null; return; }
+    if (s.tick < st.next) return;
+    const r = s.robots.find((x) => x.id === st.robot);
+    if (!r) { s.stray = null; return; }
+    // Not while it is out, charging or carrying something: it waits for a quiet moment.
+    if (r.dead || r.down || r.held || r.task?.type === 'charge' || this.carrying(r)) { st.next = s.tick + 50; return; }
+    let n: Nest | undefined;
+    let nd = Infinity;
+    for (const x of this.liveNests()) {
+      const c = nestCenter(x);
+      const d = dist2(r.x, r.y, c.x, c.y);
+      if (d < nd) { nd = d; n = x; }
+    }
+    if (!n) { s.stray = null; return; }
+    const c = nestCenter(n);
+    const d = Math.max(1, Math.floor(Math.sqrt(nd)));
+    const go = Math.max(0, Math.min(STRAY_DIST * TILE, d - 2 * TILE));
+    const x = r.x + Math.trunc(((c.x - r.x) * go) / d);
+    const y = r.y + Math.trunc(((c.y - r.y) * go) / d);
+    this.dropTask(r);
+    r.task = { type: 'stray', x, y, until: s.tick + STRAY_TICKS, there: false };
+    st.left--;
+    st.next = s.tick + STRAY_EVERY;
+    s.stats.strays++;
+    this.event('warn', `Robot #${r.id} dropped what it was doing and is walking to the ${this.dir(x, y)}. Nobody sent it.`);
+  }
+
+  /** Robot `r`, taken by burrow `n`, comes out of it on their side. */
+  private turn(r: Robot, n: Nest, hp: number, dmg: number): void {
+    const s = this.state;
+    const a = this.spawnAlien(n, 'assault', 4, hp, dmg, 'turned');
+    a.robot = r;
+    r.task = null;
+    r.down = 0;
+    r.held = false;
+    r.reclaim = false;
+    s.stats.robotsTurned++;
+    this.event('bad', `Robot #${r.id} came out of the ${this.dir(a.x, a.y)} burrow with them. Its lamps are red, and it does not answer.`);
   }
 
   /** One robot, working alone far out, stops answering. */
@@ -2282,6 +2356,7 @@ export class Game {
       wx: c.x,
       wy: c.y,
       seen: false,
+      robot: null,
     };
     this.state.aliens.push(a);
     return a;
@@ -2321,6 +2396,31 @@ export class Game {
       }
       const dirs = nests.slice(0, Math.min(total, nests.length)).map((n) => this.dir(nestCenter(n).x, nestCenter(n).y));
       this.event('bad', `A large alien wave (${total}) is coming from the ${dirs.join(' and ')} burrow${dirs.length > 1 ? 's' : ''}!`);
+      const m = s.missing;
+      if (s.waveIndex === 1 && m) {
+        // Never found: it comes back with the first wave, from the burrow it was taken to.
+        const at = m.trail[m.trail.length - 1];
+        let n = nests[0];
+        for (const x of nests) if (dist2(at.x, at.y, nestCenter(x).x, nestCenter(x).y) < dist2(at.x, at.y, nestCenter(n).x, nestCenter(n).y)) n = x;
+        s.missing = null;
+        this.turn(m.robot, n, w.hp, w.dmg);
+      }
+    }
+  }
+
+  /** Robots taken after the crew landed come back, turned, when their time is up; with their burrow gone, they are lost. */
+  private returnTaken(): void {
+    const s = this.state;
+    if (!s.taken.length) return;
+    for (const t of [...s.taken]) {
+      if (s.tick < t.back) continue;
+      s.taken = s.taken.filter((x) => x !== t);
+      const n = this.nest(t.nest);
+      if (n && n.hp > 0) this.turn(t.robot, n, TURNED_HP, TURNED_DMG);
+      else {
+        this.ledger.transferAll(rAcc(t.robot), 'wreck');
+        this.event('warn', `Robot #${t.robot.id} went down with the burrow that had it.`);
+      }
     }
   }
 
@@ -2527,6 +2627,15 @@ export class Game {
     const s = this.state;
     for (const a of s.aliens) {
       if (a.hp > 0 || a.timer === -1) continue;
+      if (a.robot) {
+        // No specimen: the robot lies where it fell, for anyone to bring home.
+        const r = a.robot;
+        Object.assign(r, { x: a.x, y: a.y, hp: 0, dead: false, down: s.tick + DOWN_TICKS, task: null, charging: false, firing: 0, firingNest: 0, held: false, reclaim: true });
+        s.robots.push(r);
+        s.robots.sort((p, q) => p.id - q.id);
+        this.event('good', `Turned robot #${r.id} is down. Bring it to the lander and its controller can be written back.`);
+        continue;
+      }
       s.stats.aliensKilled++;
       const n = this.nest(a.nest);
       if (n && n.hp > 0) this.addHostility(n, HOST_KILL);
@@ -2556,10 +2665,30 @@ export class Game {
         continue;
       }
       if (s.tick < r.down) continue;
-      this.ledger.transferAll(rAcc(r), 'wreck');
       s.robots = s.robots.filter((x) => x !== r);
+      const n = s.crewLanded && !r.held ? this.capturer(r) : undefined;
+      if (n) {
+        // What it carried goes with it: its account stays its own until it comes back.
+        Object.assign(r, { down: 0, hp: ROBOT_HP, task: null, charging: false, firing: 0, firingNest: 0, reclaim: false });
+        s.taken.push({ robot: r, nest: n.id, back: s.tick + TURN_TICKS });
+        this.event('bad', `Robot #${r.id} was dragged into the ${this.dir(nestCenter(n).x, nestCenter(n).y)} burrow before anyone reached it.`);
+        continue;
+      }
+      this.ledger.transferAll(rAcc(r), 'wreck');
       this.event('bad', `Robot #${r.id} was not recovered in time and is lost.`);
     }
+  }
+
+  /** The standing burrow that takes robot `r`, lost within CAPTURE_DIST of it (the nearest, by id on a tie). */
+  private capturer(r: Robot): Nest | undefined {
+    let best: Nest | undefined;
+    let bd = CAPTURE_DIST * TILE * (CAPTURE_DIST * TILE);
+    for (const n of this.liveNests()) {
+      const c = nestCenter(n);
+      const d = dist2(r.x, r.y, c.x, c.y);
+      if (d <= bd && (!best || d < bd)) { bd = d; best = n; }
+    }
+    return best;
   }
 
   // ---------- crew and outcome ----------
@@ -3461,7 +3590,12 @@ export class Game {
           d.held = false;
           this.state.stats.robotsFreed++;
           this.state.research.points += HELD_POINTS;
+          if (!this.state.crewLanded) this.state.stray = { robot: d.id, next: this.state.tick + STRAY_FIRST, left: STRAY_TIMES };
           this.event('good', `Robot #${d.id} is back on its feet. Its memory holds six hours of a signal it never recorded. (+${HELD_POINTS} research)`);
+        } else if (d.reclaim) {
+          d.reclaim = false;
+          this.state.stats.robotsReclaimed++;
+          this.event('good', `Robot #${d.id} is ours again: its controller was written over, and we wrote it back.`);
         } else this.event('good', `Robot #${r.id} brought robot #${d.id} back and mended it.`);
         return this.dropTask(r);
       }
@@ -3584,6 +3718,16 @@ export class Game {
         if (!this.goTo(r, l)) return;
         this.handCore(r, l);
         return this.dropTask(r);
+      }
+      case 'stray': {
+        if (this.state.tick >= t.until) return this.dropTask(r);
+        if (t.there) return; // it stands still, facing them
+        r.active = true;
+        if (!this.walk(r, t.x, t.y, speed)) return;
+        t.there = true;
+        this.state.cairns.push({ x: r.x, y: r.y });
+        this.event('warn', `Robot #${r.id} stopped, stacked three stones and stood still, facing the ${this.dir(r.x, r.y)}. Its log shows nothing for those minutes.`);
+        return;
       }
       case 'study': {
         const a = this.state.anomalies.find((x) => x.id === t.anomaly);
