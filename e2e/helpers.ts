@@ -36,11 +36,17 @@ export function collectErrors(page: Page): string[] {
   return errors;
 }
 
-/** Opens the game on a fixed seed, with the ship already down (no rover prologue), at low graphics quality (several browsers share the machine), waits for the debug hook and pauses it. */
+/** Opens the game on a fixed seed, with the ship already down (no rover prologue) and the robots waiting for orders, at low graphics quality (several browsers share the machine), waits for the debug hook and pauses it. */
 export async function openGame(page: Page, seed: number): Promise<void> {
-  await page.goto(`/?seed=${seed}&rover=0&quality=low`);
+  await page.goto(`/?seed=${seed}&rover=0&auto=0&quality=low`);
   await page.waitForFunction(() => typeof window.game === 'function' && typeof window.view === 'function');
   await pause(page);
+}
+
+/** Opens one of the side panel's tabs. */
+export async function openTab(page: Page, id: 'plan' | 'build' | 'colony' | 'log'): Promise<void> {
+  await page.locator(`#tabbtn-${id}`).click();
+  await expect(page.locator(`#tab-${id}`)).toBeVisible();
 }
 
 export function speedButton(page: Page, v: 0 | 1 | 2 | 4): Locator {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { playScripted } from '../cli/plan.ts';
-import { careful, runStrategy } from '../cli/strategies.ts';
+import { guided, runStrategy } from '../cli/strategies.ts';
 import { TICKS_PER_SOL } from '../engine/constants.ts';
 import { Game } from '../engine/game.ts';
 import { Ledger } from '../engine/ledger.ts';
@@ -40,7 +40,7 @@ describe('simulation', () => {
   it('conserves energy and every material on every tick of a full match', () => {
     const g = new Game(1);
     // The scripted 'careful' player, audited after every single tick.
-    runStrategy(g, careful, 11_000, (gg) => {
+    runStrategy(g, guided, 11_000, (gg) => {
       const problems = gg.ledger.audit();
       if (problems.length) throw new Error(`tick ${gg.state.tick}: ${problems.join('; ')}`);
     });

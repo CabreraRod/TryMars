@@ -185,6 +185,19 @@ import {
   WEAPONS_2_RANGE,
   joulesPerTick,
   ANOMALIES,
+  ASSAY_TICKS,
+  ASSAY_W,
+  CORE_REACH,
+  CORE_TICKS,
+  DECOYS,
+  DECOY_MAX,
+  DECOY_MIN,
+  PLAN_EVERY,
+  ROVER_CORES,
+  ROVER_IDLE,
+  ROVER_UNLOAD,
+  SIGN_SPACING,
+  VETO_TICKS,
   ANOMALY_SPACING,
   FIND_DIST,
   HELD_DIST,
@@ -215,6 +228,7 @@ import { fnv1a } from './hash.ts';
 import { Ledger } from './ledger.ts';
 import { latchObjectives } from './objectives.ts';
 import { Paths } from './path.ts';
+import { planColony, type Focus, type Intent } from './planner.ts';
 import { Rng } from './rng.ts';
 import { FLAT, LANDER_CX, LANDER_CY, LANDER_TX, LANDER_TY, MOUNTAIN, generateWorld, type World } from './world.ts';
 
@@ -238,6 +252,8 @@ export interface Building {
   queue: number;
   /** Stopped by interference from a burrow: ticks left. */
   jam: number;
+  /** Why the robots decided to build it; empty when the player did. */
+  why: string;
 }
 
 export type Task =
@@ -257,6 +273,8 @@ export type Task =
   | { type: 'return' }
   /** Look closely at an anomaly. */
   | { type: 'study'; anomaly: number }
+  /** Drill a core at a prospect and take it to the lander. */
+  | { type: 'sample'; prospect: number; phase: 'go' | 'deliver' }
   /** Follow the trail of a robot that disappeared. */
   | { type: 'search' }
   /** Ordered: walk to a burrow and fire at it from ARMED_RANGE. */
@@ -289,6 +307,38 @@ export interface Robot {
   active: boolean;
   /** Wrapped in filaments: it was taken, and nobody has cut it free yet. */
   held: boolean;
+}
+
+/** Frost on the ground, or a rust-dark patch: a sign of ice or iron that may mean nothing. */
+export type Sign = 'frost' | 'rust';
+
+export interface Prospect {
+  id: number;
+  sign: Sign;
+  tx: number;
+  ty: number;
+  /** On explored ground. */
+  seen: boolean;
+  /** Where its core is: still in the ground, with a robot (`by`), with the rover, on the bench, or analysed. */
+  status: 'new' | 'robot' | 'rover' | 'bench' | 'done';
+  by: number;
+  /** Ticks of drilling, then of analysis. */
+  work: number;
+  /** The player asked for this one first. */
+  first: boolean;
+  /** Index of the deposit under it, -1 for none. The client must not show it before the analysis is done. */
+  deposit: number;
+}
+
+/** The robots in charge of building. */
+export interface Auto {
+  on: boolean;
+  focus: Focus;
+  /** What they want next, for the player to see. */
+  next: Intent | null;
+  vetoes: { kind: BuildingKind; until: number }[];
+  /** Turning points already passed (see planColony). */
+  stage: number;
 }
 
 /** Something in the ground that should not be there. */
@@ -393,6 +443,8 @@ export interface Drop {
 export interface Rover {
   x: number;
   y: number;
+  /** Ticks parked with nothing to do. */
+  idle: number;
   /** Where it is heading, or null when parked. */
   to: { x: number; y: number } | null;
 }
@@ -478,6 +530,8 @@ export interface State {
     tunnelsFilled: number;
     observersSeen: number;
     anomaliesStudied: number;
+    coresTaken: number;
+    coresAnalysed: number;
     meddled: number;
     robotsTaken: number;
     robotsFreed: number;
@@ -505,6 +559,10 @@ export interface State {
   hostilityFloor: number;
   /** Indices into world.iceClusters of the deposits found so far. */
   iceFound: number[];
+  /** The same for world.veins. */
+  oreFound: number[];
+  prospects: Prospect[];
+  auto: Auto;
   /** Specimens on the ground. */
   drops: Drop[];
   /** Research points not yet spent, and the upgrades researched (in order). */
@@ -528,6 +586,12 @@ export type Order =
   | { type: 'rover'; tx: number; ty: number }
   /** Prologue: calls the cargo ship down, its top-left tile at (tx, ty). */
   | { type: 'land'; tx: number; ty: number }
+  /** Drill this prospect before any other. */
+  | { type: 'sample'; id: number }
+  /** Puts the robots in charge of building, or takes it back. */
+  | { type: 'auto'; on: boolean }
+  /** What the robots should favour. */
+  | { type: 'focus'; focus: Focus }
   /** An armed robot walks to a discovered burrow and fires at it until it collapses. */
   | { type: 'attack'; robotId: number; nestId: number }
   /** Cancels a robot's current job (an attack included) and sends it back to the lander. */
@@ -640,7 +704,7 @@ export function nestCenter(n: { tx: number; ty: number }): { x: number; y: numbe
 }
 
 /** Whole-tile distance between two tiles, floored. */
-function tileDist(ax: number, ay: number, bx: number, by: number): number {
+export function tileDist(ax: number, ay: number, bx: number, by: number): number {
   return Math.floor(Math.sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by)));
 }
 
@@ -669,7 +733,7 @@ export function robotSpeed(r: Robot): number {
  * Version of the simulation rules. Bump it whenever a change can alter the
  * outcome of an existing order log (balance, rules, RNG use); saves record it.
  */
-export const GAME_VERSION = '0.11.0';
+export const GAME_VERSION = '0.12.1';
 
 export class Game {
   state: State;
@@ -724,7 +788,7 @@ export class Game {
       outcome: null,
       outcomeReason: '',
       waveIndex: 0,
-      stats: { waterMade: 0, o2Made: 0, partsPrinted: 0, stoneMined: 0, oreMined: 0, metalMade: 0, toolsFitted: 0, aliensKilled: 0, robotsBuilt: 0, repairs: 0, bermsBuilt: 0, outpostKg: 0, robotsRecovered: 0, tunnelsOpened: 0, tunnelsFilled: 0, observersSeen: 0, anomaliesStudied: 0, meddled: 0, robotsTaken: 0, robotsFreed: 0, raids: 0, specimens: 0, nestsDestroyed: 0, co2Captured: 0, ch4Made: 0, foodMade: 0, modulesMade: 0 },
+      stats: { waterMade: 0, o2Made: 0, partsPrinted: 0, stoneMined: 0, oreMined: 0, metalMade: 0, toolsFitted: 0, aliensKilled: 0, robotsBuilt: 0, repairs: 0, bermsBuilt: 0, outpostKg: 0, robotsRecovered: 0, tunnelsOpened: 0, tunnelsFilled: 0, observersSeen: 0, anomaliesStudied: 0, coresTaken: 0, coresAnalysed: 0, meddled: 0, robotsTaken: 0, robotsFreed: 0, raids: 0, specimens: 0, nestsDestroyed: 0, co2Captured: 0, ch4Made: 0, foodMade: 0, modulesMade: 0 },
       objectivesDone: [],
       hashes: [],
       explored: new Array<number>(MAP_W * MAP_H).fill(0),
@@ -735,9 +799,14 @@ export class Game {
       threat: 1,
       hostilityFloor: 0,
       iceFound: [],
+      oreFound: [],
+      prospects: [],
+      auto: { on: false, focus: 'balanced', next: null, vetoes: [], stage: 0 },
       drops: [],
       research: { points: 0, done: [] },
     };
+    this.mapDeposits();
+    this.setupProspects();
     if (opts.prologue) this.setupRover();
     else {
       this.unpackLander();
@@ -859,6 +928,167 @@ export class Game {
     }
   }
 
+  /** Which deposit each tile belongs to, or -1. */
+  private iceOf = new Int8Array(MAP_W * MAP_H).fill(-1);
+  private veinOf = new Int8Array(MAP_W * MAP_H).fill(-1);
+  private mapDeposits(): void {
+    this.world.iceClusters.forEach((c, k) => { for (const i of c.tiles) if (this.iceOf[i] < 0) this.iceOf[i] = k; });
+    for (const t of this.world.mineralTiles) {
+      let bd = Infinity;
+      this.world.veins.forEach((v, k) => {
+        const d = (v.tx - t.tx) * (v.tx - t.tx) + (v.ty - t.ty) * (v.ty - t.ty);
+        if (d < bd) { bd = d; this.veinOf[t.ty * MAP_W + t.tx] = k; }
+      });
+    }
+  }
+  /** Ice the colony has proved with a core. What merely looks like it is a prospect. */
+  iceKnown(tx: number, ty: number): boolean {
+    const k = this.iceOf[ty * MAP_W + tx];
+    return k >= 0 && this.state.iceFound.includes(k);
+  }
+  oreKnown(tx: number, ty: number): boolean {
+    const k = this.veinOf[ty * MAP_W + tx];
+    return k >= 0 && this.state.oreFound.includes(k);
+  }
+
+  /** One sign on every deposit, and some with nothing under them. Its own random stream, shuffled so ids give nothing away. */
+  private setupProspects(): void {
+    const s = this.state;
+    const rng = new Rng(s.seed ^ 0x71c3b5);
+    const list: { sign: Sign; tx: number; ty: number; deposit: number }[] = [];
+    this.world.iceClusters.forEach((c, deposit) => {
+      const own = c.tiles.filter((i) => this.iceOf[i] === deposit && this.world.ground[i] !== MOUNTAIN);
+      if (!own.length) return;
+      const i = own[rng.int(own.length)];
+      list.push({ sign: 'frost', tx: i % MAP_W, ty: Math.floor(i / MAP_W), deposit });
+    });
+    this.world.veins.forEach((_, deposit) => {
+      const own = this.world.mineralTiles.filter((t) => this.veinOf[t.ty * MAP_W + t.tx] === deposit);
+      if (own.length) list.push({ sign: 'rust', ...own[rng.int(own.length)], deposit });
+    });
+    for (const sign of ['frost', 'rust'] as const) {
+      for (let n = 0, guard = 0; n < DECOYS && guard < 400; guard++) {
+        const tx = rng.int(MAP_W);
+        const ty = rng.int(MAP_H);
+        const i = ty * MAP_W + tx;
+        const d = tileDist(tx, ty, LANDER_CX, LANDER_CY);
+        if (d < DECOY_MIN || d > DECOY_MAX || this.world.ground[i] === MOUNTAIN || this.iceOf[i] >= 0 || this.veinOf[i] >= 0) continue;
+        if (list.some((p) => tileDist(p.tx, p.ty, tx, ty) < SIGN_SPACING) || this.world.nests.some((q) => tileDist(q.tx, q.ty, tx, ty) < SIGN_SPACING)) continue;
+        list.push({ sign, tx, ty, deposit: -1 });
+        n++;
+      }
+    }
+    for (let i = list.length - 1; i > 0; i--) {
+      const j = rng.int(i + 1);
+      [list[i], list[j]] = [list[j], list[i]];
+    }
+    s.prospects = list.map((p, i) => ({ id: i + 1, ...p, seen: false, status: 'new', by: 0, work: 0, first: false }));
+  }
+
+  /** Cores in the rover's hands, the bench in the lander, and cores lost on the way. */
+  private prospecting(): void {
+    const s = this.state;
+    const L = this.ledger;
+    const v = s.rover;
+    const l = this.lander();
+    if (v) {
+      const aboard = s.prospects.filter((p) => p.status === 'rover');
+      if (l && aboard.length && dist2(v.x, v.y, this.cx * TILE, this.cy * TILE) <= ROVER_UNLOAD * ROVER_UNLOAD) {
+        for (const p of aboard) { L.post('core', 'rover', bAcc(l), 1); p.status = 'bench'; p.work = 0; }
+        this.event('info', `The rover handed over ${aboard.length} core${aboard.length > 1 ? 's' : ''} for analysis.`);
+      } else if (aboard.length < ROVER_CORES) {
+        const p = s.prospects.find((x) => x.seen && x.status === 'new' && dist2(v.x, v.y, x.tx * TILE + 50, x.ty * TILE + 50) <= CORE_REACH * CORE_REACH);
+        if (p && this.drill(p)) {
+          L.post('core', 'ground', 'rover', 1);
+          p.status = 'rover';
+          const where = `${p.sign === 'frost' ? 'the frost' : 'the dark patch'} to the ${this.dir(p.tx * TILE, p.ty * TILE)}`;
+          this.event('info', `The rover has a core from ${where}. ${l ? 'Take it to the lander to be analysed.' : 'It can be analysed once the ship is down.'}`);
+        }
+      }
+    }
+    // Its carrier is gone for good: the place can be drilled again.
+    for (const p of s.prospects) if (p.status === 'robot' && !this.robot(p.by) && s.missing?.robot.id !== p.by) { p.status = 'new'; p.work = 0; }
+    const p = s.prospects.find((x) => x.status === 'bench');
+    if (!p || !l) return;
+    L.post('J', bAcc(l), 'used', Math.min(this.stock(l, 'J'), joulesPerTick(ASSAY_W)));
+    p.work += s.buildings.some((b) => b.kind === 'lab' && b.built && b.enabled) ? 2 : 1;
+    if (p.work < ASSAY_TICKS) return;
+    L.post('core', bAcc(l), 'analysed', 1);
+    p.status = 'done';
+    s.stats.coresAnalysed++;
+    const where = `to the ${this.dir(p.tx * TILE + 50, p.ty * TILE + 50)}, ${tileDist(p.tx, p.ty, this.cx, this.cy)} tiles from the lander`;
+    if (p.deposit < 0) this.event('warn', `Core analysed: ${p.sign === 'frost' ? 'only frozen CO2, no water' : 'only dust, too poor in iron'}. Nothing to dig ${where}.`);
+    else if (p.sign === 'frost') {
+      s.iceFound.push(p.deposit);
+      this.event('good', `Core analysed: water ice, ${where}.`);
+    } else {
+      s.oreFound.push(p.deposit);
+      this.event('good', `Core analysed: rich iron ore, ${where}.`);
+    }
+  }
+  /** One tick of drilling at `p`; true when the core is out. */
+  private drill(p: Prospect): boolean {
+    if (++p.work < CORE_TICKS) return false;
+    p.work = 0;
+    p.first = false;
+    this.state.stats.coresTaken++;
+    return true;
+  }
+
+  /** The next prospect for robot `r`: what the player asked for, then the kind the colony lacks, then the nearest. */
+  private sampleJob(r: Robot, only?: 'first' | 'lacking'): Task | null {
+    const s = this.state;
+    const lacks = (p: Prospect) => (p.sign === 'frost' ? !s.iceFound.length : !s.oreFound.length);
+    // Not in a burrow's territory, unless asked to or nothing else is left to try for what the colony lacks.
+    const safe = (p: Prospect) => !this.territoryAt(p.tx, p.ty)?.inside;
+    const stuck = (p: Prospect) => lacks(p) && !s.prospects.some((q) => q.sign === p.sign && q.seen && q.status !== 'done' && safe(q));
+    const free = s.prospects.filter((p) => p.seen && p.status === 'new' && (p.first || safe(p) || stuck(p))
+      && (only !== 'first' || p.first) && (only !== 'lacking' || lacks(p)) && !this.reservedBy((t) => t.type === 'sample' && t.prospect === p.id));
+    const p = this.nearest(r, free.filter((x) => x.first), nestCenter) ?? this.nearest(r, free.filter(lacks), nestCenter) ?? this.nearest(r, free, nestCenter);
+    return p ? { type: 'sample', prospect: p.id, phase: 'go' } : null;
+  }
+
+  /** While the robots are in charge: apply what they decide, and give an idle rover something to do. */
+  private direct(): void {
+    const s = this.state;
+    const v = s.rover;
+    if (v) {
+      v.idle = v.to ? 0 : v.idle + 1;
+      if (v.idle >= ROVER_IDLE) {
+        v.idle = 0;
+        const aboard = s.prospects.filter((p) => p.status === 'rover').length;
+        const open = s.prospects.filter((x) => x.seen && x.status === 'new' && !this.territoryAt(x.tx, x.ty)?.inside && !this.reservedBy((t) => t.type === 'sample' && t.prospect === x.id));
+        const p = open.length ? open.reduce((a, b) => (dist2(v.x, v.y, b.tx * TILE, b.ty * TILE) < dist2(v.x, v.y, a.tx * TILE, a.ty * TILE) ? b : a)) : undefined;
+        if (aboard && (aboard >= ROVER_CORES || !p || !s.iceFound.length || !s.oreFound.length)) v.to = { x: this.cx * TILE, y: this.cy * TILE + 200 };
+        else if (p) v.to = nestCenter(p);
+        else if (!s.iceFound.length || !s.oreFound.length) {
+          // No signs left to try: look further out, at the nearest ground nobody has seen.
+          let bd = Infinity;
+          for (let ty = 1; ty < MAP_H - 1; ty++) {
+            for (let tx = 1; tx < MAP_W - 1; tx++) {
+              if (s.explored[ty * MAP_W + tx] || this.world.ground[ty * MAP_W + tx] === MOUNTAIN) continue;
+              const d = dist2(v.x, v.y, tx * TILE + 50, ty * TILE + 50);
+              if (d < bd) { bd = d; v.to = { x: tx * TILE + 50, y: ty * TILE + 50 }; }
+            }
+          }
+        }
+      }
+    }
+    if (s.tick % PLAN_EVERY !== 0) return;
+    s.auto.vetoes = s.auto.vetoes.filter((x) => x.until > s.tick);
+    const plan = planColony(this);
+    s.auto.next = plan.next;
+    for (const { order, why } of plan.orders) {
+      this.applyOrder(order);
+      if (order.type === 'priority') s.auto.stage = s.act >= 2 ? 3 : s.auto.stage + 1;
+      if (order.type !== 'place') continue;
+      const b = this.occupied(order.tx, order.ty);
+      if (!b) continue;
+      b.why = why ?? '';
+      this.event('info', `The robots are building: ${BUILDINGS[b.kind].name.toLowerCase()}. ${b.why}.`);
+    }
+  }
+
   /** Places the anomalies once the landing site is known, from a random stream of their own. */
   private setupAnomalies(): void {
     const s = this.state;
@@ -885,7 +1115,7 @@ export class Game {
 
   private setupRover(): void {
     const s = this.state;
-    s.rover = { x: LANDER_CX * TILE, y: LANDER_CY * TILE, to: null };
+    s.rover = { x: LANDER_CX * TILE, y: LANDER_CY * TILE, to: null, idle: 0 };
     this.setupNests();
     this.reveal(s.rover.x, s.rover.y, REVEAL_ROVER + 1);
     s.candidates = this.pickCandidates();
@@ -902,7 +1132,7 @@ export class Game {
     const score = near(this.world.iceTiles) * 3 + mountain + near(this.world.mineralTiles) + Math.max(0, 16 - nest) * 3;
     let verdict: SiteVerdict = 'good';
     for (let y = ty - 1; y <= ty + 2; y++) {
-      for (let x = tx - 1; x <= tx + 2; x++) if (this.world.ground[y * MAP_W + x] !== FLAT || this.isIce(x, y)) verdict = 'uneven';
+      for (let x = tx - 1; x <= tx + 2; x++) if (this.world.ground[y * MAP_W + x] !== FLAT) verdict = 'uneven';
     }
     if (verdict === 'good' && nest < SITE_NEST_DIST) verdict = 'burrow';
     if (verdict === 'good' && mountain > SITE_MOUNTAIN_DIST) verdict = 'far';
@@ -968,6 +1198,7 @@ export class Game {
       firing: 0,
       queue: 0,
       jam: 0,
+      why: '',
     };
     if (kind === 'lander') b.hp = BUILDINGS.lander.hp;
     this.state.buildings.push(b);
@@ -1172,7 +1403,7 @@ export class Game {
     if (all.length >= OUTPOST_MAX) return `At most ${OUTPOST_MAX} outposts`;
     if (tileDist(tx, ty, this.cx, this.cy) < OUTPOST_MIN_DIST) return `Too close to the lander: at least ${OUTPOST_MIN_DIST} tiles`;
     if (all.some((b) => tileDist(tx, ty, b.tx, b.ty) < OUTPOST_SPACING)) return 'Too close to another outpost';
-    if (!this.depositAt(tx, ty)) return 'Needs ice or an ore vein right beside it';
+    if (!this.depositAt(tx, ty)) return 'Needs ice or iron ore right beside it, proved by a core';
     return null;
   }
   /** What an outpost on tile (tx, ty) digs: the commoner of ice and minerals on it and around it (ice on ties). */
@@ -1181,9 +1412,9 @@ export class Game {
     let ore = 0;
     for (let y = ty - 1; y <= ty + 1; y++) {
       for (let x = tx - 1; x <= tx + 1; x++) {
-        if (!this.isExplored(x, y)) continue;
-        if (this.isIce(x, y)) ice++;
-        else if (this.world.minerals[y * MAP_W + x]) ore++;
+        if (x < 0 || y < 0 || x >= MAP_W || y >= MAP_H) continue;
+        if (this.iceKnown(x, y)) ice++;
+        else if (this.oreKnown(x, y)) ore++;
       }
     }
     return ice + ore === 0 ? null : ice >= ore ? 'ice' : 'ore';
@@ -1237,11 +1468,13 @@ export class Game {
     const cy = ty + 1;
     const mountain = this.nearestKnown(this.world.mountainTiles, cx, cy);
     const nest = this.nearestKnown(this.state.nests.filter((n) => n.discovered), cx, cy, true);
+    // Signs not yet ruled out: nothing is proved before the first cores.
+    const signs = (sign: Sign) => this.state.prospects.filter((p) => p.sign === sign && p.seen && (p.status !== 'done' || p.deposit >= 0));
     const out: SiteReport = {
       why: null,
       mountain,
-      ice: this.nearestKnown(this.world.iceTiles, cx, cy),
-      minerals: this.nearestKnown(this.world.mineralTiles, cx, cy),
+      ice: this.nearestKnown(signs('frost'), cx, cy, true),
+      minerals: this.nearestKnown(signs('rust'), cx, cy, true),
       nest,
     };
     // The ship needs its 2x2 pad and one clear tile all around.
@@ -1251,7 +1484,7 @@ export class Game {
       for (let x = tx - 1; x <= tx + 2; x++) {
         if (x < 0 || y < 0 || x >= MAP_W || y >= MAP_H) out.why = 'Too close to the edge of the survey area';
         else if (!this.isExplored(x, y)) unseen = true;
-        else if (this.world.ground[y * MAP_W + x] !== FLAT || this.isIce(x, y)) uneven = true;
+        else if (this.world.ground[y * MAP_W + x] !== FLAT) uneven = true;
       }
     }
     if (out.why) return out;
@@ -1345,6 +1578,10 @@ export class Game {
   carryKg(r: Robot): number {
     return r.tools.includes('cargo') ? 40 : 20;
   }
+  /** What a robot takes on one haul: a full load if hauling is its specialty, half otherwise. */
+  private loadKg(r: Robot): number {
+    return skilled(r, 'haul') ? this.carryKg(r) : Math.floor(this.carryKg(r) / 2);
+  }
   hashState(): string {
     return fnv1a(JSON.stringify(this.state));
   }
@@ -1375,6 +1612,8 @@ export class Game {
         const b = this.building(o.id);
         if (!b || b.kind === 'lander') return;
         const l = this.lander();
+        // The robots take it as a no, for a while.
+        if (s.auto.on) s.auto.vetoes.push({ kind: b.kind, until: s.tick + VETO_TICKS });
         if (b.built && b.kind !== 'berm') {
           // Dismantled: part of what it is made of comes back, with what it held (its charge is lost).
           L.post('J', bAcc(b), 'curtailed', this.stock(b, 'J'));
@@ -1393,6 +1632,18 @@ export class Game {
       }
       case 'priority':
         s.priorities[o.category] = Math.max(0, Math.min(5, Math.floor(o.value)));
+        return;
+      case 'sample': {
+        const p = s.prospects.find((x) => x.id === o.id);
+        if (p && p.seen && p.status === 'new') p.first = true;
+        return;
+      }
+      case 'auto':
+        s.auto.on = o.on;
+        s.auto.next = null;
+        return;
+      case 'focus':
+        s.auto.focus = o.focus;
         return;
       case 'minerMode':
         s.minerMode = o.mode;
@@ -1489,7 +1740,9 @@ export class Game {
     this.pending = [];
 
     this.roverStep();
+    this.prospecting();
     if (s.act === 0) return this.prologueStep();
+    if (s.auto.on) this.direct();
 
     this.updateBerms();
     if (s.tick % REVEAL_EVERY === 0) this.updateFog();
@@ -1631,15 +1884,15 @@ export class Game {
       const m = this.world.mountainTiles.find((t) => ex[t.ty * MAP_W + t.tx] === 1);
       if (m) {
         s.mountainFound = true;
-        this.event('good', `Mountain sighted to the ${this.dir(m.tx * TILE, m.ty * TILE)}. Veins of iron ore surface along its foot.`);
+        this.event('good', `Mountain sighted to the ${this.dir(m.tx * TILE, m.ty * TILE)}. If there is iron, most of it will be along its foot.`);
       }
     }
-    this.world.iceClusters.forEach((c, i) => {
-      if (s.iceFound.includes(i) || !c.tiles.some((t) => ex[t] === 1)) return;
-      s.iceFound.push(i);
-      const d = tileDist(c.tx, c.ty, this.cx, this.cy);
-      this.event('good', `Water ice located to the ${this.dir(c.tx * TILE + TILE / 2, c.ty * TILE + TILE / 2)}${s.act === 0 ? ' of the rover' : `, ${d} tiles from the lander`}.`);
-    });
+    for (const p of s.prospects) {
+      if (p.seen || ex[p.ty * MAP_W + p.tx] !== 1) continue;
+      p.seen = true;
+      const ice = p.sign === 'frost';
+      this.event('info', `${ice ? 'Frost on the ground' : 'A dark, rusty patch'} to the ${this.dir(p.tx * TILE + 50, p.ty * TILE + 50)}. It could be ${ice ? 'ice' : 'iron ore'}: only a core will tell.`);
+    }
     for (const a of s.anomalies) {
       if (a.seen || s.act === 0 || !this.isExplored(a.tx, a.ty)) continue;
       a.seen = true;
@@ -1684,6 +1937,8 @@ export class Game {
   private scoutJob(r: Robot): Task | null {
     const s = this.state;
     if (s.missing && s.tick >= s.missing.since + SEARCH_DELAY && !this.reservedBy((t) => t.type === 'search')) return { type: 'search' };
+    const core = this.sampleJob(r);
+    if (core) return core;
     const odd = this.nearest(r, s.anomalies.filter((a) => a.seen && !a.done && !this.reservedBy((t) => t.type === 'study' && t.anomaly === a.id)), nestCenter);
     if (odd) return { type: 'study', anomaly: odd.id };
     const others: { tx: number; ty: number }[] = [];
@@ -2509,7 +2764,10 @@ export class Game {
       if (b.kind === 'robotbay' && b.built && b.enabled && b.queue > 0 && this.stock(b, 'parts') >= ROBOT_BAY_PARTS)
         demands.push({ amount: joulesPerTick(BUILDINGS.robotbay.power), to: bAcc(b), reserve: FACTORY_RESERVE, b });
     }
-    for (const b of s.buildings) {
+    // Life support before industry: the plants that make water and oxygen draw first, then the rest in id order.
+    const lifeFirst = (b: Building) => (b.kind === 'waterplant' ? 0 : b.kind === 'electrolyzer' ? 1 : 2);
+    const byNeed = s.buildings.slice().sort((x, y) => lifeFirst(x) - lifeFirst(y) || x.id - y.id);
+    for (const b of byNeed) {
       if (BUILDINGS[b.kind].recipe && b.built && b.enabled && !b.jam && this.canWork(b))
         demands.push({ amount: joulesPerTick(BUILDINGS[b.kind].power), to: 'used', reserve: FACTORY_RESERVE, b });
       else if (b.kind === 'lab' && b.built && b.enabled && (b.work > 0 || this.stock(b, 'specimen') >= 1))
@@ -2757,6 +3015,8 @@ export class Game {
       const at = f && this.mendingPlace(f);
       if (f && at) return { type: 'recover', target: f.id, phase: 'go', work: 0, at: at.id };
     }
+    const asked = this.sampleJob(r, 'first');
+    if (asked) return asked;
     const cats = JOB_CATEGORIES.filter((c) => this.state.priorities[c] > 0)
       .map((c, i) => ({ c, score: this.state.priorities[c] * 10 + (skilled(r, c) ? 20 : 0) - i }))
       .sort((a, b) => b.score - a.score);
@@ -2829,7 +3089,8 @@ export class Game {
       const b = this.nearest(r, hurt, buildingCenter);
       if (b) return { type: 'repair', target: b.id, phase: 'fetch', work: 0 };
     }
-    if (c === 'mine') return this.mineJob(r);
+    // Nothing to dig until somebody finds out where: that is mining work too.
+    if (c === 'mine') return (this.reservedBy((t) => t.type === 'sample') ? null : this.sampleJob(r, 'lacking')) ?? this.mineJob(r);
     if (c === 'scout') return this.scoutJob(r);
     if (c === 'haul') {
       // Act 1: specimens first, but one collector at a time so life-support hauling goes on.
@@ -2839,9 +3100,12 @@ export class Game {
         const t = this.collectJob(r);
         if (t) return t;
       }
-      const jobs = this.haulJobs().filter(
-        (j) => !this.reservedBy((t) => t.type === 'haul' && t.from === j.from && t.material === j.material),
-      );
+      // One hauler for each load waiting, so a far plant is not left full while robots stand idle.
+      const jobs = this.haulJobs().filter((j) => {
+        let going = 0;
+        for (const x of this.state.robots) if (x.task?.type === 'haul' && x.task.phase === 'pickup' && x.task.from === j.from && x.task.material === j.material) going += this.loadKg(x);
+        return this.stock(this.building(j.from)!, j.material) * KG_PER_UNIT[j.material] > going;
+      });
       const j = this.nearest(r, jobs, (x) => buildingCenter(this.building(x.from)!));
       if (j) return { type: 'haul', from: j.from, to: j.to, material: j.material, phase: 'pickup' };
       if (act2 && !this.reservedBy((t) => t.type === 'collect')) return this.collectJob(r);
@@ -2937,7 +3201,7 @@ export class Game {
     let best: { tx: number; ty: number } | undefined;
     let bd = Infinity;
     for (const it of what === 'ice' ? this.world.iceTiles : this.world.mineralTiles) {
-      if (!this.isExplored(it.tx, it.ty) || (what === 'ore' && this.occupied(it.tx, it.ty))) continue;
+      if (!(what === 'ice' ? this.iceKnown(it.tx, it.ty) : this.oreKnown(it.tx, it.ty)) || (what === 'ore' && this.occupied(it.tx, it.ty))) continue;
       let d = dist2(dc.x, dc.y, it.tx * TILE + 50, it.ty * TILE + 50);
       if (this.territoryAt(it.tx, it.ty)?.inside) d *= 4;
       if (d < bd) { bd = d; best = it; }
@@ -3056,6 +3320,15 @@ export class Game {
     return jobs;
   }
 
+  /** Puts the core a robot carries on the lander's bench. */
+  private handCore(r: Robot, l: Building): void {
+    const q = this.cargo(r, 'core');
+    if (!q) return;
+    const p = this.state.prospects.find((x) => x.status === 'robot' && x.by === r.id);
+    this.ledger.post('core', rAcc(r), p ? bAcc(l) : 'analysed', q);
+    if (p) { p.status = 'bench'; p.work = 0; }
+  }
+
   private goTo(r: Robot, b: Building): boolean {
     const c = buildingCenter(b);
     const off = ((r.id % 5) - 2) * 18;
@@ -3073,6 +3346,7 @@ export class Game {
       case 'return': {
         if (!l) return this.dropTask(r);
         if (!this.goTo(r, l)) return;
+        this.handCore(r, l);
         for (const m of MATERIALS) if (m !== 'J') L.post(m, rAcc(r), bAcc(l), this.cargo(r, m));
         return this.dropTask(r);
       }
@@ -3288,6 +3562,29 @@ export class Game {
         if (this.reveal(r.x, r.y, REVEAL_ROBOT) > 0) this.checkDiscoveries();
         return this.dropTask(r);
       }
+      case 'sample': {
+        const p = this.state.prospects.find((x) => x.id === t.prospect);
+        if (!p || !l) return this.dropTask(r);
+        r.active = true;
+        if (t.phase === 'go') {
+          if (p.status !== 'new') return this.dropTask(r);
+          const c = nestCenter(p);
+          if (dist2(r.x, r.y, c.x, c.y) > 60 * 60) {
+            this.walk(r, c.x, c.y, speed);
+            return;
+          }
+          if (fast('mine')) p.work++;
+          if (!this.drill(p)) return;
+          L.post('core', 'ground', rAcc(r), 1);
+          p.status = 'robot';
+          p.by = r.id;
+          t.phase = 'deliver';
+          return;
+        }
+        if (!this.goTo(r, l)) return;
+        this.handCore(r, l);
+        return this.dropTask(r);
+      }
       case 'study': {
         const a = this.state.anomalies.find((x) => x.id === t.anomaly);
         if (!a || a.done) return this.dropTask(r);
@@ -3344,8 +3641,7 @@ export class Game {
         if (t.phase === 'pickup') {
           if (!from || !to) return this.dropTask(r);
           if (!this.goTo(r, from)) return;
-          const kg = fast('haul') ? this.carryKg(r) : Math.floor(this.carryKg(r) / 2);
-          const q = Math.min(Math.floor(kg / KG_PER_UNIT[t.material]), this.stock(from, t.material));
+          const q = Math.min(Math.floor(this.loadKg(r) / KG_PER_UNIT[t.material]), this.stock(from, t.material));
           if (q <= 0) return this.dropTask(r);
           L.post(t.material, bAcc(from), rAcc(r), q);
           t.phase = 'deliver';

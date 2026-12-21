@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { careful, runStrategy } from '../cli/strategies.ts';
+import { guided, runStrategy } from '../cli/strategies.ts';
 import { BUILDINGS, DISMANTLE_PCT, KG_PER_UNIT, ORE_PILE_KG, type BuildingKind, type Material } from '../engine/constants.ts';
 import { Game, bAcc, rAcc, type Building } from '../engine/game.ts';
 import { currentObjective } from '../engine/objectives.ts';
@@ -10,6 +10,9 @@ const steps = (g: Game, n: number) => { for (let i = 0; i < n; i++) g.step(); };
 function lab(jobs: Partial<Record<'build' | 'repair' | 'mine' | 'haul' | 'scout', number>> = {}): Game {
   const g = new Game(1);
   g.state.explored.fill(1);
+  g.state.iceFound = g.world.iceClusters.map((_, i) => i);
+  g.state.oreFound = g.world.veins.map((_, i) => i);
+  for (const p of g.state.prospects) p.status = 'done';
   for (const n of g.state.nests) n.hp = 0;
   for (const c of ['scout', 'mine', 'haul', 'build', 'repair'] as const) g.order({ type: 'priority', category: c, value: jobs[c] ?? 0 });
   g.step();
@@ -137,16 +140,16 @@ describe('the opening', () => {
   it('asks for power, then stone, then ore before any ice', () => {
     const g = new Game(3);
     const seen: string[] = [];
-    runStrategy(g, careful, 2500, (x) => { const id = currentObjective(x)?.mission.id; if (id && seen.at(-1) !== id) seen.push(id); });
+    runStrategy(g, guided, 2500, (x) => { const id = currentObjective(x)?.mission.id; if (id && seen.at(-1) !== id) seen.push(id); });
     expect(seen[0]).toBe('power');
     expect(seen.indexOf('water')).toBeGreaterThan(-1);
     for (const before of ['power', 'ore']) if (seen.includes(before)) expect(seen.indexOf(before)).toBeLessThan(seen.indexOf('water'));
   });
 
-  it('gets its first metal by sol 2 over several maps', () => {
+  it('gets its first metal by sol 3.5 over several maps', () => {
     for (const seed of [1, 3, 5, 8]) {
       const g = new Game(seed);
-      runStrategy(g, careful, 2000);
+      runStrategy(g, guided, 3500);
       expect(g.state.stats.metalMade, `seed ${seed}`).toBeGreaterThan(0);
     }
   });

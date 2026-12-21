@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Game } from '../engine/game.ts';
-import { careful, roverPilot } from '../cli/strategies.ts';
+import { guided, roverPilot } from '../cli/strategies.ts';
 import { pickVoice } from '../web/control/control.ts';
 import { CUES, LANDING_LINES, dueLines, pastLines } from '../web/control/script.ts';
 import { tileAhead, turnTo } from '../web/view.ts';
@@ -14,7 +14,7 @@ function listen(seed: number, ticks: number) {
   hear();
   const pilot = roverPilot();
   while (g.inPrologue()) { for (const o of pilot(g)) g.order(o); g.step(); hear(); }
-  const play = careful(g);
+  const play = guided(g);
   while (g.state.tick < ticks && !g.state.outcome) { for (const o of play(g)) g.order(o); g.step(); if (g.state.tick % 5 === 0 || g.state.outcome) hear(); }
   return { g, heard, said };
 }
@@ -34,7 +34,7 @@ describe('Mission Control script', () => {
     const ids = heard.map((h) => h.id);
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids.slice(0, 2)).toEqual(['sites', 'drive']);
-    for (const id of ['mountain', 'descent', 'touchdown', 'stone', 'chain', 'metal', 'storm', 'crew']) expect(ids).toContain(id);
+    for (const id of ['mountain', 'descent', 'sign', 'touchdown', 'stone', 'chain', 'metal', 'storm', 'crew']) expect(ids).toContain(id);
     expect(ids.indexOf('descent')).toBeLessThan(ids.indexOf('touchdown'));
     expect(ids.indexOf('stone')).toBeLessThan(ids.indexOf('metal'));
     if (g.state.outcome) expect(ids).toContain(g.state.outcome);

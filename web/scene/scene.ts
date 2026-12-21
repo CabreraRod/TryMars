@@ -5,12 +5,18 @@
 // TILE and camera map pixels by PX.
 
 import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { TexturePass } from 'three/addons/postprocessing/TexturePass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { BUILDABLE, BUILDINGS, DESCENT_TICKS, LAB_TICKS, MAP_H, MAP_SURVEY_RADIUS, MAP_W, NEST_TERRITORY, TICKS_PER_SOL, TILE, TOOL_IDS, TUNNEL_DIG, TURRET_RANGE, type BuildingKind, type Tool } from '../../engine/constants.ts';
 import { buildingCenter, inDustStorm, levelOf, nestCenter, sunFactor, timeOfDay, type Building, type Game, type Nest } from '../../engine/game.ts';
 import type { Fx } from '../fx.ts';
 import { LEVEL_COLORS, MAP_PX, PX, chasing, lineTiles, nearestIceDeposit, type View } from '../view.ts';
-import { Instance, MATERIALS, anomalyModel, buildingModel, dragModel, tubeModel, wrapModel, creatureModel, nestModel, robotModel, roverModel, ruinModel, shipModel, specimenModel, tunnelModel, type Model } from './models.ts';
+import { Particles } from './particles.ts';
+import { Instance, MATERIALS, setBevels, anomalyModel, buildingModel, dragModel, flagModel, tubeModel, wrapModel, creatureModel, nestModel, robotModel, roverModel, ruinModel, shipModel, specimenModel, tunnelModel, type Model } from './models.ts';
 import { Landing } from './landing.ts';
 import { Terrain } from './terrain.ts';
 
@@ -19,8 +25,41 @@ const DEG = Math.PI / 180;
 /** Debris pieces drawn at once. */
 const MAX_DEBRIS = 160;
 const DUST_COUNT = 700;
+/** Wheel marks the ground remembers, and grains in a dust devil. */
+const TRACKS = 700;
+const DEVIL = 150;
+/** Lamps that light the ground around them at night: the closest lit buildings to the camera's focus. */
+const LAMPS = 6;
+/**
+ * Last pass, straight to the screen: tone mapping, colour space and the grade in one go. Warm highlights,
+ * cool shadows, darker corners, and grain that hides banding.
+ */
+const FINISH = {
+  uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uNight: { value: 0 } },
+  vertexShader: 'varying vec2 vUv;\nvoid main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float uTime; uniform float uNight; varying vec2 vUv;
+    void main() {
+      gl_FragColor = vec4(texture2D(tDiffuse, vUv).rgb, 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+      vec3 c = gl_FragColor.rgb;
+      float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+      c = mix(vec3(l), c, 0.97 - uNight * 0.22);
+      // Night: the dust-lit ground sinks into blue, while lamps (the bright parts) keep their warmth.
+      c *= mix(vec3(1.0), vec3(0.72, 0.74, 0.95), uNight * (1.0 - smoothstep(0.45, 0.9, l)));
+      c = mix(c, c * c * (3.0 - 2.0 * c), 0.2);
+      c += mix(vec3(-0.008, 0.002, 0.016), vec3(0.01, 0.004, -0.008), smoothstep(0.1, 0.7, l));
+      vec2 d = vUv - 0.5;
+      c *= 1.0 - dot(d, d) * 0.36;
+      c += (fract(sin(dot(vUv * 917.0 + uTime, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.012;
+      gl_FragColor = vec4(c, 1.0);
+    }`,
+};
+
 /** Milliseconds between frames at low quality, so a software renderer leaves the CPU to the game. */
 const LOW_FRAME_MS = 200;
+/** Contact shadows are drawn up to this camera distance, tiles; from further away nobody could see them. */
+const AO_REACH = 30;
 
 interface Mover { inst: Instance; x: number; z: number; yaw: number; yawTo: number; seen: number; stride: number; gait: number }
 interface Placed { inst: Instance; plan: Instance | null; halo: THREE.Mesh; y: number; seen: number; spin: number }
@@ -66,6 +105,28 @@ export class Scene3D {
   private drags = new Map<string, Instance>();
   private tubes = new Map<string, Instance>();
   private lifeMat: THREE.MeshBasicMaterial;
+  /** Signs of ice and iron on the ground, and the flag left once a core was taken. */
+  private signs = new Map<number, { patch: THREE.Mesh; flag: Instance | null }>();
+  private frostMat: THREE.MeshBasicMaterial;
+  private rustMat: THREE.MeshBasicMaterial;
+  private tracks: THREE.InstancedMesh;
+  private trackNo = 0;
+  private lastTrack = { x: -99, z: 0 };
+  private devil: THREE.Points;
+  /** Bloom, on machines with a GPU: light sources glow, painted surfaces do not. */
+  private composer: EffectComposer | null = null;
+  private ao: GTAOPass | null = null;
+  private aoOff = false;
+  private grade: ShaderPass | null = null;
+  /** The scene itself, antialiased; only this target pays for it, the passes after it work on plain ones. */
+  private shot: THREE.WebGLRenderTarget | null = null;
+  private particles: Particles;
+  private lamps: THREE.PointLight[] = [];
+  /** The rover's headlights. */
+  private beamLight = new THREE.SpotLight('#fff0d8', 0, 14, 0.55, 0.6, 1.4);
+  /** Tick last frame, and when it last changed: nothing smokes while the game is paused. */
+  private seenTick = 0;
+  private movedAt = 0;
   private armed = new Map<number, THREE.Mesh>();
   private armedGeo = new THREE.RingGeometry(0.38, 0.43, 32).rotateX(-Math.PI / 2).translate(0, 0.08, 0);
   private armedMat = new THREE.MeshBasicMaterial({ color: '#ff5a5a', toneMapped: false });
@@ -94,6 +155,7 @@ export class Scene3D {
     const gpu = String(info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
     this.low = quality === 'low' || (quality !== 'high' && /swiftshader|llvmpipe|software|basic render/i.test(gpu));
     this.ratio = this.low ? 0.5 : Math.min(window.devicePixelRatio || 1, 2);
+    setBevels(!this.low);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.shadowMap.enabled = !this.low;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -102,15 +164,16 @@ export class Scene3D {
     if (!this.low) {
       const pmrem = new THREE.PMREMGenerator(this.renderer);
       this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-      this.scene.environmentIntensity = 0.28;
+      this.scene.environmentIntensity = 0.4;
       pmrem.dispose();
     }
     this.scene.fog = this.fog;
     this.scene.background = this.fog.color;
     this.sun.castShadow = !this.low;
-    this.sun.shadow.mapSize.set(2048, 2048);
-    this.sun.shadow.bias = -0.0006;
-    this.sun.shadow.normalBias = 0.04;
+    this.sun.shadow.mapSize.set(4096, 4096);
+    this.sun.shadow.bias = -0.0005;
+    this.sun.shadow.normalBias = 0.03;
+    this.sun.shadow.radius = 2.2;
     this.scene.add(this.sun, this.sun.target, this.sky, this.things);
 
     // A soft pool of warm light, for buildings at night.
@@ -153,6 +216,52 @@ export class Scene3D {
 
     this.lifeMat = new THREE.MeshBasicMaterial({ map: soft, color: '#1fd8c4', transparent: true, opacity: 0.4, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
 
+    this.frostMat = new THREE.MeshBasicMaterial({ map: soft, color: '#e6f4ff', transparent: true, opacity: 0.75, depthWrite: false });
+    this.rustMat = new THREE.MeshBasicMaterial({ map: soft, color: '#3a120a', transparent: true, opacity: 0.8, depthWrite: false });
+    this.tracks = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.09, 0.2).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#4a2114', transparent: true, opacity: 0.2, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), TRACKS);
+    this.tracks.count = 0;
+    this.tracks.frustumCulled = false;
+    const grains = new THREE.BufferGeometry();
+    grains.setAttribute('position', new THREE.BufferAttribute(new Float32Array(DEVIL * 3), 3));
+    this.devil = new THREE.Points(grains, new THREE.PointsMaterial({ map: soft, color: '#e8b08a', size: 0.7, transparent: true, opacity: 0.2, depthWrite: false }));
+    this.devil.frustumCulled = false;
+    this.devil.visible = false;
+    this.scene.add(this.tracks, this.devil);
+    this.particles = new Particles(soft);
+    this.scene.add(this.particles.group);
+    if (!this.low) {
+      for (let i = 0; i < LAMPS; i++) {
+        const l = new THREE.PointLight('#ffb566', 0, 4.2, 1.6);
+        this.lamps.push(l);
+        this.scene.add(l);
+      }
+      this.scene.add(this.beamLight, this.beamLight.target);
+    }
+    if (!this.low) {
+      this.shot = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
+      this.composer = new EffectComposer(this.renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false }));
+      this.composer.addPass(new TexturePass(this.shot.texture));
+      // Contact shadows: where things meet the ground and each other. See-through things take no part in them.
+      this.ao = new GTAOPass(this.scene, this.camera, 1, 1);
+      this.ao.updateGtaoMaterial({ radius: 0.42, distanceExponent: 1.4, thickness: 1.2, scale: 1.3, samples: 8, screenSpaceRadius: false });
+      this.ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 4, rings: 2, samples: 8 });
+      this.ao.blendIntensity = 0.95;
+      const ao = this.ao as unknown as { scene: THREE.Scene; _overrideVisibility: () => void; _visibilityCache: THREE.Object3D[] };
+      ao._overrideVisibility = () => {
+        ao.scene.traverse((o) => {
+          const m = (o as THREE.Mesh).material as THREE.Material | undefined;
+          if (!o.visible || !m || !((o as THREE.Points).isPoints || m.transparent || m.depthTest === false)) return;
+          o.visible = false;
+          ao._visibilityCache.push(o);
+        });
+      };
+      this.composer.addPass(this.ao);
+      this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(256, 256), 0.42, 0.55, 1.15));
+      this.grade = new ShaderPass(FINISH);
+      this.composer.addPass(this.grade);
+      MATERIALS.glow.color.setScalar(2.3); // bright enough for the bloom to pick up, and only these are
+    }
+
     this.debris = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: '#4a403b', roughness: 1 }), MAX_DEBRIS);
     this.debris.count = 0;
     this.debris.frustumCulled = false;
@@ -175,6 +284,11 @@ export class Scene3D {
     if (size.x !== w || size.y !== h || this.renderer.getPixelRatio() !== this.ratio) {
       this.renderer.setPixelRatio(this.ratio);
       this.renderer.setSize(w, h, false);
+      this.composer?.setPixelRatio(this.ratio);
+      this.composer?.setSize(w, h);
+      this.shot?.setSize(Math.round(w * this.ratio), Math.round(h * this.ratio));
+      // Half size is plenty for something this soft, and a quarter of the work.
+      this.ao?.setSize(Math.round((w * this.ratio) / 2), Math.round((h * this.ratio) / 2));
     }
     this.camera.aspect = w / h;
     const rover = this.rover.get(0);
@@ -337,6 +451,10 @@ export class Scene3D {
     this.things.clear();
     for (const m of [this.buildings, this.robots, this.rover, this.aliens, this.drops, this.nests, this.mouths, this.crates, this.armed, this.marks, this.wraps, this.drags, this.tubes]) m.clear();
     for (const a of this.anomalies.values()) a.halo.geometry.dispose();
+    for (const s of this.signs.values()) s.patch.geometry.dispose();
+    this.signs.clear();
+    this.tracks.count = this.trackNo = 0;
+    this.particles.clear();
     this.anomalies.clear();
     this.beams = [];
     this.ghost = null;
@@ -695,6 +813,179 @@ export class Scene3D {
     }
   }
 
+  private syncSigns(g: Game): void {
+    for (const p of g.state.prospects) {
+      if (!p.seen) continue;
+      let e = this.signs.get(p.id);
+      const x = p.tx + 0.5;
+      const z = p.ty + 0.5;
+      if (!e) {
+        e = { patch: this.decal(x, z, 2.6, p.sign === 'frost' ? this.frostMat : this.rustMat), flag: null };
+        this.things.add(e.patch);
+        this.signs.set(p.id, e);
+      }
+      // Proved ground is drawn by the terrain; a place with nothing in it fades to its flag.
+      e.patch.visible = p.status !== 'done';
+      const taken = p.status !== 'new';
+      if (taken && !e.flag) {
+        e.flag = this.instance(flagModel(p.sign === 'frost'));
+        e.flag.root.position.set(x, this.height(x, z), z);
+        e.flag.root.rotation.y = p.id;
+      } else if (!taken && e.flag) { this.things.remove(e.flag.root); e.flag = null; }
+    }
+  }
+
+  /** Two lines of marks behind the rover, the oldest ones wiped first. */
+  private layTracks(): void {
+    const v = this.rover.get(0);
+    if (!v || this.mode === 'intro') return;
+    const dx = v.x - this.lastTrack.x;
+    const dz = v.z - this.lastTrack.z;
+    if (dx * dx + dz * dz < 0.04) return;
+    const far = dx * dx + dz * dz > 4;
+    this.lastTrack = { x: v.x, z: v.z };
+    if (far) return;
+    const m = new THREE.Matrix4();
+    for (const s of [-1, 1]) {
+      const x = v.x + Math.cos(v.yaw) * 0.33 * s;
+      const z = v.z - Math.sin(v.yaw) * 0.33 * s;
+      const h = (a: number, b: number) => this.height(x + a, z + b);
+      // Lies on the slope: its normal from the heights around it.
+      const n = new THREE.Vector3(h(-0.1, 0) - h(0.1, 0), 0.2, h(0, -0.1) - h(0, 0.1)).normalize();
+      const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), n).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), v.yaw));
+      this.tracks.setMatrixAt(this.trackNo, m.compose(new THREE.Vector3(x, h(0, 0) + 0.025, z), q, new THREE.Vector3(1, 1, 1)));
+      this.trackNo = (this.trackNo + 1) % TRACKS;
+      this.tracks.count = Math.min(TRACKS, Math.max(this.tracks.count, this.trackNo || TRACKS));
+    }
+    this.tracks.instanceMatrix.needsUpdate = true;
+  }
+
+  /** A dust devil that wanders across the plain by day, when there is no storm. */
+  private spinDevil(now: number): void {
+    const t = now / 1000;
+    const turn = Math.floor(t / 70);
+    const u = (t % 70) / 45; // seen for 45 seconds, gone for 25
+    this.devil.visible = !this.low && u < 1 && this.mood.dark < 0.3 && this.mood.storm < 0.1 && this.mode !== 'intro';
+    if (!this.devil.visible) return;
+    const x = 6 + ((turn * 17) % 36) + u * 10 + Math.sin(t * 0.7) * 1.2;
+    const z = 6 + ((turn * 23) % 32) + Math.cos(t * 0.5) * 1.5;
+    const p = this.devil.geometry.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < DEVIL; i++) {
+      const h = ((i / DEVIL) * 6 + t * (0.5 + (i % 5) * 0.12)) % 6;
+      const r = 0.14 + h * 0.13 + (i % 3) * 0.05;
+      const a = t * (6 - h * 0.5) + i * 2.4;
+      p.setXYZ(i, Math.cos(a) * r + Math.sin(t + h * 0.6) * h * 0.08, h, Math.sin(a) * r);
+    }
+    p.needsUpdate = true;
+    this.devil.position.set(x, this.height(x, z), z);
+    (this.devil.material as THREE.PointsMaterial).opacity = 0.2 * Math.min(1, u * 8, (1 - u) * 8);
+  }
+
+  /** Builds the shaders for night as well as day, so dusk does not stutter. */
+  private warmUp(): void {
+    const lights = [...this.lamps, this.beamLight];
+    const now = lights[0].visible;
+    for (const l of lights) l.visible = !now;
+    this.renderer.compile(this.scene, this.camera);
+    for (const l of lights) l.visible = now;
+  }
+
+  /** Lamps on the closest lit buildings, and the rover's headlights, once it gets dark. */
+  private syncLamps(g: Game, view: View): void {
+    if (this.low) return;
+    const on = Math.min(1, this.mood.dark * 1.3 + this.mood.storm * 0.6);
+    const span = MAP_PX / view.zoom / PX;
+    const fx = view.camX / PX + span / 2;
+    const fz = view.camY / PX + span / 2;
+    const lit = on < 0.05 ? [] : g.state.buildings
+      .filter((b) => b.built && b.kind !== 'solar' && b.kind !== 'berm' && this.buildings.get(b.id)?.halo.visible)
+      .map((b) => ({ b, c: centre(b) }))
+      .map((e) => ({ ...e, d: (e.c.x - fx) ** 2 + (e.c.z - fz) ** 2 }))
+      .sort((p, q) => p.d - q.d);
+    this.lamps.forEach((l, i) => {
+      const e = lit[i];
+      l.intensity = e ? on * (e.b.kind === 'lander' ? 2.6 : e.b.kind === 'battery' ? 0.5 : 1.5) : 0;
+      if (!e) return;
+      l.color.set(e.b.kind === 'smelter' ? '#ff7a2c' : e.b.kind === 'battery' ? '#7dffb0' : '#ffb566');
+      l.position.set(e.c.x + 0.1, this.buildings.get(e.b.id)!.y + (e.b.kind === 'lander' ? 1.1 : 0.85), e.c.z + 0.62);
+    });
+    const v = this.rover.get(0);
+    this.beamLight.intensity = v && v.inst.root.visible ? on * 12 : 0;
+    // By day they are left out altogether: every lamp costs time on every pixel.
+    const dusk = on > 0.02;
+    if (this.beamLight.visible !== dusk) for (const l of [...this.lamps, this.beamLight]) l.visible = dusk;
+    if (!v) return;
+    const y = this.height(v.x, v.z);
+    this.beamLight.position.set(v.x + Math.sin(v.yaw) * 0.45, y + 0.45, v.z + Math.cos(v.yaw) * 0.45);
+    this.beamLight.target.position.set(v.x + Math.sin(v.yaw) * 5, y, v.z + Math.cos(v.yaw) * 5);
+  }
+
+  /** What rises, drips and sparks around the colony. Only while time runs. */
+  private syncParticles(g: Game, now: number, dt: number): void {
+    const s = g.state;
+    if (s.tick !== this.seenTick) { this.seenTick = s.tick; this.movedAt = now; }
+    const p = this.particles;
+    const often = (perSecond: number) => Math.random() < perSecond * dt;
+    if (!this.low && now - this.movedAt < 400) {
+      for (const b of s.buildings) {
+        const e = this.buildings.get(b.id);
+        if (!e) continue;
+        const c = centre(b);
+        if (!b.built) {
+          // Assembly: welding light and a little dust.
+          if (b.progress > 0 && often(9)) p.sparks.emit(c.x, e.y + 0.1 + Math.random() * 0.5, c.z, { n: 3, spread: 0.3, stray: 0.9, v: [0, 0.5, 0], life: 0.45, size: [0.05, 0.02], color: '#ffd9a0', alpha: 1, fall: 3.5 });
+          if (b.progress > 0 && often(5)) p.haze.emit(c.x, e.y + 0.05, c.z, { n: 1, spread: 0.45, v: [0, 0.12, 0], stray: 0.1, life: 1.6, size: [0.25, 0.9], color: '#c98a64', alpha: 0.22 });
+          continue;
+        }
+        if (!b.powered) continue;
+        if (b.kind === 'smelter' && often(9)) p.haze.emit(c.x + 0.2, e.y + 0.88, c.z - 0.3, { n: 1, spread: 0.03, v: [0.16, 0.55, -0.04], stray: 0.06, life: 3.4, size: [0.14, 0.95], color: '#7a6a60', alpha: 0.3 });
+        if (b.kind === 'smelter' && often(3)) p.sparks.emit(c.x - 0.1, e.y + 0.72, c.z - 0.04, { n: 2, spread: 0.08, v: [0, 0.8, 0], stray: 0.35, life: 0.8, size: [0.045, 0.01], color: '#ff9a3c', alpha: 1, fall: 1.4 });
+        if (b.kind === 'printer' && often(2.4)) p.sparks.emit(c.x + 0.1, e.y + 0.3, c.z + 0.28, { n: 4, spread: 0.02, v: [0, 0.4, 0.2], stray: 0.6, life: 0.4, size: [0.04, 0.01], color: '#ffc27a', alpha: 1, fall: 3 });
+        if ((b.kind === 'waterplant' || b.kind === 'electrolyzer' || b.kind === 'sabatier') && often(3)) p.haze.emit(c.x, e.y + 0.75, c.z - 0.1, { n: 1, spread: 0.05, v: [0.1, 0.4, 0], stray: 0.05, life: 1.8, size: [0.08, 0.55], color: '#e8e4e0', alpha: 0.2 });
+        if (b.kind === 'co2capture' && often(6)) p.haze.emit(c.x, e.y + 0.6, c.z, { n: 1, spread: 0.2, v: [0, 0.9, 0], stray: 0.12, life: 1, size: [0.1, 0.5], color: '#d8c4b4', alpha: 0.14 });
+        if (b.firing) {
+          const t = s.aliens.find((a) => a.id === b.firing);
+          if (!t) continue;
+          const tx = t.x / TILE;
+          const tz = t.y / TILE;
+          const l = Math.hypot(tx - c.x, tz - c.z) || 1;
+          if (often(14)) p.sparks.emit(c.x + ((tx - c.x) / l) * 0.66, e.y + 0.63, c.z + ((tz - c.z) / l) * 0.66, { n: 1, life: 0.1, size: [0.55, 0.25], color: '#ffb45a', alpha: 1 });
+          if (often(12)) p.sparks.emit(tx, this.height(tx, tz) + 0.25, tz, { n: 3, spread: 0.08, v: [0, 0.9, 0], stray: 1, life: 0.4, size: [0.06, 0.02], color: '#ff8a4a', alpha: 1, fall: 4 });
+        }
+      }
+      // Feet, wheels and drills.
+      for (const r of s.robots) {
+        const m = this.robots.get(r.id);
+        if (!m || r.dead || r.down) continue;
+        if (m.gait > 0.4 && often(7)) p.haze.emit(m.x, this.height(m.x, m.z) + 0.04, m.z, { n: 1, spread: 0.08, v: [0, 0.1, 0], stray: 0.05, life: 1, size: [0.12, 0.42], color: '#cf8d66', alpha: 0.24 });
+        const digs = (r.task?.type === 'mine' && r.task.phase === 'dig') || (r.task?.type === 'sample' && r.task.phase === 'go' && m.gait < 0.15);
+        if (digs && often(14)) p.haze.emit(m.x + Math.sin(m.yaw) * 0.25, this.height(m.x, m.z) + 0.06, m.z + Math.cos(m.yaw) * 0.25, { n: 2, spread: 0.06, v: [0, 0.6, 0], stray: 0.35, life: 0.9, size: [0.08, 0.4], color: '#b8734e', alpha: 0.4, fall: 0.9 });
+      }
+      for (const a of s.aliens) {
+        const m = this.aliens.get(a.id);
+        if (m && m.inst.root.visible && a.role !== 'observer' && m.gait > 0.3 && often(10)) p.haze.emit(m.x, this.height(m.x, m.z) + 0.05, m.z, { n: 1, spread: 0.2, v: [0, 0.16, 0], stray: 0.1, life: 1.3, size: [0.2, 0.75], color: '#b97a58', alpha: 0.26 });
+      }
+      const v = this.rover.get(0);
+      if (v && v.gait > 0.3 && this.mode !== 'intro' && often(34)) {
+        const side = Math.random() < 0.5 ? -0.33 : 0.33;
+        p.haze.emit(v.x - Math.sin(v.yaw) * 0.45 + Math.cos(v.yaw) * side, this.height(v.x, v.z) + 0.06, v.z - Math.cos(v.yaw) * 0.45 - Math.sin(v.yaw) * side, { n: 1, spread: 0.06, v: [-Math.sin(v.yaw) * 0.5, 0.35, -Math.cos(v.yaw) * 0.5], stray: 0.2, life: 1.9, size: [0.18, 1.1], color: '#d69a74', alpha: 0.3 });
+      }
+      // The ship's exhaust drives the dust away in a ring as it comes down.
+      if (this.ship && this.ship.up < 9) {
+        const near = 1 - this.ship.up / 9;
+        for (let i = 0; i < 4; i++) {
+          if (!often(90 * near)) continue;
+          const a = Math.random() * Math.PI * 2;
+          p.haze.emit(g.cx + Math.cos(a) * 0.7, this.height(g.cx, g.cy) + 0.1, g.cy + Math.sin(a) * 0.7, { n: 1, v: [Math.cos(a) * 3.2, 0.5, Math.sin(a) * 3.2], stray: 0.5, life: 1.7, size: [0.5, 2.4], color: '#d69a74', alpha: 0.42 });
+        }
+      }
+    }
+    const h = this.canvas.clientHeight * this.ratio;
+    // Dust takes the light of the hour.
+    const light = new THREE.Color('#ffffff').lerp(new THREE.Color('#3a4468'), this.mood.dark * 0.85);
+    p.update(dt, h / (2 * Math.tan((FOV / 2) * DEG)), light);
+  }
+
   /** Pressure tubes and conduits between buildings that stand side by side. */
   private syncTubes(g: Game): void {
     const live = new Set<string>();
@@ -862,10 +1153,11 @@ export class Scene3D {
     }
     const c = (x: string, y: string, t: number) => new THREE.Color(x).lerp(new THREE.Color(y), t);
     this.sun.color.copy(c('#ffd8ae', '#8fa9ff', m.dark)).lerp(new THREE.Color('#ff9a50'), m.storm * 0.6);
-    this.sun.intensity = (4.2 + (1.15 - 4.2) * m.dark) * (1 - m.storm * 0.6);
+    this.sun.intensity = (4.1 + (0.85 - 4.1) * m.dark) * (1 - m.storm * 0.6);
     this.sky.color.copy(c('#f0c3a2', '#5f7fd8', m.dark)).lerp(new THREE.Color('#e08a4a'), m.storm * 0.7);
     this.sky.groundColor.copy(c('#7a3a22', '#1c1a38', m.dark));
-    this.sky.intensity = 1.15 - m.dark * 0.15 + m.storm * 0.5;
+    this.sky.intensity = 1 - m.dark * 0.42 + m.storm * 0.5;
+    if (this.scene.environment) this.scene.environmentIntensity = 0.4 * (1 - m.dark * 0.7);
     this.fog.color.copy(c('#b4653c', '#141a38', m.dark)).lerp(c('#b8652f', '#3a2530', m.dark), m.storm);
     if (this.mode === 'map') {
       this.fog.near = this.dist * (1.25 - m.storm * 0.75);
@@ -946,21 +1238,42 @@ export class Scene3D {
     this.syncMouths(g, now);
     this.syncEvidence(g, now);
     this.syncTubes(g);
+    this.syncSigns(g);
+    this.layTracks();
+    this.spinDevil(now);
+    this.syncLamps(g, view);
+    if (this.ao && !this.aoOff) this.ao.enabled = this.dist < AO_REACH;
+    if (this.frameNo === 3 && !this.low) this.warmUp();
+    this.syncParticles(g, now, dt);
     this.syncGuides(g, view, now);
     this.syncDebris(fx);
     this.light(g.state.tick, view, dt, now);
     // Shadows are half the cost of a frame and nothing here moves fast: redraw them every other frame.
     this.renderer.shadowMap.needsUpdate = this.frameNo % 2 === 0 || this.frameNo < 4;
-    this.renderer.render(this.scene, this.camera);
+    if (this.composer) {
+      this.grade!.uniforms.uTime.value = (now / 1000) % 61;
+      this.grade!.uniforms.uNight.value = this.mood.dark;
+      this.renderer.setRenderTarget(this.shot);
+      this.renderer.render(this.scene, this.camera);
+      this.renderer.setRenderTarget(null);
+      this.composer.render();
+    }
+    else this.renderer.render(this.scene, this.camera);
     return true;
   }
 
-  /** Gives up resolution, then shadow detail, when the machine cannot hold about 30 frames a second. */
+  /** Gives up shadow detail, resolution and contact shadows, in that order, when the machine cannot hold about 45 frames a second. */
   private tune(ms: number): void {
     if (this.low || document.hidden || ms > 400) return; // a long gap is a background tab, not a slow GPU
     this.slow = this.slow * 0.97 + ms * 0.03;
-    if (this.slow < 36 || this.frameNo % 90 !== 0) return;
-    if (this.ratio > 1) this.ratio = 1;
+    if (this.slow < 23 || this.frameNo % 120 !== 0) return; // short of about 45 frames a second
+    if (this.ao && !this.aoOff && this.slow > 30) { this.aoOff = true; this.ao.enabled = false; }
+    else if (this.sun.shadow.mapSize.x > 2048) {
+      this.sun.shadow.mapSize.set(2048, 2048);
+      this.sun.shadow.map?.dispose();
+      this.sun.shadow.map = null;
+    } else if (this.ratio > 1) this.ratio = 1;
+    else if (this.ao && !this.aoOff) { this.aoOff = true; this.ao.enabled = false; }
     else if (this.sun.shadow.mapSize.x > 1024) {
       this.sun.shadow.mapSize.set(1024, 1024);
       this.sun.shadow.map?.dispose();

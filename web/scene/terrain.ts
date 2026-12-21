@@ -235,8 +235,9 @@ export class Terrain {
     const { map, normal } = detailTextures();
     const mat = low
       ? new THREE.MeshLambertMaterial({ vertexColors: true, map })
-      : new THREE.MeshStandardMaterial({ vertexColors: true, map, normalMap: normal, normalScale: new THREE.Vector2(0.9, 0.9), roughness: 0.96, metalness: 0 });
-    this.patch(mat, true);
+      // Dust has no shine: the cheaper material looks the same, and it fills most of the screen.
+      : new THREE.MeshLambertMaterial({ vertexColors: true, map, normalMap: normal, normalScale: new THREE.Vector2(1.1, 1.1) });
+    this.patch(mat, true, low);
     const ground = new THREE.Mesh(this.groundGeometry(low), mat);
     ground.receiveShadow = true;
     ground.castShadow = true;
@@ -249,7 +250,7 @@ export class Terrain {
     this.ore.frustumCulled = false;
     this.ore.castShadow = true;
     this.owned.push(oreGeo, oreMat, this.ore);
-    this.group.add(ground, this.rocks(low), this.ore);
+    this.group.add(ground, ...this.rocks(low), this.ore);
   }
 
   dispose(): void {
@@ -270,8 +271,8 @@ export class Terrain {
   }
 
   private groundGeometry(low: boolean): THREE.BufferGeometry {
-    const xs = Terrain.axis(MAP_W, low ? 72 : 168, low ? 22 : 72);
-    const zs = Terrain.axis(MAP_H, low ? 72 : 168, low ? 22 : 72);
+    const xs = Terrain.axis(MAP_W, low ? 72 : 196, low ? 22 : 46);
+    const zs = Terrain.axis(MAP_H, low ? 72 : 196, low ? 22 : 46);
     const nx = xs.length;
     const nz = zs.length;
     const pos = new Float32Array(nx * nz * 3);
@@ -321,35 +322,52 @@ export class Terrain {
     return g;
   }
 
-  private rocks(low: boolean): THREE.InstancedMesh {
-    const count = low ? 250 : 1500;
-    const geo = new THREE.IcosahedronGeometry(1, 0);
-    const mat = new THREE.MeshLambertMaterial({ color: '#8a452d', flatShading: true });
-    this.patch(mat, false);
-    const mesh = new THREE.InstancedMesh(geo, mat, count);
-    const m = new THREE.Matrix4();
-    const q = new THREE.Quaternion();
-    const e = new THREE.Euler();
+  /** Boulders with worn faces, and many small stones made of far fewer triangles. */
+  private rocks(low: boolean): THREE.InstancedMesh[] {
     const s = this.seed + 99;
-    for (let i = 0; i < count; i++) {
-      const inside = i % 3 !== 0;
-      const x = inside ? hash(i, 1, s) * MAP_W : -25 + hash(i, 1, s) * (MAP_W + 50);
-      const z = inside ? hash(i, 2, s) * MAP_H : -25 + hash(i, 2, s) * (MAP_H + 30);
-      const onMap = x > -1 && z > -1 && x < MAP_W + 1 && z < MAP_H + 1;
-      // Small stones on the map, so they never look like an obstacle; boulders only outside.
-      const r = onMap ? 0.03 + hash(i, 3, s) ** 4 * 0.11 : 0.1 + hash(i, 3, s) ** 3 * 0.8;
-      q.setFromEuler(e.set(hash(i, 4, s) * 6, hash(i, 5, s) * 6, hash(i, 6, s) * 6));
-      m.compose(new THREE.Vector3(x, this.heights.at(x, z) + r * 0.2, z), q, new THREE.Vector3(r, r * 0.75, r * (0.8 + hash(i, 7, s) * 0.6)));
-      mesh.setMatrixAt(i, m);
-    }
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    this.owned.push(geo, mat, mesh);
-    return mesh;
+    const pale = new THREE.Color('#9c5c3f');
+    const dark = new THREE.Color('#4a2a20');
+    const make = (count: number, detail: number, size: (i: number, onMap: boolean) => number, off: number): THREE.InstancedMesh => {
+      const geo = new THREE.IcosahedronGeometry(1, detail);
+      const gp = geo.getAttribute('position');
+      // Every corner pushed in or out by where it is, so shared corners stay together.
+      for (let i = 0; i < gp.count; i++) {
+        const [a, b, c] = [gp.getX(i), gp.getY(i), gp.getZ(i)].map((v) => Math.round(v * 100));
+        const k = 0.72 + hash(a, b * 7 + c, 5) * 0.42;
+        gp.setXYZ(i, gp.getX(i) * k, gp.getY(i) * k, gp.getZ(i) * k);
+      }
+      geo.computeVertexNormals();
+      const mat = new THREE.MeshLambertMaterial({ color: '#ffffff', flatShading: true });
+      this.patch(mat, false);
+      const mesh = new THREE.InstancedMesh(geo, mat, count);
+      const m = new THREE.Matrix4();
+      const q = new THREE.Quaternion();
+      const e = new THREE.Euler();
+      for (let n = 0; n < count; n++) {
+        const i = n + off;
+        const inside = i % 3 !== 0;
+        const x = inside ? hash(i, 1, s) * MAP_W : -25 + hash(i, 1, s) * (MAP_W + 50);
+        const z = inside ? hash(i, 2, s) * MAP_H : -25 + hash(i, 2, s) * (MAP_H + 30);
+        const onMap = x > -1 && z > -1 && x < MAP_W + 1 && z < MAP_H + 1;
+        const r = size(i, onMap);
+        q.setFromEuler(e.set(hash(i, 4, s) * 6, hash(i, 5, s) * 6, hash(i, 6, s) * 6));
+        m.compose(new THREE.Vector3(x, this.heights.at(x, z) + r * 0.2, z), q, new THREE.Vector3(r, r * 0.75, r * (0.8 + hash(i, 7, s) * 0.6)));
+        mesh.setMatrixAt(n, m);
+        mesh.setColorAt(n, pale.clone().lerp(dark, hash(i, 8, s) ** 1.6));
+      }
+      mesh.receiveShadow = true;
+      this.owned.push(geo, mat, mesh);
+      return mesh;
+    };
+    // On the map nothing is big enough to look like an obstacle.
+    const big = make(low ? 120 : 420, 1, (i, onMap) => (onMap ? 0.06 + hash(i, 3, s) ** 3 * 0.13 : 0.15 + hash(i, 3, s) ** 3 * 0.8), 0);
+    const small = make(low ? 150 : 2400, 0, (i, onMap) => (onMap ? 0.018 + hash(i, 3, s) ** 3 * 0.045 : 0.06 + hash(i, 3, s) ** 2 * 0.16), 5000);
+    big.castShadow = true;
+    return [big, small];
   }
 
   /** Adds fog of war, ice, the survey sectors and the placement grid to a standard material. */
-  private patch(mat: THREE.Material, ground: boolean): void {
+  private patch(mat: THREE.Material, ground: boolean, low = true): void {
     mat.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, this.uniforms);
       sh.vertexShader = sh.vertexShader
@@ -384,6 +402,19 @@ export class Terrain {
           ${ground ? 'diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.36, 0.08), smoothstep(0.25, 0.7, marsMask.b) * 0.6);\n          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.1, 0.75, 0.3), marsMask.a * uSites * 0.45);' : ''}
           diffuseColor.rgb *= mix(vec3(0.36, 0.31, 0.36), vec3(1.0), max(max(marsMask.r, (1.0 - marsIn) * 0.75), 1.0 - uVeil));`)
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.4, marsIceK);');
+      if (ground && !low) {
+        sh.fragmentShader = sh.fragmentShader
+          // The same sand again, finer and turned, close to the camera; and broad tones that hide the repeat.
+          .replace('#include <map_fragment>', `#include <map_fragment>
+            float marsNearK = 1.0 - smoothstep(6.0, 26.0, length(vViewPosition));
+            mat2 marsTurn = mat2(0.8, -0.6, 0.6, 0.8);
+            float marsFine = texture2D(map, marsTurn * vMars.xz * 0.83).r;
+            float marsBroad = texture2D(map, marsTurn * vMars.xz * 0.021).r;
+            diffuseColor.rgb *= mix(1.0, 0.3 + marsFine * 1.12, marsNearK * 0.8) * (0.74 + marsBroad * 0.4);`)
+          .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+            vec3 marsBump = texture2D(normalMap, marsTurn * vMars.xz * 1.27).xyz * 2.0 - 1.0;
+            normal = normalize(normal + (tbn[0] * marsBump.x + tbn[1] * marsBump.y) * 1.5 * marsNearK);`);
+      }
       if (ground) {
         sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', `
           // Survey sectors: bright over unexplored ground, a hint elsewhere.
@@ -402,7 +433,7 @@ export class Terrain {
   updateMask(g: Game): void {
     let count = 0;
     for (const e of g.state.explored) count += e;
-    const key = `${g.state.seed}|${count}`;
+    const key = `${g.state.seed}|${count}|${g.state.iceFound.length}|${g.state.oreFound.length}`;
     if (key === this.maskKey) return;
     this.maskKey = key;
     const W = MAP_W * MASK_K;
@@ -434,8 +465,8 @@ export class Terrain {
       return a;
     };
     const ex = channel((i) => (g.state.explored[i] ? 255 : 0));
-    const ice = channel((i) => (g.state.explored[i] && g.world.ice[i] ? 255 : 0));
-    const min = channel((i) => (g.state.explored[i] && g.world.minerals[i] ? 255 : 0));
+    const ice = channel((i) => (g.iceKnown(i % MAP_W, Math.floor(i / MAP_W)) ? 255 : 0));
+    const min = channel((i) => (g.oreKnown(i % MAP_W, Math.floor(i / MAP_W)) ? 255 : 0));
     const data = this.mask.image.data as Uint8Array;
     for (let i = 0; i < W * H; i++) {
       data[i * 4] = ex[i];
@@ -448,7 +479,7 @@ export class Terrain {
     const q = new THREE.Quaternion();
     let n = 0;
     for (const t of this.world.mineralTiles) {
-      if (!g.isExplored(t.tx, t.ty)) continue;
+      if (!g.oreKnown(t.tx, t.ty)) continue;
       for (let k = 0; k < 3; k++) {
         const x = t.tx + 0.15 + hash(t.tx, t.ty, k + 5) * 0.7;
         const z = t.ty + 0.15 + hash(t.tx, t.ty, k + 25) * 0.7;

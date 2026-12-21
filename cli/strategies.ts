@@ -6,7 +6,7 @@
 // shed load before the storm). Everything is a pure function of the game
 // state, so a match is fully determined by (seed, strategy).
 
-import { DUST_END, DUST_START, MAP_H, MAP_W, PROLOGUE_TICKS, type BuildingKind, type Tool, type Upgrade } from '../engine/constants.ts';
+import { CREW2_TICK, CREW_LANDING_TICK, DUST_END, DUST_START, MAP_H, MAP_W, PROLOGUE_TICKS, type BuildingKind, type Tool, type Upgrade } from '../engine/constants.ts';
 import type { Game, Order } from '../engine/game.ts';
 
 export type Controller = (g: Game) => Order[];
@@ -58,7 +58,7 @@ export function findWaterSite(g: Game, avoid: boolean): Layout | null {
   let best: Layout | null = null;
   let bd = Infinity;
   for (const t of g.world.iceTiles) {
-    if (!g.isExplored(t.tx, t.ty)) continue;
+    if (!g.iceKnown(t.tx, t.ty)) continue;
     const p = plantTileFor(t, lx);
     if (!g.isExplored(p.wx, p.wy)) continue;
     let d = (t.tx - lx) * (t.tx - lx) + (t.ty - ly) * (t.ty - ly);
@@ -576,16 +576,25 @@ export const CAREFUL_LAB_NO_STORM_BATTERY: Timetable = CAREFUL_LAB.filter((s) =>
 /** 'careful' without any storm preparation: no storm battery, factories left on. */
 export const noStormPrep: Strategy = (g) =>
   compose(fitPlan(KIT_TOOLS), scoutPlan(3, 1), timetable(g, CAREFUL_LAB_NO_STORM_BATTERY, { avoid: true }), armRobots, researchPlan(CAREFUL_RESEARCH), act2Plan());
-/** 'careful' that, once two robots are armed, sends them to destroy the nearest burrow. */
 /** Act 2 robots for 'aggressive': the careful ones plus two builders, who become the attack group. */
 export const AGGRESSIVE_ACT2_ROBOTS: Tool[] = [...ACT2_ROBOTS, 'construction', 'construction'];
-export const aggressive: Strategy = (g) =>
-  compose(fitPlan(KIT_TOOLS), scoutPlan(3, 1), timetable(g, CAREFUL_LAB, { avoid: true }), legacyStormToggle, armRobots, researchPlan(CAREFUL_RESEARCH), attackPlan(2), act2Plan(ACT2, AGGRESSIVE_ACT2_ROBOTS));
+/** 'guided' that, once two robots are armed, sends them to destroy the nearest burrow. */
+export const aggressive: Strategy = (g) => { const base = guided(g); const attack = attackPlan(2); return (gg) => [...base(gg), ...attack(gg)]; };
 /** Builds wherever is nearest, territory or not; default scouting. */
 export const greedyEco: Strategy = (g) => compose(fitPlan(KIT_TOOLS), timetable(g, GREEDY_ECO), shedFactoriesForStorm, armRobots, act2Plan(ACT2, ACT2_ROBOTS, {}));
 export const turtle: Strategy = (g) => compose(fitPlan(KIT_TOOLS), timetable(g, TURTLE, { avoid: true }), shedFactoriesForStorm, armRobots, act2Plan());
 export const rushHabitat: Strategy = (g) => compose(fitPlan(KIT_TOOLS), timetable(g, RUSH_HABITAT, { avoid: true }), shedFactoriesForStorm, armRobots, act2Plan());
 export const idle: Strategy = () => () => [];
+/** Hands the colony to its own robots and never touches it again: what a player gets for doing nothing but landing. */
+export const autonomous: Strategy = () => (g) => (g.state.auto.on ? [] : [{ type: 'auto', on: true }]);
+/** The robots build; the player only turns them to defence before each landing and back to industry after it. */
+export const guided: Strategy = () => (g) => {
+  const s = g.state;
+  if (!s.auto.on) return [{ type: 'auto', on: true }];
+  const left = (s.crewLanded ? CREW2_TICK : CREW_LANDING_TICK) - s.tick;
+  const want = left < 3500 || (s.crewLanded && s.act === 1) ? 'defence' : 'balanced';
+  return s.auto.focus === want ? [] : [{ type: 'focus', focus: want }];
+};
 
 /**
  * Diagnostic: 'careful' through Act 1 (never attacks), then in Act 2 the robot
@@ -631,8 +640,8 @@ export function bermPlan(from: number): Controller {
     return out;
   };
 }
-/** Diagnostic: 'careful' that also raises a berm in front of its first turret. */
-export const carefulBerms: Strategy = (g) => { const base = careful(g); const berms = bermPlan(2000); return (gg) => [...base(gg), ...berms(gg)]; };
+/** Diagnostic: 'guided' that also raises a berm in front of its first turret. */
+export const guidedBerms: Strategy = (g) => { const base = guided(g); const berms = bermPlan(2000); return (gg) => [...base(gg), ...berms(gg)]; };
 /** From `after` ticks into Act 2: an outpost at the nearest free ice outside known territory, then one at minerals. */
 export function outpostPlan(after: number): Controller {
   return (g) => {
@@ -651,8 +660,8 @@ export function outpostPlan(after: number): Controller {
     return best ? [{ type: 'place', kind: 'outpost', ...best }] : [];
   };
 }
-/** Diagnostic: 'careful' that founds outposts in Act 2. */
-export const carefulOutposts: Strategy = (g) => { const base = careful(g); const out = outpostPlan(1500); return (gg) => [...base(gg), ...out(gg)]; };
+/** Diagnostic: 'guided' that founds outposts in Act 2. */
+export const guidedOutposts: Strategy = (g) => { const base = guided(g); const out = outpostPlan(1500); return (gg) => [...base(gg), ...out(gg)]; };
 export const rushHabitatNaive: Strategy = (g) =>
   compose(fitPlan(KIT_TOOLS), timetable(g, RUSH_HABITAT_NAIVE, { avoid: true }), shedFactoriesForStorm, armRobots, act2Plan());
 
@@ -662,6 +671,8 @@ export const STRATEGIES: Record<string, Strategy> = {
   turtle,
   'no-storm-prep': noStormPrep,
   idle,
+  autonomous,
+  guided,
   'rush-habitat': rushHabitat,
   aggressive,
 };
@@ -676,8 +687,8 @@ export const VARIANTS: Record<string, Strategy> = {
   'rush-habitat-naive': rushHabitatNaive,
   'no-storm-shed': noStormShed,
   'careful-no-lab': carefulNoLab,
-  'careful-berms': carefulBerms,
-  'careful-outposts': carefulOutposts,
+  'guided-berms': guidedBerms,
+  'guided-outposts': guidedOutposts,
 };
 
 /**

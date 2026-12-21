@@ -12,6 +12,7 @@
 
 import { BUILDINGS, JOB_CATEGORIES, PROLOGUE_TICKS, TICKS_PER_SOL, TOOL_IDS, UPGRADE_ORDER, type BuildingKind, type JobCategory, type Tool, type Upgrade } from './constants.ts';
 import { GAME_VERSION, Game, type LoggedOrder, type MinerMode, type Order } from './game.ts';
+import { FOCUSES, type Focus } from './planner.ts';
 
 export const SAVE_FORMAT = 'mars-colony-save';
 /** Current save-file schema version. Bump it (and add a migration) when the shape changes. */
@@ -359,6 +360,15 @@ function validateOrder(o: unknown, where: string): Order {
       int('tx');
       int('ty');
       return { type: o.type, tx: o.tx as number, ty: o.ty as number };
+    case 'sample':
+      int('id');
+      return { type: 'sample', id: o.id as number };
+    case 'auto':
+      if (typeof o.on !== 'boolean') fail(`${where}.on must be true or false.`);
+      return { type: 'auto', on: o.on as boolean };
+    case 'focus':
+      if (!FOCUSES.includes(o.focus as Focus)) fail(`${where}.focus ${JSON.stringify(o.focus)} is not a focus.`);
+      return { type: 'focus', focus: o.focus as Focus };
     case 'attack':
       int('robotId');
       int('nestId');

@@ -3,7 +3,7 @@
 // top of the scene, so they stay sharp and readable at night and in dust.
 // Reads the state; never changes it.
 
-import { ALIEN_KIND_SPECS, BUILDINGS, CO2_CAPTURE_TICKS, DEPOT_CAPACITY_KG, DOWN_TICKS, FILL_STONE_KG, MAP_W, NEST_HP, ROBOT_BATTERY, STUDY_TICKS, TILE, TUNNEL_DIG, TURRET_RANGE } from '../../engine/constants.ts';
+import { ALIEN_KIND_SPECS, ASSAY_TICKS, BUILDINGS, CO2_CAPTURE_TICKS, CORE_TICKS, DEPOT_CAPACITY_KG, DOWN_TICKS, FILL_STONE_KG, MAP_W, NEST_HP, ROBOT_BATTERY, STUDY_TICKS, TILE, TUNNEL_DIG, TURRET_RANGE } from '../../engine/constants.ts';
 import { buildingCenter, levelOf, nestCenter, type Building, type Game } from '../../engine/game.ts';
 import type { Fx } from '../fx.ts';
 import { LEVEL_COLORS, PX, chasing, type View } from '../view.ts';
@@ -47,6 +47,7 @@ export class Overlay {
     this.aliens(g, now);
     this.nests(g);
     this.mouths(g);
+    this.signs(g);
     this.evidence(g);
     this.placement(g, view);
     this.turretHint(g, view);
@@ -103,13 +104,13 @@ export class Overlay {
   /** A blue hexagon with a drop over each known ice deposit. */
   private ice(g: Game, view: View): void {
     const { ctx } = this;
-    for (const c of g.world.iceClusters) {
-      const known = c.tiles.filter((i) => g.state.explored[i]);
-      if (known.length * 3 < c.tiles.length) continue;
+    g.world.iceClusters.forEach((c, n) => {
+      if (!g.state.iceFound.includes(n)) return;
+      const known = c.tiles;
       const mx = known.reduce((a, i) => a + (i % MAP_W) + 0.5, 0) / known.length;
       const my = known.reduce((a, i) => a + Math.floor(i / MAP_W) + 0.5, 0) / known.length;
       const p = this.scene.project(mx * PX, my * PX, 0.9);
-      if (!p.front) continue;
+      if (!p.front) return;
       const r = 13 * this.k;
       ctx.globalAlpha = view.zoom > 4 ? 0.6 : 0.95;
       this.hex(p.x, p.y, r, '#1d5f9c', '#cfeaff');
@@ -120,15 +121,15 @@ export class Overlay {
       ctx.fillStyle = '#a9ecff';
       ctx.fill();
       ctx.globalAlpha = 1;
-    }
+    });
   }
 
   /** The mountain (twin peaks) and the mineral veins (a cut gem), once seen. */
   private landmarks(g: Game, view: View): void {
     const { ctx } = this;
     const r = 13 * this.k;
-    for (const v of g.world.veins) {
-      if (!g.isExplored(v.tx, v.ty)) continue;
+    for (const [n, v] of g.world.veins.entries()) {
+      if (!g.state.oreFound.includes(n)) continue;
       const p = this.scene.project((v.tx + 0.5) * PX, (v.ty + 0.5) * PX, 0.9);
       if (!p.front) continue;
       ctx.globalAlpha = view.zoom > 4 ? 0.6 : 0.95;
@@ -242,6 +243,20 @@ export class Overlay {
       this.text(open ? 'TUNNEL' : 'TREMORS', p.x, p.y - r - 7 * this.k, 13 * this.k, open ? '#ffb0cc' : '#ffd257');
       if (open && m.filled) this.bar(p.x, p.y + r + 2, 34 * this.k, m.filled / FILL_STONE_KG, '#d9c8a8');
       if (!open) this.bar(p.x, p.y + r + 2, 34 * this.k, 1 - (m.opens - g.state.tick) / TUNNEL_DIG, '#ffd257');
+    }
+  }
+
+  /** Signs of ice and iron: a question mark until the core is analysed; ruled-out ones disappear. */
+  private signs(g: Game): void {
+    for (const s of g.state.prospects) {
+      if (!s.seen || s.status === 'done') continue;
+      const p = this.scene.project((s.tx + 0.5) * PX, (s.ty + 0.5) * PX, 0.8);
+      if (!p.front) continue;
+      const r = 11 * this.k;
+      const frost = s.sign === 'frost';
+      this.hex(p.x, p.y, r, frost ? '#33566b' : '#4d2213', s.first ? '#ffb454' : frost ? '#cfeaff' : '#e09a78');
+      this.text(s.status === 'new' ? '?' : s.status === 'bench' ? '⚗' : '↟', p.x, p.y + 1, 15 * this.k, '#fff');
+      if (s.work) this.bar(p.x, p.y + r + 2, 28 * this.k, s.work / (s.status === 'bench' ? ASSAY_TICKS : CORE_TICKS), '#ffb454');
     }
   }
 

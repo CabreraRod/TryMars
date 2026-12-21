@@ -4,6 +4,7 @@
 // vehicles and creatures face +z.
 
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { AlienKind, AnomalyKind, BuildingKind, Tool } from '../../engine/constants.ts';
 
@@ -34,6 +35,10 @@ export interface Model extends Part {
   top: number;
 }
 
+/** Bevelled edges catch the light; software renderers get plain boxes. Set before any model is built. */
+let bevels = true;
+export function setBevels(on: boolean): void { bevels = on; }
+
 /** Collects painted primitives and merges them per layer. */
 class Kit {
   private parts: Record<Layer, THREE.BufferGeometry[]> = { body: [], glow: [], glass: [] };
@@ -51,7 +56,9 @@ class Kit {
     return this;
   }
   box(w: number, h: number, d: number, color: string, x: number, y: number, z: number, rot?: [number, number, number], layer?: Layer): this {
-    return this.add(new THREE.BoxGeometry(w, h, d), color, [x, y, z], rot, layer);
+    const thin = Math.min(w, h, d);
+    const g = bevels && thin >= 0.075 && layer !== 'glow' ? new RoundedBoxGeometry(w, h, d, 1, Math.min(0.022, thin * 0.2)) : new THREE.BoxGeometry(w, h, d);
+    return this.add(g, color, [x, y, z], rot, layer);
   }
   cyl(top: number, bottom: number, h: number, color: string, x: number, y: number, z: number, rot?: [number, number, number], layer?: Layer, seg = 18): this {
     return this.add(new THREE.CylinderGeometry(top, bottom, h, seg), color, [x, y, z], rot, layer);
@@ -579,6 +586,11 @@ function drag(): Model {
   for (const s of [-1, 1]) k.box(0.07, 0.012, 0.5, '#5a2c1f', s * 0.1, 0.02, 0).box(0.03, 0.02, 0.46, '#a8674a', s * 0.155, 0.022, 0);
   return { ...k.ball(0.018, LIFE, 0.03, 0.03, 0.1, 'glow').done(), top: 0.1 };
 }
+/** A marker where a core was taken: a pole with a pennant, pale for frost and rust-red for iron. */
+function flag(color: string): Model {
+  const k = new Kit().cyl(0.012, 0.016, 0.55, STEEL, 0, 0.27, 0, undefined, undefined, 6).box(0.2, 0.11, 0.01, color, 0.11, 0.48, 0).cyl(0.06, 0.08, 0.03, DARK, 0, 0.015, 0, undefined, undefined, 10).cyl(0.045, 0.045, 0.02, '#1a1210', 0.2, 0.012, 0.12, undefined, undefined, 10);
+  return { ...k.done(), top: 0.6 };
+}
 /** A pressure tube between two buildings side by side; it runs along x. */
 function tube(): Model {
   const k = new Kit().cyl(0.065, 0.065, 0.5, STEEL, 0, 0.12, 0, [0, 0, H], undefined, 14);
@@ -639,6 +651,7 @@ export const tunnelModel = (open: boolean) => (open ? cached('tunnel', tunnel) :
 export const anomalyModel = (k: AnomalyKind) => cached('n:' + k, { signal, stones, filaments }[k]);
 export const wrapModel = () => cached('wrap', wrap);
 export const dragModel = () => cached('drag', drag);
+export const flagModel = (frost: boolean) => cached('flag' + frost, () => flag(frost ? '#bfe6f5' : '#c2512c'));
 export const tubeModel = () => cached('tube', tube);
 export const ruinModel = () => cached('ruin', ruin);
 export const specimenModel = () => cached('specimen', specimen);
@@ -659,9 +672,14 @@ function worn(mat: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
       .replace('#include <color_fragment>', `#include <color_fragment>
         float wGrime = wNoise(vAt * 9.0 + 3.0) * 0.6 + wNoise(vAt * 31.0) * 0.4;
         float wPale = smoothstep(0.25, 0.6, dot(diffuseColor.rgb, vec3(0.33)));
-        vec3 wSeam = abs(fract(vAt * vec3(5.0, 6.0, 5.0) + 0.5) - 0.5);
-        float wLine = 1.0 - smoothstep(0.018, 0.045, min(wSeam.x, min(wSeam.y, wSeam.z)));
-        diffuseColor.rgb *= mix(0.68, 1.08, wGrime) * (1.0 - wLine * wPale * 0.28);
+        // Panel seams: across flat walls in both directions, only round and round on curved ones, none on small parts.
+        vec3 wFace = abs(normalize(cross(dFdx(vAt), dFdy(vAt))));
+        float wFlat = smoothstep(0.985, 0.998, max(wFace.x, max(wFace.y, wFace.z)));
+        vec3 wSeam = abs(fract(vAt * vec3(4.0, 5.0, 4.0) + 0.5) - 0.5) + vec3(wFace.x, wFace.y, wFace.z) * 0.6 + vec3(1.0, 0.0, 1.0) * (1.0 - wFlat);
+        float wLine = 1.0 - smoothstep(0.012, 0.034, min(wSeam.x, min(wSeam.y, wSeam.z)));
+        diffuseColor.rgb *= mix(0.68, 1.08, wGrime) * (1.0 - wLine * wPale * 0.34);
+        // Paint worn off the edges of pale panels, next to the seams.
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.2, 0.17, 0.15), wPale * smoothstep(0.7, 0.82, wNoise(vAt * 23.0 + 9.0)) * 0.22);
         float wDust = smoothstep(0.42, 0.0, vAt.y) * (0.25 + 0.5 * wGrime);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.17, 0.08), wDust * 0.62);`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp(roughnessFactor + (wGrime - 0.5) * 0.5 + wDust * 0.3, 0.2, 1.0);');

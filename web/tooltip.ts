@@ -31,6 +31,12 @@ export function tooltipHtml(g: Game, mx: number, my: number): string {
   if (rover && (rover.x - x) ** 2 + (rover.y - y) ** 2 < PICK_R * PICK_R) return `<b>Rover</b><div>${rover.to ? 'Driving' : 'Parked'}</div><div class="tt-muted">${g.inPrologue() ? 'Click the ground to send it there.' : 'Select it, then click the ground to send it there.'}</div>`;
   if (!g.isExplored(tx, ty) && g.inPrologue()) return `<b>Sector ${sectorName(tx, ty)}</b><div>Not surveyed</div><div class="tt-muted">Click to send the rover here.</div>`;
   if (!g.isExplored(tx, ty)) return `<b>Sector ${sectorName(tx, ty)}</b><div>Unexplored ground</div><div class="tt-muted">Robots scout it when they have nothing else to do (job priority "Scout"). Nothing can be built here yet.</div>`;
+  const sign = g.state.prospects.find((p) => p.seen && Math.abs(p.tx - tx) <= 1 && Math.abs(p.ty - ty) <= 1);
+  if (sign) {
+    const name = sign.sign === 'frost' ? 'Frost' : 'Dark, rusty patch';
+    if (sign.status === 'done') return sign.deposit < 0 ? `<b>${name}</b><div>Nothing underneath</div><div class="tt-muted">${sign.sign === 'frost' ? 'The core held frozen CO2, not water.' : 'The core held dust, too poor in iron to smelt.'}</div>` : `<b>${sign.sign === 'frost' ? 'Water ice' : 'Iron ore'}</b><div class="tt-muted">Proved by a core. Robots dig here.</div>`;
+    return `<b>${name}</b><div>${{ new: sign.work ? 'Drilling' : 'Not sampled', robot: 'A robot is carrying the core', rover: 'The rover has the core', bench: 'The core is being analysed' }[sign.status]}</div><div class="tt-muted">It could be ${sign.sign === 'frost' ? 'ice' : 'iron ore'}, or nothing. Click it to send ${g.inPrologue() ? 'the rover' : 'a robot'} for a core.</div>`;
+  }
   const odd = g.state.anomalies.find((a) => a.seen && a.tx === tx && a.ty === ty);
   if (odd) {
     const clue = journal(g).find((c) => c.id === odd.kind)!;
@@ -68,7 +74,7 @@ export function tooltipHtml(g: Game, mx: number, my: number): string {
   if (d) return '<b>Alien specimen</b><div class="tt-muted">Haulers carry it to a research lab, where it becomes research points.</div>';
 
   const b = g.occupied(tx, ty);
-  const ice = g.isIce(tx, ty);
+  const ice = g.iceKnown(tx, ty);
   if (b) {
     const sp = BUILDINGS[b.kind];
     let html = `<b>${esc(sp.name)}</b>`;
@@ -100,8 +106,8 @@ export function tooltipHtml(g: Game, mx: number, my: number): string {
     if (ice) html += `<div class="tt-muted">On an ice deposit</div>`;
     return html;
   }
-  if (g.world.minerals[ty * MAP_W + tx]) return `<b>Iron ore vein</b><div class="tt-muted">Iron oxide. Robots dig the vein nearest to where the ore is needed; a smelter turns it into metal.</div>`;
-  if (g.world.ground[ty * MAP_W + tx] === MOUNTAIN) return `<b>Mountain</b><div class="tt-muted">Too steep to build on or drive over. Iron ore surfaces along its foot.</div>`;
+  if (g.oreKnown(tx, ty)) return `<b>Iron ore vein</b><div class="tt-muted">Iron oxide. Robots dig the vein nearest to where the ore is needed; a smelter turns it into metal.</div>`;
+  if (g.world.ground[ty * MAP_W + tx] === MOUNTAIN) return `<b>Mountain</b><div class="tt-muted">Too steep to build on or drive over. If there is iron, most of it is along its foot.</div>`;
   if (ice) return `<b>Ice deposit</b><div class="tt-muted">A miner can dig ice here for a water plant.</div>`;
   return '';
 }

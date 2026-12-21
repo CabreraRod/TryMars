@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { playScripted } from '../cli/plan.ts';
-import { careful, runStrategy } from '../cli/strategies.ts';
+import { guided, runStrategy } from '../cli/strategies.ts';
 import {
   HOSTILITY_PERIOD,
   HOST_CREW_FLOOR,
@@ -201,6 +201,7 @@ describe('hostility', () => {
 describe('alien behaviour by level', () => {
   it('never sends damaging aliens at level 1, only watchers', () => {
     const g = new Game(6);
+    quiet(g);
     let watchers = 0;
     while (g.state.tick < 4500) {
       g.step();
@@ -257,7 +258,7 @@ describe('operations', () => {
   it('unlock and complete as the colony grows, and stay latched', () => {
     const g = new Game(1);
     const seen: Record<string, Set<string>> = {};
-    runStrategy(g, careful, 12_000, (gg) => {
+    runStrategy(g, guided, 12_000, (gg) => {
       if (gg.state.tick % 10) return;
       for (const o of operations(gg)) (seen[o.id] ??= new Set()).add(o.status);
     });

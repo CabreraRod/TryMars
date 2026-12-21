@@ -97,7 +97,7 @@ export function nearestIceDeposit(g: Game): { tx: number; ty: number }[] {
   let start: { tx: number; ty: number } | null = null;
   let bd = Infinity;
   for (const t of g.world.iceTiles) {
-    if (!g.isExplored(t.tx, t.ty)) continue; // only ice the colony knows about
+    if (!g.iceKnown(t.tx, t.ty)) continue; // only ice the colony has proved
     const d = (t.tx + 0.5 - cx) ** 2 + (t.ty + 0.5 - cy) ** 2;
     if (d < bd) { bd = d; start = t; }
   }
@@ -112,7 +112,7 @@ export function nearestIceDeposit(g: Game): { tx: number; ty: number }[] {
         const nx = t.tx + dx;
         const ny = t.ty + dy;
         const i = ny * MAP_W + nx;
-        if (nx < 0 || ny < 0 || nx >= MAP_W || ny >= MAP_H || seen.has(i) || !g.world.ice[i] || !g.state.explored[i]) continue;
+        if (nx < 0 || ny < 0 || nx >= MAP_W || ny >= MAP_H || seen.has(i) || !g.iceKnown(nx, ny)) continue;
         // Deposits can touch; stay near the closest tile so the hint points at one spot.
         if ((nx - start.tx) ** 2 + (ny - start.ty) ** 2 > 16) continue;
         seen.add(i);

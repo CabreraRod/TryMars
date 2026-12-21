@@ -1,7 +1,8 @@
 // Headless runner: plays the scripted colony (Act 1 and Act 2) for one or more
 // seeds and prints the outcome, key stocks and the per-sol hashes.
-// Usage: npm run sim -- [seed] [count] [--prologue]
-// With --prologue each match starts with the rover, and the scripted pilot picks the landing site.
+// Usage: npm run sim -- [seed] [count] [--no-rover]
+// Each match starts with the rover, like the real game, and the scripted pilot picks the landing site.
+// With --no-rover the ship is already down at the map's centre.
 //
 // Two summary lines, both parsed by cli/check-balance.ts:
 //   act1 N/M  matches that completed Act 1 (beat the crew assault)
@@ -12,8 +13,8 @@ import { Game } from '../engine/game.ts';
 import { objectives } from '../engine/objectives.ts';
 import { playScripted } from './plan.ts';
 
-const args = process.argv.slice(2).filter((a) => a !== '--prologue');
-const prologue = process.argv.includes('--prologue');
+const args = process.argv.slice(2).filter((a) => !a.startsWith('--'));
+const prologue = !process.argv.includes('--no-rover');
 const seed = Number(args[0] ?? 1);
 const count = Number(args[1] ?? 1);
 let wins = 0;

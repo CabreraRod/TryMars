@@ -25,7 +25,7 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
 - Any new player action is a new `Order` variant handled in `Game.order()`, so it is
   logged and replayable, and is accepted by `validateOrder` in `engine/persist.ts` (saves
   reject unknown orders). Orders: place, cancel, toggle, priority, minerMode, arm,
-  queueRobot, fit, attack, recall, research, rover, land.
+  queueRobot, fit, attack, recall, research, rover, land, sample, auto, focus.
 
 ## Determinism rules (engine/)
 
@@ -106,6 +106,15 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
   browser's own voices (some of which run on the browser maker's servers) and always shows the subtitle.
 - **Title and landing**: `web/scene/landing.ts`; `view.intro` is its clock and the match does not step while it plays.
   `&intro=0` skips both (tests). `view.chase` is the rover view; picking a spot on the map switches to the view from above.
+- **Prospecting**: nothing outside the engine may read `world.ice`, `world.minerals` or `Prospect.deposit` to show or use a
+  deposit: ask `Game.iceKnown` / `Game.oreKnown` (proved by a core). `state.prospects` holds the signs, real and false
+  (`DECOYS`); cores move in the ledger as `core`; `Game.prospecting` runs the rover's drill and the lander's bench (`ASSAY_TICKS`).
+- **The colony plans itself**: `engine/planner.ts`. `wants` is the ordered list of what the robots want (a total per kind, so
+  losses are replaced), `bestTile` says where, `planColony` turns it into ordinary orders that `Game.direct` applies while
+  `state.auto.on`. Those are not logged: they follow from the state. Every want needs a reason in plain words: the
+  player reads it. A new building kind goes in `wants` or the robots never build it. They must stay weak at defence
+  unless the focus says otherwise, or the player has nothing to decide. The client turns it on for new matches; tests and the
+  hand-built scripts start without it.
 - **Mystery (before the crew lands)**: `state.act === 1` has no raids. `Game.meddle` stops factories instead
   (`MEDDLE*`, `Building.jam`), `Game.vanish` takes one robot (`VANISH_*`; `state.missing` holds it and its trail, outside
   `state.robots`, so loops over robots never see it), `Game.mystery` finds it (`Robot.held` until it is mended).
@@ -169,7 +178,8 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
 
 1. Record the baseline: `npm run sim -- 1 20`. It prints `act1 N/M` (Act 1 completed:
    the crew assault beaten) and `won N/M` (the whole campaign: Act 2 complete); currently
-   act1 19/20, won 13/20 (add `--prologue` to play from a landing site the scripted rover picks).
+   act1 18/20, won 17/20. It plays from the rover on, like the real game (`--no-rover` starts with the ship down).
+   The reference player is `guided`: the robots build, and it only turns them to defence before each landing.
 2. Change constants only (one idea per change).
 3. Re-run the same sweep, and a wider one (`npm run sim -- 1 100`) for anything that
    moves the result. Compare both rates and the loss reasons against the baseline.
@@ -181,8 +191,8 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
 
 5. For anything that touches balance, also run `npx tsx cli/sweep.ts --seeds 1-100
    --strategies all` before and after; it regenerates `reports/BALANCE.md` above the
-   hand-written findings (which it keeps). Targets: careful Act 1 75-90% and campaign
-   55-80%, no archetype above 95%, idle 0%, no-storm-prep at least 8 points below careful
+   hand-written findings (which it keeps). Targets: guided Act 1 75-90% and campaign
+   55-85%, `autonomous` (the robots with no guidance at all) at least 25 points below guided in the campaign, idle 0%, no-storm-prep at least 8 points below careful
    in Act 1.
 
 ## Testing expectations

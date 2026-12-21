@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { collectErrors, openGame } from './helpers.ts';
+import { collectErrors, openGame, openTab } from './helpers.ts';
 
 test('boots with no console errors and shows the HUD', async ({ page }) => {
   const errors = collectErrors(page);
@@ -17,6 +17,7 @@ test('boots with no console errors and shows the HUD', async ({ page }) => {
 
   await expect(page.locator('#map')).toBeVisible();
   await expect(page.locator('#minimap-canvas')).toBeVisible();
+  await openTab(page, 'build');
   await expect(page.locator('#build button[data-act="place"]').first()).toBeVisible();
 
   expect(errors).toEqual([]);

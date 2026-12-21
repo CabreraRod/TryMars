@@ -5,6 +5,7 @@
 import {
   BUILDABLE,
   BUILDINGS,
+  ASSAY_TICKS,
   CO2_CAPTURE_TICKS,
   CREW2_TICK,
   CREW_LANDING_TICK,
@@ -40,14 +41,16 @@ import {
   type Tool,
   type Upgrade,
 } from '../engine/constants.ts';
-import { Game, buildingCenter, inDustStorm, nestCenter, sunFactor, threatName, timeOfDay, type Building, type GameEvent, type MinerMode, type Robot } from '../engine/game.ts';
+import { Game, tileDist, buildingCenter, inDustStorm, nestCenter, sunFactor, threatName, timeOfDay, type Building, type GameEvent, type MinerMode, type Robot } from '../engine/game.ts';
 import { currentObjective, operations } from '../engine/objectives.ts';
 import { DesyncError, SaveFormatError, SaveVersionError, loadGameFromText, saveGame, serializeSave } from '../engine/persist.ts';
 import { ThreatWatch, alienCentroid } from './alerts.ts';
 import { AlertsPanel } from './alertsPanel.ts';
+import { FOCUSES, type Focus } from '../engine/planner.ts';
 import { MOUNTAIN } from '../engine/world.ts';
 import { MATERIAL_NAMES, esc, taskText, unit } from './format.ts';
 import { Fx } from './fx.ts';
+import { STOCK_ICONS } from './icons.ts';
 import { journal } from './journal.ts';
 import { Minimap } from './minimap.ts';
 import '@fontsource/barlow-condensed/500.css';
@@ -62,7 +65,14 @@ import { PICK_R, siteHtml, tooltipHtml } from './tooltip.ts';
 
 const TICKS_PER_SECOND_AT_1X = 10;
 
-let game = new Game(seedFromUrl(), { prologue: new URLSearchParams(location.search).get('rover') !== '0' });
+const params = new URLSearchParams(location.search);
+/** A new match, with the robots in charge of building (`&auto=0` leaves everything to the player). */
+function fresh(seed: number, prologue: boolean): Game {
+  const g = new Game(seed, { prologue });
+  if (params.get('auto') !== '0') g.order({ type: 'auto', on: true });
+  return g;
+}
+let game = fresh(seedFromUrl(), params.get('rover') !== '0');
 let speed = 1; // 0 = paused
 let acc = 0;
 let last = performance.now();
@@ -131,7 +141,7 @@ function seedFromUrl(): number {
 }
 
 function newGame(seed: number, prologue = true) {
-  swapGame(new Game(seed, { prologue }), 1);
+  swapGame(fresh(seed, prologue), 1);
   centreOnLander();
   control.begin(game, true);
   view.chase = prologue;
@@ -454,9 +464,110 @@ function renderTop() {
     `<span class="tbar" aria-hidden="true"><span style="width:${Math.round((host * 100) / HOSTILITY_MAX)}%;background:${LEVEL_COLORS[lvl - 1]}"></span></span></span>`;
   setHtml($('topinfo'), `<h1 id="act" data-act-number="${s.act}">${s.act ? `Act ${s.act}` : 'Landing'}</h1>
     <span class="stat sol">Sol <b>${sol < 0 ? `−${-sol}` : sol}</b> <span class="solbar" aria-hidden="true"><span style="width:${Math.round(timeOfDay(s.tick) / 10)}%"></span></span> <b>${clock(s.tick)}</b></span>${badge}${crew}${colonists}${threat}
-    <span class="stat">Seed <b>${s.seed}</b></span>`);
+    <span class="stat seed">Seed <b>${s.seed}</b></span>`);
+  renderStocks();
   // Separate container: the clock changes every refresh, the buttons rarely do.
   setHtml($('topspeed'), speeds);
+}
+
+/** The stocks that matter, always in sight: what the lander holds, and the batteries. */
+function renderStocks() {
+  const l = game.lander();
+  const el = $('stocks');
+  el.hidden = !l;
+  if (!l) return;
+  const p = game.power;
+  const net = p.generatedJ - p.demandJ;
+  const chip = (id: string, value: string, name: string, cls = '') => `<span class="chip ${cls}" title="${name}">${STOCK_ICONS[id]}<b>${value}</b><span class="sr-only"> ${name}</span></span>`;
+  const pct = p.capacityJ ? Math.round((p.storedJ * 100) / p.capacityJ) : 0;
+  const hab = game.habitat();
+  const water = game.stock(l, 'water') + (hab ? game.stock(hab, 'water') : 0);
+  const o2 = game.stock(l, 'o2') + (hab ? game.stock(hab, 'o2') : 0);
+  setHtml(el, chip('power', `${pct}%`, `Batteries, ${net >= 0 ? 'charging' : 'draining'} at ${kw(Math.abs(net))}`, p.shortfall ? 'bad' : net < 0 ? 'down' : 'up') +
+    chip('parts', String(game.stock(l, 'parts')), 'Parts at the lander', game.stock(l, 'parts') === 0 ? 'bad' : '') +
+    chip('metal', String(game.stock(l, 'metal')), 'Metal, kg') +
+    chip('ore', String(game.stock(l, 'ore')), 'Iron ore, kg') +
+    chip('stone', String(game.stock(l, 'regolith')), 'Stone, kg') +
+    chip('water', String(water), 'Water in the lander and the habitat, kg') +
+    chip('o2', String(o2), 'Oxygen in the lander and the habitat, kg') +
+    (game.state.crewLanded && hab ? chip('food', String(game.stock(hab, 'food')), 'Food in the habitat, kg') : ''));
+}
+
+// ---------- tabs ----------
+
+const TABS = { plan: 'Plan', build: 'Build', colony: 'Colony', log: 'Evidence & log' } as const;
+type TabId = keyof typeof TABS;
+let tab: TabId = 'plan';
+function renderTabs() {
+  const on = game.inPrologue() && (tab === 'build' || tab === 'colony') ? 'plan' : tab;
+  setHtml($('tabs'), (Object.keys(TABS) as TabId[])
+    .filter((id) => !game.inPrologue() || id === 'plan' || id === 'log')
+    .map((id) => `<button role="tab" id="tabbtn-${id}" data-act="tab" data-v="${id}" aria-selected="${id === on}" aria-controls="tab-${id}">${TABS[id]}</button>`).join(''));
+  for (const id of Object.keys(TABS)) $(`tab-${id}`).hidden = id !== on;
+}
+
+// ---------- the robots' plan ----------
+
+const FOCUS_TEXT: Record<Focus, { name: string; help: string }> = {
+  balanced: { name: 'Balanced', help: 'A bit of everything. The robots are good engineers, but they hardly think about defence.' },
+  industry: { name: 'Industry', help: 'A second printer and a second smelter: more parts, sooner.' },
+  defence: { name: 'Defence', help: 'Turrets first. Choose it well before a landing.' },
+  science: { name: 'Science', help: 'The research lab as soon as the first metal comes in.' },
+};
+
+function renderAuto() {
+  const a = game.state.auto;
+  const el = $('auto');
+  el.hidden = game.inPrologue();
+  if (el.hidden) return;
+  if (!a.on) {
+    setHtml(el, '<h3>The robots wait for you</h3><div class="muted">You decide every building, in the Build tab.</div><div class="actions"><button data-act="auto" data-v="1">Let the robots decide</button></div>');
+    return;
+  }
+  // What they are putting up now, and what comes after it.
+  const sites = game.state.buildings.filter((b) => !b.built && b.why);
+  const pic = (k: BuildingKind) => `<img src="${thumbs.buildings[k]}" alt="" draggable="false" />`;
+  const now = sites.slice(0, 3).map((b) => {
+    const sp = BUILDINGS[b.kind];
+    return `<div class="intent">${pic(b.kind)}<div><b>${esc(sp.name)}</b><p>${esc(b.why)}.</p>${pctBar(Math.max(b.progress / sp.buildTicks, 0.02))}</div><button data-act="cancel" data-id="${b.id}" title="The robots will not propose it again for a while" aria-label="No ${esc(sp.name.toLowerCase())} for now">No</button></div>`;
+  }).join('');
+  const n = a.next;
+  const next = n && n.waiting ? `<div class="intent next">${pic(n.kind)}<div><b>Next: ${esc(BUILDINGS[n.kind].name.toLowerCase())}</b><p>${esc(n.why)}. Waiting for ${esc(n.waiting)}.</p></div></div>` : '';
+  setHtml(el, `<h3>What the robots are doing</h3>${now || (next ? '' : '<div class="muted">Everything they wanted is built.</div>')}${next}
+    <div class="focus" role="group" aria-label="What the robots favour">${FOCUSES.map((f) => `<button data-act="focus" data-v="${f}" class="${a.focus === f ? 'on' : ''}" aria-pressed="${a.focus === f}" title="${esc(FOCUS_TEXT[f].help)}">${FOCUS_TEXT[f].name}</button>`).join('')}</div>
+    <div class="muted">${esc(FOCUS_TEXT[a.focus].help)}</div>
+    <div class="actions"><button data-act="auto" data-v="0">Take over the building</button></div>`);
+}
+
+/** Signs of ice and iron found so far, and what the cores said. */
+function renderSigns() {
+  const s = game.state;
+  const el = $('signs');
+  const seen = s.prospects.filter((p) => p.seen);
+  el.hidden = !seen.length;
+  if (el.hidden) return;
+  const from = game.inPrologue() && s.rover ? { x: s.rover.x / TILE, y: s.rover.y / TILE } : { x: game.cx, y: game.cy };
+  const row = (p: (typeof seen)[number]) => {
+    const name = p.sign === 'frost' ? 'Frost' : 'Dark patch';
+    const where = `${game.dir(p.tx * TILE + 50, p.ty * TILE + 50)} · ${tileDist(p.tx, p.ty, Math.round(from.x), Math.round(from.y))} tiles`;
+    const bench = s.prospects.filter((x) => x.status === 'bench');
+    const state = p.status === 'new' ? (p.first ? 'a robot will go first' : 'not sampled')
+      : p.status === 'robot' ? 'core on its way' : p.status === 'rover' ? 'core in the rover'
+      : p.status === 'bench' ? (bench[0] === p ? `analysing, ${Math.floor((p.work * 100) / ASSAY_TICKS)}%` : 'waiting for the bench')
+      : p.deposit < 0 ? 'nothing there' : p.sign === 'frost' ? 'water ice' : 'iron ore';
+    const cls = p.status !== 'done' ? 'open' : p.deposit < 0 ? 'empty' : 'real';
+    const act = p.status !== 'new' || p.first ? '' : game.inPrologue()
+      ? `<button data-act="gosign" data-id="${p.id}" aria-label="Send the rover to the ${name.toLowerCase()} to the ${where}">Go</button>`
+      : `<button data-act="sample" data-id="${p.id}" aria-label="Sample the ${name.toLowerCase()} to the ${where}">Sample</button>`;
+    return `<div class="sign ${p.sign} ${cls}"><i aria-hidden="true"></i><span><b>${name}</b> ${where}<br /><span class="muted">${state}</span></span>${act}</div>`;
+  };
+  const rank = { bench: 0, rover: 1, robot: 1, new: 2, done: 3 } as const;
+  const open = seen.filter((p) => p.status !== 'done').sort((a, b) => rank[a.status] - rank[b.status] || a.id - b.id);
+  // Settled ones shrink to a count: the map shows where they are.
+  const done = seen.filter((p) => p.status === 'done');
+  const real = (sign: string) => done.filter((p) => p.sign === sign && p.deposit >= 0).length;
+  const sum = done.length ? `<div class="signsum">Proved so far: <b>${real('frost')}</b> ice · <b>${real('rust')}</b> iron · <b>${done.filter((p) => p.deposit < 0).length}</b> with nothing</div>` : '';
+  setHtml(el, `<h3>Signs in the ground</h3><div class="muted">${game.inPrologue() ? 'Park the rover on a sign to drill a core. The lander analyses it.' : 'Only a core, analysed at the lander, tells ice and iron from nothing.'}</div>${sum}${open.map(row).join('')}`);
 }
 
 /** Operations panel: every operation with its number, title and status; active ones list their missions. */
@@ -465,12 +576,13 @@ function renderObjectives() {
   const cur = currentObjective(game);
   view.objective = cur?.mission.id ?? null;
   const statusWord = { locked: 'locked', active: 'active', done: 'done' } as const;
-  const html = ops.map((op) => {
+  // Finished operations shrink to one line; locked ones to their names.
+  const doneOps = ops.filter((o) => o.status === 'done');
+  const html = ops.filter((o) => o.status !== 'done').map((op) => {
     const head = `<div class="op-head"><span class="op-num">${op.id}</span> ${esc(op.title)} <span class="op-status">${op.status === 'done' ? '✓ ' : ''}${statusWord[op.status]}</span></div>`;
     if (op.status === 'locked') {
       return `<div class="op locked">${head}${op.lockedHint ? `<div class="op-lock">${esc(op.lockedHint)}</div>` : ''}</div>`;
     }
-    if (op.status === 'done') return `<div class="op done">${head}</div>`;
     const missions = op.missions.map((m) => {
       const isCur = cur?.mission.id === m.id;
       return `<div class="obj ${m.done ? 'done' : isCur ? 'current' : ''}">${m.done ? '✓' : isCur ? '▸' : '·'} ${esc(m.text)}</div>` +
@@ -478,7 +590,7 @@ function renderObjectives() {
     }).join('');
     return `<div class="op active">${head}${missions}</div>`;
   }).join('');
-  setHtml($('objectives'), `<h3>Operations</h3>${html}`);
+  setHtml($('objectives'), `<h3>Operations</h3>${html}${doneOps.length ? `<div class="op done"><div class="op-head">✓ ${doneOps.map((o) => `<span class="op-num">${o.id}</span> ${esc(o.title)}`).join(' · ')}</div></div>` : ''}`);
   // The current mission, always in sight at the top of the map.
   const goal = $('goal');
   goal.hidden = !cur;
@@ -499,7 +611,7 @@ function renderLanding() {
       (!c.verdict ? `<button data-act="gosite" data-i="${i}" ${busy ? 'disabled' : ''} aria-label="Send the rover to site ${esc(c.name)}">Go</button>`
         : c.verdict === 'good' ? `<button data-act="landsite" data-i="${i}" ${busy ? 'disabled' : ''} aria-label="Land the ship at site ${esc(c.name)}">Land here</button>` : '') + '</div>';
   }).join('');
-  setHtml($('build'), `<h3>Sites picked by Mission Control</h3>${sites}
+  setHtml($('landing'), `<h3>Sites picked by Mission Control</h3>${sites}
     <h3 style="margin-top:10px">Landing site</h3>
     <div class="muted">The cargo ship needs a flat 4×4 area you have surveyed, close to the mountain and far from any burrow. Your base grows around it.</div>
     <div class="actions">
@@ -512,11 +624,12 @@ function renderLanding() {
 let lastBest: { tx: number; ty: number } | null = null;
 
 function renderBuild() {
-  if (game.inPrologue()) return renderLanding();
+  $('landing').hidden = !game.inPrologue();
+  if (game.inPrologue()) { setHtml($('build'), ''); return renderLanding(); }
   const l = game.lander();
   const parts = l ? game.stock(l, 'parts') : 0;
   const act = game.state.act;
-  setHtml($('build'), `<h3>Build <span class="muted">· ${parts} parts at the lander · right-click or Esc cancels</span></h3><div class="buildgrid">` +
+  setHtml($('build'), `<h3>Build <span class="muted">· ${parts} parts at the lander · right-click or Esc cancels</span></h3>${game.state.auto.on ? '<div class="muted">The robots are already building what they think is needed. Anything you place here counts as part of it.</div>' : ''}<div class="buildgrid">` +
     BUILDABLE.map((k) => {
       const sp = BUILDINGS[k];
       // Act 2 buildings stay listed (so the player sees what is coming) but cannot be picked yet.
@@ -527,7 +640,7 @@ function renderBuild() {
 }
 
 function inventory(acc: (m: Material) => number): string {
-  const rows = (['parts', 'metal', 'ore', 'regolith', 'ice', 'water', 'o2', 'h2', 'co2', 'ch4', 'food', 'module', 'specimen'] as Material[])
+  const rows = (['parts', 'metal', 'ore', 'regolith', 'ice', 'water', 'o2', 'h2', 'co2', 'ch4', 'food', 'module', 'specimen', 'core'] as Material[])
     .filter((m) => acc(m) > 0)
     .map((m) => `<span>${MATERIAL_NAMES[m]}</span><span>${acc(m)}${unit(m)}</span>`);
   return rows.length ? `<div class="kv">${rows.join('')}</div>` : '<div class="muted">Empty</div>';
@@ -536,6 +649,7 @@ function inventory(acc: (m: Material) => number): string {
 function renderSelection() {
   const sel = view.selected;
   const el = $('selection');
+  el.hidden = !sel && !game.inPrologue();
   if (sel?.k === 'v' || game.inPrologue()) {
     const v = game.state.rover;
     if (!v) { view.selected = null; return renderSelection(); }
@@ -545,14 +659,14 @@ function renderSelection() {
     return;
   }
   if (!sel) {
-    setHtml(el, `<h3>Selection</h3><div class="muted">Click a building or robot. Keys: <kbd>1</kbd>–<kbd>9</kbd>, <kbd>0</kbd>, <kbd>E</kbd>, <kbd>B</kbd> build (Act 2 adds <kbd>C</kbd> <kbd>G</kbd> <kbd>R</kbd> <kbd>P</kbd> <kbd>K</kbd> <kbd>O</kbd>), <kbd>Space</kbd> pause, <kbd>Tab</kbd> next robot, <kbd>F</kbd> focus selection, <kbd>Home</kbd> lander.</div>`);
+    setHtml(el, `<h3>Nothing selected</h3><div class="muted">Click a building or robot. Keys: <kbd>1</kbd>–<kbd>9</kbd>, <kbd>0</kbd>, <kbd>E</kbd>, <kbd>B</kbd> build (Act 2 adds <kbd>C</kbd> <kbd>G</kbd> <kbd>R</kbd> <kbd>P</kbd> <kbd>K</kbd> <kbd>O</kbd>), <kbd>Space</kbd> pause, <kbd>Tab</kbd> next robot, <kbd>F</kbd> focus selection, <kbd>Home</kbd> lander.</div>`);
     return;
   }
   if (sel.k === 'b') {
     const b = game.building(sel.id);
     if (!b) { view.selected = null; return renderSelection(); }
     const sp = BUILDINGS[b.kind];
-    let html = `<h3>${esc(sp.name)}</h3><div class="muted">${esc(sp.help)}</div>`;
+    let html = `<h3>${esc(sp.name)}</h3><div class="muted">${esc(sp.help)}</div>${b.why ? `<div class="hint">The robots chose it: ${esc(b.why.charAt(0).toLowerCase() + b.why.slice(1))}.</div>` : ''}`;
     html += `<div class="row"><span class="label">Integrity</span>${pctBar(b.hp / sp.hp)}<span class="val">${b.hp}/${sp.hp}</span></div>`;
     if (!b.built) {
       if (sp.parts) html += `<div class="row"><span class="label">Parts</span>${pctBar(b.partsDelivered / sp.parts)}<span class="val">${b.partsDelivered}/${sp.parts}</span></div>`;
@@ -736,7 +850,10 @@ function renderOverlay() {
 
 function renderPanels() {
   document.body.dataset.stage = String(game.state.act); // the stylesheet hides colony panels until there is a colony
+  renderTabs();
   renderTop();
+  renderAuto();
+  renderSigns();
   renderObjectives();
   renderBuild();
   renderSelection();
@@ -941,6 +1058,15 @@ canvas.addEventListener('mouseup', (ev) => {
     }
   } else {
     const hit = pickAt(ev);
+    // A click on a sign sends somebody for a core.
+    const at = tileAt(ev);
+    const sign = hit ? undefined : game.state.prospects.find((p) => p.seen && p.status === 'new' && Math.abs(p.tx - at.tx) <= 1 && Math.abs(p.ty - at.ty) <= 1);
+    if (sign && !game.inPrologue() && view.selected?.k !== 'v') {
+      game.order({ type: 'sample', id: sign.id });
+      if (speed === 0) stepGame();
+      renderPanels();
+      return;
+    }
     const { tx, ty } = tileAt(ev);
     // A click on open ground drives the rover: always in the prologue, later while it is selected.
     const drives = game.state.rover && !game.state.descent && (game.inPrologue() || view.selected?.k === 'v');
@@ -979,6 +1105,11 @@ document.addEventListener('click', (ev) => {
     case 'fit': game.order({ type: 'fit', robotId: id, tool: d.t as Tool }); break;
     case 'selrover': view.selected = { k: 'v', id: 0 }; focusSelection(); break;
     case 'chase': toggleChase(); break;
+    case 'tab': tab = d.v as TabId; document.getElementById(`tabbtn-${d.v}`)?.focus(); break;
+    case 'auto': game.order({ type: 'auto', on: d.v === '1' }); break;
+    case 'focus': game.order({ type: 'focus', focus: d.v as Focus }); break;
+    case 'sample': { const p = game.state.prospects.find((x) => x.id === id); game.order({ type: 'sample', id }); if (p) lookAt(p.tx * TILE + 50, p.ty * TILE + 50); break; }
+    case 'gosign': { const p = game.state.prospects.find((x) => x.id === id)!; driving = false; game.order({ type: 'rover', tx: p.tx, ty: p.ty }); break; }
     case 'gosite': { const c = game.state.candidates[Number(d.i)]; driving = false; game.order({ type: 'rover', tx: c.tx, ty: c.ty }); if (speed === 0) stepGame(); break; }
     case 'landsite': { const c = game.state.candidates[Number(d.i)]; callShip(c.tx, c.ty); break; }
     case 'begin': playLanding(); return;
@@ -1011,7 +1142,7 @@ document.addEventListener('click', (ev) => {
     default: return;
   }
   // Orders apply on the next tick; step once when paused so the change shows.
-  if (speed === 0 && ['toggle', 'queue', 'fit', 'arm', 'attack', 'recall', 'research', 'pri', 'miner', 'cancel'].includes(d.act!)) stepGame();
+  if (speed === 0 && ['toggle', 'queue', 'fit', 'arm', 'attack', 'recall', 'research', 'pri', 'miner', 'cancel', 'auto', 'focus', 'sample', 'gosign'].includes(d.act!)) stepGame();
   renderPanels();
 });
 

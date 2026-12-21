@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { carefulBerms, runStrategy } from '../cli/strategies.ts';
+import { guidedBerms, runStrategy } from '../cli/strategies.ts';
 import { BERM_MAX, BUILDINGS, DOWN_TICKS, RECOVER_HP, RECOVER_PARTS, TILE } from '../engine/constants.ts';
 import { Game, bAcc, rAcc, type Alien, type Building, type Robot } from '../engine/game.ts';
 import { deriveAlerts } from '../web/alertRules.ts';
@@ -174,7 +174,7 @@ describe('robots out of action', () => {
 describe('a whole match with field works', () => {
   it('keeps the ledger closed and replays exactly', () => {
     const g = new Game(3);
-    runStrategy(g, carefulBerms, 11_500, (x) => { if (x.state.tick % 200 === 0) expect(x.ledger.audit()).toEqual([]); });
+    runStrategy(g, guidedBerms, 11_500, (x) => { if (x.state.tick % 200 === 0) expect(x.ledger.audit()).toEqual([]); });
     expect(g.state.stats.bermsBuilt).toBeGreaterThan(0);
     expect(Game.replay(3, g.orderLog, g.state.tick).hashState()).toBe(g.hashState());
   }, 60_000);
