@@ -181,7 +181,7 @@ export function planColony(g: Game): { orders: { order: Order; why?: string }[];
     parts -= TOOLS[tool].parts;
     orders.push({ order: { type: 'fit', robotId: r.id, tool } });
   }
-  if (s.crewLanded && g.stock(l, 'module') > 0) {
+  if (s.crewLanded && g.canArm() === null) {
     const r = s.robots.find((x) => !x.armed && !x.armPending && !x.down && !x.tools.includes('mining'));
     if (r) orders.push({ order: { type: 'arm', robotId: r.id } });
   }

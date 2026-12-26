@@ -5,8 +5,8 @@
 
 A strategy game of construction, automation, exploration and combat, with a mystery under it. The
 story has five acts; what is playable today is acts I to III and part of IV, in two phases the code
-calls Act 1 and Act 2. The direction, the story and what is planned (human factions,
-what lies under Mars, four endings) are in the design document.
+calls Act 1 and Act 2. The direction, the story and what is planned (what lies under Mars, four
+endings) are in the design document.
 
 A deterministic colony and defence strategy game on a realistic Mars. It opens with a rover
 alone on the map: you drive it through the unknown to find the mountain, then flat ground near
@@ -74,6 +74,12 @@ ship lands.
   digging in their territory → they go for the miners, water plants, smelters and outposts;
   panels and batteries they got close enough to see → they go for the power. Play differently
   and they forget within a few sols.
+- **The people want different things.** Four groups live in the colony: scientists, soldiers, the company and the
+  colonists. About once a sol one of them brings a project; the card says what it gives, costs and risks, and who
+  is against it. A yes pleases them and annoys the other side, a no costs trust, and silence costs more. Some
+  projects go wrong, and some are promises you have to keep. A group that stops trusting you refuses: no upgrades, no
+  more armed robots, no parts with the second ship, or no new robots and weapon modules. One that trusts you gives more.
+  The Colony tab shows where each stands. The robots never answer for you.
 - **Turned robots know your controls.** One that gets inside switches factories off, one after
   another, instead of breaking them.
 

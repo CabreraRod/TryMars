@@ -251,6 +251,12 @@ import { fnv1a } from './hash.ts';
 import { Ledger } from './ledger.ts';
 import { latchObjectives } from './objectives.ts';
 import { Paths } from './path.ts';
+import {
+  ADVANCE_METAL_KG, ADVANCE_PARTS, COLONISTS_HIGH_LOSS, COMPANY_HIGH_PARTS, FACTION_SPECS, GUNNERS_PCT, MILITARY_HIGH_PCT, MISTAKE_ONE_IN,
+  OFFER_EVERY, OFFER_FIRST, OFFER_OPEN, OFFER_QUIET, PANTRY_KG, PROBE_ANGER, PROBE_POINTS, PROJECTS, PROJECT_IDS, QUIET_CALM, QUIET_POINTS, SCIENCE_HIGH_POINTS,
+  STRIKE_ANGER, STRIKE_PCT, TRUST_AGAINST, TRUST_BROKEN, TRUST_DEATH, TRUST_HIGH, TRUST_HIGH_END, TRUST_KEPT, TRUST_LOW, TRUST_LOW_END, TRUST_NEST_MILITARY,
+  TRUST_NEST_SCIENCE, TRUST_NO, TRUST_SHORTAGE, TRUST_SILENCE, TRUST_STUDY, TRUST_YES, newPeople, type Faction, type People, type Project,
+} from './factions.ts';
 import { planColony, type Focus, type Intent } from './planner.ts';
 import { Rng } from './rng.ts';
 import { FLAT, LANDER_CX, LANDER_CY, LANDER_TX, LANDER_TY, MOUNTAIN, generateWorld, type World } from './world.ts';
@@ -535,6 +541,8 @@ export interface State {
   act2Tick: number;
   /** The colonists (counted, not simulated one by one); health is a percentage shared by all. */
   crew: { colonists: number; health: number; deaths: number };
+  /** What the four groups of the colony think, ask for and are doing (Act 2). */
+  people: People;
   /** The second ship has landed (Act 2). */
   ship2Landed: boolean;
   outcome: 'won' | 'lost' | null;
@@ -572,6 +580,9 @@ export interface State {
     raids: number;
     /** Times the burrows changed how they attack, and factories a turned robot switched off. */
     adapted: number;
+    /** Projects of the colony's groups: agreed to, and gone wrong or not kept. */
+    projects: number;
+    projectsFailed: number;
     sabotaged: number;
     /** Specimens analysed by labs. */
     specimens: number;
@@ -635,6 +646,8 @@ export type Order =
   | { type: 'sample'; id: number }
   /** Puts the robots in charge of building, or takes it back. */
   | { type: 'auto'; on: boolean }
+  /** Answers the proposal that is open (Act 2). */
+  | { type: 'answer'; project: Project; yes: boolean }
   /** What the robots should favour. */
   | { type: 'focus'; focus: Focus }
   /** An armed robot walks to a discovered burrow and fires at it until it collapses. */
@@ -778,7 +791,7 @@ export function robotSpeed(r: Robot): number {
  * Version of the simulation rules. Bump it whenever a change can alter the
  * outcome of an existing order log (balance, rules, RNG use); saves record it.
  */
-export const GAME_VERSION = '0.14.0';
+export const GAME_VERSION = '0.15.0';
 
 export class Game {
   state: State;
@@ -829,11 +842,12 @@ export class Game {
       candidates: [],
       act2Tick: 0,
       crew: { colonists: 0, health: 100, deaths: 0 },
+      people: newPeople(),
       ship2Landed: false,
       outcome: null,
       outcomeReason: '',
       waveIndex: 0,
-      stats: { waterMade: 0, o2Made: 0, partsPrinted: 0, stoneMined: 0, oreMined: 0, metalMade: 0, toolsFitted: 0, aliensKilled: 0, robotsBuilt: 0, repairs: 0, bermsBuilt: 0, outpostKg: 0, robotsRecovered: 0, tunnelsOpened: 0, tunnelsFilled: 0, observersSeen: 0, anomaliesStudied: 0, coresTaken: 0, coresAnalysed: 0, meddled: 0, robotsTaken: 0, robotsFreed: 0, strays: 0, robotsTurned: 0, robotsReclaimed: 0, raids: 0, adapted: 0, sabotaged: 0, specimens: 0, nestsDestroyed: 0, co2Captured: 0, ch4Made: 0, foodMade: 0, modulesMade: 0 },
+      stats: { waterMade: 0, o2Made: 0, partsPrinted: 0, stoneMined: 0, oreMined: 0, metalMade: 0, toolsFitted: 0, aliensKilled: 0, robotsBuilt: 0, repairs: 0, bermsBuilt: 0, outpostKg: 0, robotsRecovered: 0, tunnelsOpened: 0, tunnelsFilled: 0, observersSeen: 0, anomaliesStudied: 0, coresTaken: 0, coresAnalysed: 0, meddled: 0, robotsTaken: 0, robotsFreed: 0, strays: 0, robotsTurned: 0, robotsReclaimed: 0, raids: 0, adapted: 0, projects: 0, projectsFailed: 0, sabotaged: 0, specimens: 0, nestsDestroyed: 0, co2Captured: 0, ch4Made: 0, foodMade: 0, modulesMade: 0 },
       objectivesDone: [],
       hashes: [],
       explored: new Array<number>(MAP_W * MAP_H).fill(0),
@@ -1354,6 +1368,12 @@ export class Game {
   hasUpgrade(u: Upgrade): boolean {
     return this.state.research.done.includes(u);
   }
+  /** Why no robot can be armed now, or null if one can. */
+  canArm(): string | null {
+    if (this.refuses('military')) return 'The soldiers refuse to arm more robots.';
+    const l = this.lander();
+    return !l || this.stock(l, 'module') < 1 ? 'No weapon modules at the lander.' : null;
+  }
   /** Why `u` cannot be researched now, or null if it can. */
   canResearch(u: Upgrade): string | null {
     const spec = UPGRADES[u];
@@ -1362,8 +1382,13 @@ export class Game {
     if (spec.crew && !this.state.crewLanded) return 'Available once the crew lands';
     if (spec.requires && !this.hasUpgrade(spec.requires)) return `Needs ${UPGRADES[spec.requires].name} first`;
     if (!this.state.buildings.some((b) => b.kind === 'lab' && b.built)) return 'Needs a research lab';
+    if (this.refuses('science')) return 'The scientists refuse';
     if (this.state.research.points < spec.cost) return `Needs ${spec.cost} research points`;
     return null;
+  }
+  /** How hard turrets hit, %: harder with people aiming them, or with soldiers who trust the player. */
+  turretPct(): number {
+    return 100 + (this.trusts('military') ? MILITARY_HIGH_PCT : 0) + (this.runs('gunners') ? GUNNERS_PCT : 0);
   }
   /** Damage per tick of one armed robot, after upgrades (before weak points). */
   armedDps(): number {
@@ -1382,12 +1407,12 @@ export class Game {
   raidWarning(): number {
     return RAID_WARNING + (this.hasUpgrade('tracking') ? TRACKING_WARNING : 0);
   }
-  /** Damage an alien actually takes from a hit of `base` hp: weak points, else its armour. */
-  damageTo(a: Alien, base: number): number {
+  /** Damage an alien actually takes from a hit of `base` hp at `boost`%: weak points, else its armour. */
+  damageTo(a: Alien, base: number, boost = 100): number {
     // Percent modifiers on small integer hits would round away (3 x 125% = 3), so the
     // hundredths left over from each hit are kept on the alien and paid out later.
     const pct = this.hasUpgrade('weak-points') ? WEAK_POINTS_PCT : ALIEN_KIND_SPECS[a.kind].armour;
-    const total = base * pct + (a.chip ?? 0);
+    const total = Math.floor((base * boost * pct) / 100) + (a.chip ?? 0);
     a.chip = total % 100;
     return Math.floor(total / 100);
   }
@@ -1694,14 +1719,16 @@ export class Game {
       case 'focus':
         s.auto.focus = o.focus;
         return;
+      case 'answer':
+        return this.answer(o.project, o.yes);
       case 'minerMode':
         s.minerMode = o.mode;
         return;
       case 'arm': {
         const r = this.robot(o.robotId);
         if (!r || r.armed || r.down) return;
-        const l = this.lander();
-        if (!l || this.stock(l, 'module') < 1) return this.event('warn', 'No weapon modules at the lander.');
+        const why = this.canArm();
+        if (why) return this.event('warn', why);
         r.armPending = true;
         if (r.task && r.task.type !== 'charge' && r.task.type !== 'return') this.dropTask(r);
         return;
@@ -1797,6 +1824,7 @@ export class Game {
     if (s.tick % REVEAL_EVERY === 0) this.updateFog();
     if (s.tick > 0 && s.tick % HOSTILITY_PERIOD === 0) this.updateHostility();
     if (s.crewLanded) this.learn();
+    if (s.act === 2) this.politics();
     this.nestActivity();
     this.mystery();
     this.tunnels();
@@ -2028,7 +2056,7 @@ export class Game {
   hostilityFloorOf(n: Nest): number {
     const base = Math.floor((this.state.tick * HOST_BASE_PER_SOL) / TICKS_PER_SOL);
     const time = n === this.primaryNest() ? base : Math.floor(base / 2);
-    return Math.min(HOSTILITY_MAX, Math.max(time, this.state.hostilityFloor + this.expansionHostility()));
+    return Math.max(0, Math.min(HOSTILITY_MAX, Math.max(time, this.state.hostilityFloor + this.expansionHostility())) - this.state.people.calm);
   }
   /** Act 2: extra hostility floor from the colony's size (HOST_EXPANSION per built building beyond HOST_EXPANSION_FREE). */
   expansionHostility(): number {
@@ -2335,6 +2363,7 @@ export class Game {
     if (++a.work < STUDY_TICKS) return false;
     a.done = true;
     s.stats.anomaliesStudied++;
+    this.sway('science', TRUST_STUDY);
     s.research.points += STUDY_POINTS;
     const what = {
       signal: 'The pulse repeats every 88 775 seconds: one Martian day, to the second. No machine of ours sends it.',
@@ -2676,7 +2705,7 @@ export class Game {
       if (!b.firing || !b.powered) continue;
       const a = s.aliens.find((x) => x.id === b.firing);
       if (!a) continue;
-      a.hp -= this.damageTo(a, TURRET_DPS);
+      a.hp -= this.damageTo(a, TURRET_DPS, this.turretPct());
       a.by = 'turrets';
     }
     const dps = this.armedDps();
@@ -2711,6 +2740,8 @@ export class Game {
     n.nextRaid = 0;
     n.hitDamage = 0;
     s.stats.nestsDestroyed++;
+    this.sway('military', TRUST_NEST_MILITARY);
+    this.sway('science', TRUST_NEST_SCIENCE);
     const c = nestCenter(n);
     this.event('good', `The ${this.dir(c.x, c.y)} burrow has collapsed. Nothing more will come out of it.`);
     const others = s.nests.filter((o) => o.hp > 0);
@@ -2855,14 +2886,15 @@ export class Game {
       o2 -= b;
     }
     s.crew.colonists += CREW2_COLONISTS;
+    const parts = this.refuses('company') ? 0 : CREW2_PARTS + (this.trusts('company') ? COMPANY_HIGH_PARTS : 0);
     const l = this.lander();
     if (l) {
-      this.ledger.post('parts', 'earth', bAcc(l), CREW2_PARTS);
+      this.ledger.post('parts', 'earth', bAcc(l), parts);
       this.ledger.post('module', 'earth', bAcc(l), CREW2_MODULES);
     }
     const hab = this.habitat();
     if (hab) this.ledger.post('food', 'earth', bAcc(hab), CREW2_FOOD_KG);
-    this.event('good', `The second ship has landed: ${CREW2_COLONISTS} more colonists, ${CREW2_FOOD_KG} kg of food, ${CREW2_PARTS} parts and ${CREW2_MODULES} weapon modules. It loaded the propellant reserve for its return.`);
+    this.event('good', `The second ship has landed: ${CREW2_COLONISTS} more colonists, ${CREW2_FOOD_KG} kg of food, ${parts ? `${parts} parts` : 'none of the parts the company had promised'} and ${CREW2_MODULES} weapon modules. It loaded the propellant reserve for its return.`);
     for (const n of s.nests) if (n.hp > 0) n.hostility = Math.max(s.hostilityFloor, Math.min(HOSTILITY_MAX, n.hostility + HOST_CREW));
     this.event('bad', 'The burrows felt the second landing. Another assault is coming.');
   }
@@ -2895,15 +2927,206 @@ export class Game {
       c.health = Math.min(100, c.health + CREW_HEALTH_GAIN);
       return;
     }
-    c.health = Math.max(0, c.health - CREW_HEALTH_LOSS);
+    c.health = Math.max(0, c.health - (this.trusts('colonists') ? COLONISTS_HIGH_LOSS : CREW_HEALTH_LOSS));
+    this.sway('colonists', TRUST_SHORTAGE);
     if (c.health > 0) {
       this.event('warn', `The colonists are suffering (no ${short.join(', no ')}): health ${c.health}%.`);
       return;
     }
     c.colonists--;
     c.deaths++;
+    this.sway('colonists', TRUST_DEATH);
     c.health = CREW_HEALTH_AFTER_DEATH;
     this.event('bad', `A colonist has died (no ${short.join(', no ')}). ${c.colonists} left.`);
+  }
+
+  // ---------- the people of the colony (Act 2) ----------
+
+  /** True while a group trusts the player enough to give more, or so little that it refuses. */
+  trusts(f: Faction): boolean {
+    return this.state.people.stance[f] > 0;
+  }
+  refuses(f: Faction): boolean {
+    return this.state.people.stance[f] < 0;
+  }
+  /** True while an accepted project is under way. */
+  runs(p: Project): boolean {
+    return this.state.people.running.some((r) => r.id === p);
+  }
+  /** Turrets at work whose reach covers a habitat. */
+  turretsAtHome(): number {
+    const homes = this.habitats().map(buildingCenter);
+    let n = 0;
+    for (const b of this.state.buildings) {
+      if (b.kind !== 'turret' || !b.built || !b.enabled) continue;
+      const c = buildingCenter(b);
+      if (homes.some((h) => dist2(h.x, h.y, c.x, c.y) <= TURRET_RANGE * TURRET_RANGE)) n++;
+    }
+    return n;
+  }
+  /** How far a promise has come, for those that are measured, or null. */
+  promise(p: Project, from: number): { have: number; need: number } | null {
+    if (p === 'advance') return { have: Math.max(0, this.state.stats.metalMade - from), need: ADVANCE_METAL_KG };
+    if (p === 'pantry') return { have: this.habitats().reduce((q, h) => q + this.stock(h, 'food'), 0), need: PANTRY_KG };
+    if (p === 'shelter') return { have: Math.max(0, this.turretsAtHome() - from), need: 1 };
+    return null;
+  }
+  /** Why the open proposal cannot be accepted now, or null if it can. */
+  canAccept(p: Project): string | null {
+    if (this.state.people.offer?.id !== p) return 'Nobody is asking for that now';
+    const l = this.lander();
+    const parts = PROJECTS[p].parts;
+    return parts && (!l || this.stock(l, 'parts') < parts) ? `Needs ${parts} parts at the lander` : null;
+  }
+  /** The burrow the soldiers would strike: the nearest one known and standing. */
+  private strikeTarget(): Nest | undefined {
+    let best: Nest | undefined;
+    let bd = Infinity;
+    for (const n of this.state.nests) {
+      if (n.hp <= 0 || !n.discovered) continue;
+      const d = tileDist(n.tx, n.ty, this.cx, this.cy);
+      if (d < bd) { bd = d; best = n; }
+    }
+    return best;
+  }
+  /** Whether a project makes sense in the colony as it is. */
+  private worthAsking(p: Project): boolean {
+    const built = (k: BuildingKind) => this.state.buildings.some((b) => b.kind === k && b.built);
+    if (p === 'quiet' || p === 'probe') return this.state.nests.some((n) => n.hp > 0);
+    if (p === 'gunners') return built('turret');
+    if (p === 'strike') return !!this.strikeTarget();
+    if (p === 'advance') return built('smelter');
+    if (p === 'overdrive') return built('smelter') || built('electrolyzer');
+    return this.habitats().length > 0;
+  }
+
+  /** Moves a group's trust, once there are people. Crossing a limit changes what it will do. */
+  private sway(f: Faction, by: number): void {
+    const p = this.state.people;
+    if (!this.state.crewLanded) return;
+    p.trust[f] = Math.max(0, Math.min(100, p.trust[f] + by));
+    const t = p.trust[f];
+    const was = p.stance[f];
+    const now = t <= TRUST_LOW || (was < 0 && t < TRUST_LOW_END) ? -1 : t >= TRUST_HIGH || (was > 0 && t > TRUST_HIGH_END) ? 1 : 0;
+    if (now === was) return;
+    p.stance[f] = now;
+    const { name, high, low } = FACTION_SPECS[f];
+    if (now < 0) this.event('bad', `${name}: they no longer trust you. ${low}.`);
+    else if (now > 0) this.event('good', `${name}: they trust you. ${high}.`);
+    else this.event(was < 0 ? 'good' : 'warn', was < 0 ? `${name}: they are back at work.` : `${name}: they are not so sure of you any more.`);
+  }
+
+  /** Proposals, one at a time, and the end of the projects under way. */
+  private politics(): void {
+    const s = this.state;
+    const p = s.people;
+    for (const r of [...p.running]) {
+      if (s.tick < r.end) continue;
+      p.running = p.running.filter((x) => x !== r);
+      this.settleProject(r.id, r.from);
+    }
+    if (p.offer && s.tick >= p.offer.until) {
+      const { by, title } = PROJECTS[p.offer.id];
+      p.offer = null;
+      this.event('warn', `${FACTION_SPECS[by].name}: "${title}" never got an answer.`);
+      this.sway(by, TRUST_SILENCE);
+    }
+    if (p.next === 0) p.next = s.tick + OFFER_FIRST;
+    if (s.tick < p.next || p.offer || s.tick >= CREW2_TICK - OFFER_QUIET) return;
+    p.next = s.tick + OFFER_EVERY;
+    // Whoever has asked least goes first; between them, chance.
+    const times = (f: Faction) => p.asked.filter((x) => PROJECTS[x].by === f).length;
+    const open = PROJECT_IDS.filter((x) => !p.asked.includes(x) && this.worthAsking(x));
+    if (!open.length) return;
+    const least = open.reduce((m, x) => Math.min(m, times(PROJECTS[x].by)), 99);
+    const pool = open.filter((x) => times(PROJECTS[x].by) === least);
+    const id = pool[this.rng.int(pool.length)];
+    p.offer = { id, until: s.tick + OFFER_OPEN };
+    p.asked.push(id);
+    this.event('info', `${FACTION_SPECS[PROJECTS[id].by].name} have a proposal: "${PROJECTS[id].title}".`);
+  }
+
+  private answer(id: Project, yes: boolean): void {
+    const s = this.state;
+    const p = s.people;
+    if (p.offer?.id !== id) return;
+    const { by, against, title, parts, ticks } = PROJECTS[id];
+    if (!yes) {
+      p.offer = null;
+      this.event('info', `You turned down "${title}".`);
+      return this.sway(by, TRUST_NO);
+    }
+    const why = this.canAccept(id);
+    if (why) return this.event('warn', why);
+    p.offer = null;
+    const l = this.lander();
+    if (l) {
+      if (parts) this.ledger.post('parts', bAcc(l), 'projects', parts);
+      if (id === 'advance') this.ledger.post('parts', 'earth', bAcc(l), ADVANCE_PARTS);
+    }
+    p.running.push({ id, end: s.tick + ticks, from: id === 'advance' ? s.stats.metalMade : id === 'shelter' ? this.turretsAtHome() : 0 });
+    s.stats.projects++;
+    this.event('good', `"${title}" goes ahead.`);
+    this.sway(by, TRUST_YES);
+    this.sway(against, TRUST_AGAINST);
+  }
+
+  /** What comes of a project when its time is up. */
+  private settleProject(id: Project, from: number): void {
+    const s = this.state;
+    const { by, title } = PROJECTS[id];
+    const goal = this.promise(id, from);
+    if (goal) {
+      const kept = goal.have >= goal.need;
+      if (!kept) s.stats.projectsFailed++;
+      if (kept && id === 'pantry') s.crew.health = 100;
+      this.event(kept ? 'good' : 'bad', kept ? `You kept your word on "${title}".` : `"${title}": you did not keep your word (${goal.have} of ${goal.need}).`);
+      return this.sway(by, kept ? TRUST_KEPT : TRUST_BROKEN);
+    }
+    if (id === 'quiet') {
+      s.people.calm += QUIET_CALM;
+      for (const n of s.nests) if (n.hp > 0) n.hostility = Math.max(this.hostilityFloorOf(n), n.hostility - QUIET_CALM);
+      s.research.points += QUIET_POINTS;
+      this.event('good', `Nobody dug, and the ground went quiet. Every burrow is calmer (−${QUIET_CALM}), and the scientists have recordings (+${QUIET_POINTS} research).`);
+      return this.sway(by, TRUST_KEPT);
+    }
+    const mistake = this.rng.int(MISTAKE_ONE_IN) === 0;
+    if (mistake) s.stats.projectsFailed++;
+    if (id === 'probe') {
+      s.research.points += PROBE_POINTS;
+      this.event('good', `The instrument heard something moving in time, far below (+${PROBE_POINTS} research).`);
+      let near: Nest | undefined;
+      for (const n of s.nests) if (n.hp > 0 && (!near || tileDist(n.tx, n.ty, this.cx, this.cy) < tileDist(near.tx, near.ty, this.cx, this.cy))) near = n;
+      if (mistake && near) {
+        this.addHostility(near, PROBE_ANGER);
+        const c = nestCenter(near);
+        this.event('bad', `The instrument was felt too: something stirs to the ${this.dir(c.x, c.y)}.`);
+      }
+    } else if (id === 'strike') {
+      const n = this.strikeTarget();
+      if (!n) return;
+      const c = nestCenter(n);
+      if (mistake) {
+        for (const o of s.nests) if (o.hp > 0) this.addHostility(o, STRIKE_ANGER);
+        this.event('bad', `The charges fell short of the ${this.dir(c.x, c.y)} burrow. All it did was wake them.`);
+      } else {
+        this.event('good', `The charges went off inside the ${this.dir(c.x, c.y)} burrow.`);
+        this.hitNest(n, Math.floor((NEST_HP * STRIKE_PCT) / 100));
+      }
+    } else if (id === 'gunners') {
+      const r = mistake ? s.robots.find((x) => !x.down && !x.held) : undefined;
+      if (r) {
+        r.hp = Math.max(1, r.hp - Math.floor(ROBOT_HP / 2));
+        this.event('bad', `Somebody tired at a turret fired on robot #${r.id}. The soldiers have stepped down.`);
+      } else this.event('info', 'The soldiers have stepped down from the turrets.');
+    } else {
+      const b = mistake ? s.buildings.find((x) => x.built && x.enabled && BUILDINGS[x.kind].recipe) : undefined;
+      if (b) {
+        b.hp = Math.max(1, b.hp - Math.floor(BUILDINGS[b.kind].hp / 2));
+        this.event('bad', `The ${BUILDINGS[b.kind].name.toLowerCase()} could not take the pace and broke. The plants are back to normal.`);
+      } else this.event('info', 'The plants are back to their normal pace.');
+    }
+    this.sway(by, mistake ? 0 : TRUST_KEPT);
   }
 
   /** Act 1 has been completed: Act 2 begins, with the cargo the crew brought. */
@@ -3062,6 +3285,7 @@ export class Game {
         if (!r.charging || r.task?.type !== 'charge' || r.task.at !== b.id) continue;
         L.post('J', acc, rAcc(r), Math.min(joulesPerTick(OUTPOST_CHARGE_W), ROBOT_BATTERY - this.battery(r), L.get(acc, 'J')));
       }
+      if (this.runs('quiet') && this.territoryAt(b.tx, b.ty)?.inside) continue;
       const what = this.depositAt(b.tx, b.ty);
       const need = joulesPerTick(OUTPOST_DRILL_W);
       if (!what || L.get(acc, 'J') < need || this.stock(b, what) >= OUTPOST_STORE_KG) continue;
@@ -3099,7 +3323,9 @@ export class Game {
       if (!b.powered) continue;
       const rec = BUILDINGS[b.kind].recipe;
       if (rec) {
-        b.work++;
+        // The company's overdrive adds half again to everything; colonists who stop work make no weapons.
+        if (b.kind === 'armory' && this.refuses('colonists')) continue;
+        b.work += this.runs('overdrive') && s.tick % 2 === 0 ? 2 : 1;
         if (b.work >= rec.ticks) {
           this.ledger.convert(bAcc(b), rec.inputs, rec.outputs);
           b.work = 0;
@@ -3125,11 +3351,12 @@ export class Game {
         if (b.work >= LAB_TICKS) {
           b.work = 0;
           this.ledger.post('specimen', bAcc(b), 'analysed', 1);
-          s.research.points += LAB_POINTS;
+          s.research.points += LAB_POINTS + (this.trusts('science') ? SCIENCE_HIGH_POINTS : 0);
           s.stats.specimens++;
           if (s.stats.specimens === 1) this.event('good', `First alien specimen analysed: +${LAB_POINTS} research points. Spend them in the colony panel.`);
         }
       } else if (b.kind === 'robotbay') {
+        if (this.refuses('colonists')) continue;
         b.work++;
         if (b.work >= ROBOT_BAY_TICKS) {
           b.work = 0;
@@ -3429,7 +3656,10 @@ export class Game {
     for (const it of what === 'ice' ? this.world.iceTiles : this.world.mineralTiles) {
       if (!(what === 'ice' ? this.iceKnown(it.tx, it.ty) : this.oreKnown(it.tx, it.ty)) || (what === 'ore' && this.occupied(it.tx, it.ty))) continue;
       let d = dist2(dc.x, dc.y, it.tx * TILE + 50, it.ty * TILE + 50);
-      if (this.territoryAt(it.tx, it.ty)?.inside) d *= 4;
+      if (this.territoryAt(it.tx, it.ty)?.inside) {
+        if (this.runs('quiet')) continue; // the scientists asked for silence there
+        d *= 4;
+      }
       if (d < bd) { bd = d; best = it; }
     }
     if (!best) return null;

@@ -3,6 +3,7 @@
 // and is said at most once per match.
 
 import { CREW_LANDING_TICK, CREW2_TICK, DUST_START, HABITAT_O2_KG, HABITAT_WATER_KG } from '../../engine/constants.ts';
+import { FACTIONS } from '../../engine/factions.ts';
 import type { Game, SiteVerdict } from '../../engine/game.ts';
 
 export type Lang = 'en' | 'es';
@@ -86,6 +87,9 @@ export const CUES: Cue[] = [
   { id: 'crew', when: (g) => g.state.crewLanded, urgent: true, text: { en: 'The crew is down. Four people are breathing on Mars, thanks to you. But every burrow has woken, and this time they are coming out. The crew brings weapon modules. Get ready.', es: 'La tripulación está en tierra. Cuatro personas respiran en Marte gracias a vos. Pero despertaron todas las madrigueras, y esta vez están saliendo. La tripulación trae módulos de armas. Preparate.' } },
   // ---- Act 2 ----
   { id: 'act2', when: (g) => g.state.act >= 2, text: { en: 'You held. Now they have to live here: food from a greenhouse, and fuel for the second ship, which lands on sol twenty.', es: 'Aguantaste. Ahora tienen que vivir acá: comida de un invernadero, y combustible para la segunda nave, que llega en el sol veinte.' } },
+  { id: 'people', when: (g) => !!g.state.people.offer, urgent: true, text: { en: 'It is not only robots any more. The people up there want different things, and they will ask you for them. Hear them out: silence is the worst answer.', es: 'Ya no son solo robots. La gente de allá quiere cosas distintas, y te las va a pedir. Escuchala: el silencio es la peor respuesta.' } },
+  { id: 'refusal', when: (g) => FACTIONS.some((f) => g.refuses(f)), urgent: true, text: { en: 'Part of the colony has stopped working with you. Look at what they are refusing, and give them a reason to come back.', es: 'Una parte de la colonia dejó de trabajar con vos. Fijate a qué se niegan, y dales un motivo para volver.' } },
+  { id: 'broken', when: (g) => g.state.stats.projectsFailed > 0, text: { en: 'That did not go as they promised, or as you did. People make mistakes. Mars does not forgive many.', es: 'Eso no salió como prometieron, o como prometiste vos. La gente se equivoca. Marte no perdona muchas.' } },
   { id: 'learned-turrets', when: (g) => g.state.act === 2 && g.state.learned.habit === 'turrets', urgent: true, text: { en: 'They have worked out your turrets. The next ones will look for the side you left open. Cover it, or send armed robots.', es: 'Ya entendieron tus torretas. Los próximos van a buscar el lado que dejaste abierto. Cubrilo, o mandá robots armados.' } },
   { id: 'learned-arms', when: (g) => g.state.act === 2 && g.state.learned.habit === 'arms', urgent: true, text: { en: 'They know your armed robots by now. Expect more of the big ones. Let the turrets take those.', es: 'Ya conocen a tus robots armados. Esperá más de los grandes. Dejáselos a las torretas.' } },
   { id: 'learned-mining', when: (g) => g.state.act === 2 && g.state.learned.habit === 'mining', urgent: true, text: { en: 'They have seen where we dig. They will go for the miners and the plants. It is their ground we are digging in.', es: 'Vieron dónde cavamos. Van a ir por los mineros y las plantas. Es en su suelo donde estamos cavando.' } },
