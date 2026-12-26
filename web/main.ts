@@ -43,6 +43,7 @@ import {
   HABIT_TEXT,
 } from '../engine/constants.ts';
 import { Game, tileDist, buildingCenter, inDustStorm, nestCenter, sunFactor, threatName, timeOfDay, type Building, type GameEvent, type MinerMode, type Robot } from '../engine/game.ts';
+import { FACTIONS, FACTION_SPECS, PROJECTS, TRUST_START, type Project } from '../engine/factions.ts';
 import { currentObjective, operations } from '../engine/objectives.ts';
 import { DesyncError, SaveFormatError, SaveVersionError, loadGameFromText, saveGame, serializeSave } from '../engine/persist.ts';
 import { ThreatWatch, alienCentroid } from './alerts.ts';
@@ -540,6 +541,44 @@ function renderAuto() {
     <div class="actions"><button data-act="auto" data-v="0">Take over the building</button></div>`);
 }
 
+/** The proposal waiting for an answer: everything needed to decide is on the card. */
+function renderOffer() {
+  const p = game.state.people;
+  const el = $('offer');
+  el.hidden = !p.offer;
+  if (!p.offer) return;
+  const { id, until } = p.offer;
+  const sp = PROJECTS[id];
+  const why = game.canAccept(id);
+  const line = (k: string, v: string) => (v ? `<div><dt>${k}</dt><dd>${esc(v)}.</dd></div>` : '');
+  setHtml(el, `<h3>${esc(FACTION_SPECS[sp.by].name)}: ${esc(sp.title.toLowerCase())}</h3><p class="ask">“${esc(sp.ask)}”</p>
+    <dl>${line('Gives', sp.gain)}${line('Costs', sp.cost)}${line('Risk', sp.risk)}${line('Against', FACTION_SPECS[sp.against].name)}</dl>
+    <div class="actions"><button data-act="answer" data-p="${id}" data-v="1" ${why ? 'disabled' : ''} title="${esc(why ?? '')}">Go ahead</button><button data-act="answer" data-p="${id}" data-v="0">No</button>
+    <span class="muted">${why ? `${esc(why)}. ` : ''}${solsLeft(until)} to answer</span></div>`);
+}
+const solsLeft = (tick: number) => `${(Math.max(0, tick - game.state.tick) / TICKS_PER_SOL).toFixed(1)} sol`;
+
+/** The four groups: what they want, how much they trust the player and what that changes, and the projects under way. */
+function renderPeople() {
+  const s = game.state;
+  const el = $('people');
+  el.hidden = s.act < 2;
+  if (el.hidden) return;
+  const p = s.people;
+  const rows = FACTIONS.map((f) => {
+    const sp = FACTION_SPECS[f];
+    const st = p.stance[f];
+    const word = st < 0 ? 'refusing' : st > 0 ? 'with you' : p.trust[f] < TRUST_START ? 'uneasy' : 'waiting to see';
+    const effect = st < 0 ? sp.low : st > 0 ? sp.high : sp.wants;
+    return `<div class="faction ${st < 0 ? 'low' : st > 0 ? 'high' : ''}" data-f="${f}"><b>${esc(sp.name)}</b><span class="val">${word} · ${p.trust[f]}</span>${pctBar(p.trust[f] / 100)}<p>${esc(effect)}.</p></div>`;
+  }).join('');
+  const running = p.running.map((r) => {
+    const goal = game.promise(r.id, r.from);
+    return `<div class="row"><span>${esc(PROJECTS[r.id].title)}</span><span class="val">${goal ? `${Math.min(goal.have, goal.need)} of ${goal.need} · ` : ''}${solsLeft(r.end)} left</span></div>`;
+  }).join('');
+  setHtml(el, `<h3>The people</h3>${rows}${running ? `<h3 style="margin-top:10px">Agreed projects</h3>${running}` : ''}`);
+}
+
 /** Signs of ice and iron found so far, and what the cores said. */
 function renderSigns() {
   const s = game.state;
@@ -727,7 +766,7 @@ function renderSelection() {
     const why = coming ? 'On its way to the lander' : game.canFit(r, t);
     return `<button data-act="fit" data-id="${r.id}" data-t="${t}" class="${has ? 'has' : ''}" ${why ? 'disabled' : ''} title="${esc(has ? sp.help : why ? `${sp.help} (${why})` : sp.help)}"><img src="${thumbs.robots[t]}" alt="" draggable="false" /><span class="bname">${has ? '✓ ' : ''}${esc(sp.name)}</span><small>${has ? 'Fitted' : coming ? 'On its way' : `${sp.parts} parts`}</small></button>`;
   }).join('') + '</div><div class="muted">All robots are alike and help with every job by priority; an upgrade makes one good at some.</div>';
-  if (!r.armed) html += `<div class="actions"><button data-act="arm" data-id="${r.id}" ${modules < 1 || r.armPending ? 'disabled' : ''}>Fit weapon module (${modules} available)</button></div>`;
+  if (!r.armed) html += `<div class="actions"><button data-act="arm" data-id="${r.id}" ${game.canArm() || r.armPending ? 'disabled' : ''} title="${esc(game.canArm() ?? '')}">Fit weapon module (${modules} available)</button></div>`;
   else html += attackControls(r);
   setHtml(el, html);
 }
@@ -859,6 +898,8 @@ function renderPanels() {
   renderBuild();
   renderSelection();
   renderColony();
+  renderOffer();
+  renderPeople();
   renderRobots();
   renderJournal();
   renderLog();
@@ -1108,6 +1149,7 @@ document.addEventListener('click', (ev) => {
     case 'chase': toggleChase(); break;
     case 'tab': tab = d.v as TabId; document.getElementById(`tabbtn-${d.v}`)?.focus(); break;
     case 'auto': game.order({ type: 'auto', on: d.v === '1' }); break;
+    case 'answer': game.order({ type: 'answer', project: d.p as Project, yes: d.v === '1' }); break;
     case 'focus': game.order({ type: 'focus', focus: d.v as Focus }); break;
     case 'sample': { const p = game.state.prospects.find((x) => x.id === id); game.order({ type: 'sample', id }); if (p) lookAt(p.tx * TILE + 50, p.ty * TILE + 50); break; }
     case 'gosign': { const p = game.state.prospects.find((x) => x.id === id)!; driving = false; game.order({ type: 'rover', tx: p.tx, ty: p.ty }); break; }
@@ -1143,7 +1185,7 @@ document.addEventListener('click', (ev) => {
     default: return;
   }
   // Orders apply on the next tick; step once when paused so the change shows.
-  if (speed === 0 && ['toggle', 'queue', 'fit', 'arm', 'attack', 'recall', 'research', 'pri', 'miner', 'cancel', 'auto', 'focus', 'sample', 'gosign'].includes(d.act!)) stepGame();
+  if (speed === 0 && ['toggle', 'queue', 'fit', 'arm', 'attack', 'recall', 'research', 'pri', 'miner', 'cancel', 'auto', 'focus', 'answer', 'sample', 'gosign'].includes(d.act!)) stepGame();
   renderPanels();
 });
 

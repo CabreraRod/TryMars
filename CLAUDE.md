@@ -25,7 +25,7 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
 - Any new player action is a new `Order` variant handled in `Game.order()`, so it is
   logged and replayable, and is accepted by `validateOrder` in `engine/persist.ts` (saves
   reject unknown orders). Orders: place, cancel, toggle, priority, minerMode, arm,
-  queueRobot, fit, attack, recall, research, rover, land, sample, auto, focus.
+  queueRobot, fit, attack, recall, research, rover, land, sample, auto, focus, answer.
 
 ## Determinism rules (engine/)
 
@@ -133,6 +133,12 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
   `Game.habit()` returns it; the answers read `habit()` (`retarget`, `kindOf`). A new habit needs its evidence, its answer,
   a counter the player can really use, its `HABIT_TEXT` and a Mission Control line. A turned robot switches factories off
   (`canSabotage`, `SABOTAGE_TICKS`) instead of breaking them.
+- **The people** (Act 2): `engine/factions.ts` has the tables (`FACTION_SPECS`, `PROJECTS`, `TRUST_*`, `OFFER_*`) and `People`
+  (`state.people`); the behaviour is in `Game`: `politics` (offers and ends), `answer`, `settleProject`, `sway` (the only way to
+  move trust), `trusts` / `refuses` / `runs` (what rules ask). A new project needs who is for and against it, its price and risk
+  stated on the card before the player decides, a rule it changes, and an end in `settleProject`. A refusal must never feed
+  the shortage that caused it (greenhouses at half speed starved the colony further). The planner never answers a proposal:
+  that is the player's part. Parts spent go to the `projects` account.
 - **Art direction**: worn industrial paint for humans (the wear is in the shader, `worn` in `web/scene/models.ts`).
   Turquoise light (`LIFE`) is only for what is alive and alien, red light for what is hostile, warm or white light for human lamps.
 - **Relief**: `placeRelief` in `engine/world.ts` (mountain, craters, ore veins) has its own random

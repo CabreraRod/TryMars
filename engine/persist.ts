@@ -11,6 +11,7 @@
 // Pure engine code: no DOM, no Date, no Math.random.
 
 import { BUILDINGS, JOB_CATEGORIES, PROLOGUE_TICKS, TICKS_PER_SOL, TOOL_IDS, UPGRADE_ORDER, type BuildingKind, type JobCategory, type Tool, type Upgrade } from './constants.ts';
+import { PROJECT_IDS, type Project } from './factions.ts';
 import { GAME_VERSION, Game, type LoggedOrder, type MinerMode, type Order } from './game.ts';
 import { FOCUSES, type Focus } from './planner.ts';
 
@@ -369,6 +370,10 @@ function validateOrder(o: unknown, where: string): Order {
     case 'focus':
       if (!FOCUSES.includes(o.focus as Focus)) fail(`${where}.focus ${JSON.stringify(o.focus)} is not a focus.`);
       return { type: 'focus', focus: o.focus as Focus };
+    case 'answer':
+      if (!PROJECT_IDS.includes(o.project as Project)) fail(`${where}.project ${JSON.stringify(o.project)} is not a project.`);
+      if (typeof o.yes !== 'boolean') fail(`${where}.yes must be true or false.`);
+      return { type: 'answer', project: o.project as Project, yes: o.yes as boolean };
     case 'attack':
       int('robotId');
       int('nestId');

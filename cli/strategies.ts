@@ -587,12 +587,23 @@ export const rushHabitat: Strategy = (g) => compose(fitPlan(KIT_TOOLS), timetabl
 export const idle: Strategy = () => () => [];
 /** Hands the colony to its own robots and never touches it again: what a player gets for doing nothing but landing. */
 export const autonomous: Strategy = () => (g) => (g.state.auto.on ? [] : [{ type: 'auto', on: true }]);
+/** Defence before each landing, industry after it. */
+const guidedFocus = (g: Game): 'defence' | 'balanced' => {
+  const s = g.state;
+  const left = (s.crewLanded ? CREW2_TICK : CREW_LANDING_TICK) - s.tick;
+  return left < 3500 || (s.crewLanded && s.act === 1) ? 'defence' : 'balanced';
+};
 /** The robots build; the player only turns them to defence before each landing and back to industry after it. */
 export const guided: Strategy = () => (g) => {
   const s = g.state;
   if (!s.auto.on) return [{ type: 'auto', on: true }];
-  const left = (s.crewLanded ? CREW2_TICK : CREW_LANDING_TICK) - s.tick;
-  const want = left < 3500 || (s.crewLanded && s.act === 1) ? 'defence' : 'balanced';
+  // The player hears people out: yes to whatever the colony can pay for.
+  const offer = s.people.offer;
+  if (offer) {
+    if (g.canAccept(offer.id) === null) return [{ type: 'answer', project: offer.id, yes: true }];
+    if (offer.until - s.tick < 50) return [{ type: 'answer', project: offer.id, yes: false }];
+  }
+  const want = guidedFocus(g);
   return s.auto.focus === want ? [] : [{ type: 'focus', focus: want }];
 };
 
@@ -662,6 +673,15 @@ export function outpostPlan(after: number): Controller {
 }
 /** Diagnostic: 'guided' that founds outposts in Act 2. */
 export const guidedOutposts: Strategy = (g) => { const base = guided(g); const out = outpostPlan(1500); return (gg) => [...base(gg), ...out(gg)]; };
+/** Diagnostics: 'guided' that says no to every proposal, and one that never answers. */
+export const guidedNo: Strategy = (g) => { const base = guided(g); return (gg) => base(gg).map((o) => (o.type === 'answer' ? { ...o, yes: false } : o)); };
+export const guidedSilent: Strategy = () => (g) => {
+  // Without the offer in the way, the same decisions as 'guided'.
+  const s = g.state;
+  if (!s.auto.on) return [{ type: 'auto', on: true }];
+  const want = guidedFocus(g);
+  return s.auto.focus === want ? [] : [{ type: 'focus', focus: want }];
+};
 export const rushHabitatNaive: Strategy = (g) =>
   compose(fitPlan(KIT_TOOLS), timetable(g, RUSH_HABITAT_NAIVE, { avoid: true }), shedFactoriesForStorm, armRobots, act2Plan());
 
@@ -689,6 +709,8 @@ export const VARIANTS: Record<string, Strategy> = {
   'careful-no-lab': carefulNoLab,
   'guided-berms': guidedBerms,
   'guided-outposts': guidedOutposts,
+  'guided-no': guidedNo,
+  'guided-silent': guidedSilent,
 };
 
 /**

@@ -23,6 +23,7 @@ import {
   FILL_LOAD_KG,
   HABIT_TEXT,
 } from '../engine/constants.ts';
+import { FACTIONS, FACTION_SPECS, PROJECTS } from '../engine/factions.ts';
 import { buildingCenter, inDustStorm, levelOf, nestCenter, sunFactor, threatName, type Building, type Game } from '../engine/game.ts';
 
 export type Severity = 'bad' | 'warn' | 'info';
@@ -45,6 +46,8 @@ export type AlertKind =
   | 'buildingDamaged'
   | 'hostility'
   | 'learned'
+  | 'proposal'
+  | 'refusal'
   | 'dust'
   | 'robotLow'
   | 'robotDamaged'
@@ -59,7 +62,7 @@ export type AlertKind =
 /** Display and tie-break order inside one severity (more urgent first). */
 export const ALERT_ORDER: AlertKind[] = [
   'raid', 'aliensInside', 'tunnel', 'colonists', 'missing', 'robotDown', 'outpostCut', 'stranded', 'nightBattery', 'unpowered', 'partsRunningOut', 'crew', 'ship2', 'habitat', 'food', 'buildingDamaged',
-  'jammed', 'tremors', 'learned', 'hostility', 'dust', 'robotLow', 'robotDamaged', 'sitesNoParts', 'sitesNoStone', 'anomaly', 'factoriesOff',
+  'jammed', 'tremors', 'proposal', 'refusal', 'learned', 'hostility', 'dust', 'robotLow', 'robotDamaged', 'sitesNoParts', 'sitesNoStone', 'anomaly', 'factoriesOff',
 ];
 
 /** Glyph per alert kind: the shape carries the meaning, never colour alone. */
@@ -81,6 +84,8 @@ export const ALERT_ICONS: Record<AlertKind, string> = {
   buildingDamaged: '⚒',
   hostility: '▲',
   learned: '⟲',
+  proposal: '✎',
+  refusal: '⊗',
   dust: '≋',
   robotLow: '◔',
   robotDamaged: '✚',
@@ -294,6 +299,20 @@ export function deriveAlerts(g: Game, mem?: AlertMemory): Alert[] {
     add({
       kind: 'jammed', severity: 'warn', title: `Stopped on its own: ${BUILDINGS[jammed[0].kind].name.toLowerCase()}${jammed.length > 1 ? ` and ${jammed.length - 1} more` : ''}`,
       detail: `Nothing is broken. Back in about ${sols(Math.max(...jammed.map((b) => b.jam)))} sol`, count: jammed.length, targets: jammed.map(bTarget),
+    });
+  }
+  if (s.people.offer) {
+    const { id, until } = s.people.offer;
+    add({
+      kind: 'proposal', severity: until - s.tick < 250 ? 'warn' : 'info', title: `${FACTION_SPECS[PROJECTS[id].by].name}: a proposal`,
+      detail: `${PROJECTS[id].title}. Answer in the Plan tab, ${sols(until - s.tick)} sol left`, count: 1, targets: [],
+    });
+  }
+  const no = FACTIONS.filter((f) => g.refuses(f));
+  if (no.length) {
+    add({
+      kind: 'refusal', severity: 'warn', title: no.length > 1 ? `Groups refusing: ${no.length}` : `${FACTION_SPECS[no[0]].name}: refusing`,
+      detail: no.map((f) => FACTION_SPECS[f].low).join('. '), count: no.length, targets: [],
     });
   }
   const habit = s.learned.habit;
