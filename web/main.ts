@@ -40,6 +40,7 @@ import {
   type Material,
   type Tool,
   type Upgrade,
+  HABIT_TEXT,
 } from '../engine/constants.ts';
 import { Game, tileDist, buildingCenter, inDustStorm, nestCenter, sunFactor, threatName, timeOfDay, type Building, type GameEvent, type MinerMode, type Robot } from '../engine/game.ts';
 import { currentObjective, operations } from '../engine/objectives.ts';
@@ -459,7 +460,7 @@ function renderTop() {
   const lvl = game.threatLevel();
   const host = game.maxHostility();
   // Until the crew lands nobody knows it is a threat: only that something reacts.
-  const threat = `<span class="stat threat" title="${s.crewLanded ? `Hostility of the angriest burrow: ${host}/${HOSTILITY_MAX}. Building or digging near a burrow, and killing its creatures, raise it; leaving it alone lets it fall.` : 'Readings nobody can explain yet. They grow when the colony builds or digs close to their source, and fade when it keeps away.'}">` +
+  const threat = `<span class="stat threat" title="${s.crewLanded ? `Hostility of the angriest burrow: ${host}/${HOSTILITY_MAX}. Building or digging near a burrow, and killing its creatures, raise it; leaving it alone lets it fall.${s.act === 2 && s.learned.habit ? ` They have learned ${HABIT_TEXT[s.learned.habit].learned}: ${HABIT_TEXT[s.learned.habit].answer.toLowerCase()}.` : ''}` : 'Readings nobody can explain yet. They grow when the colony builds or digs close to their source, and fade when it keeps away.'}">` +
     (s.crewLanded ? `Threat <b>${lvl}</b> · <b>${threatName(lvl)}</b>` : `Unexplained activity <b>${['none', 'some', 'growing', 'strong'][lvl - 1]}</b>`) +
     `<span class="tbar" aria-hidden="true"><span style="width:${Math.round((host * 100) / HOSTILITY_MAX)}%;background:${LEVEL_COLORS[lvl - 1]}"></span></span></span>`;
   setHtml($('topinfo'), `<h1 id="act" data-act-number="${s.act}">${s.act ? `Act ${s.act}` : 'Landing'}</h1>

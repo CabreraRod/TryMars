@@ -1,7 +1,7 @@
 // The evidence panel: what the colony knows about Mars so far, in the order the
 // story unfolds. Pure function of the state, so it needs no memory of its own.
 
-import { ANOMALIES } from '../engine/constants.ts';
+import { ANOMALIES, HABIT_TEXT } from '../engine/constants.ts';
 import type { Game } from '../engine/game.ts';
 
 export interface Clue {
@@ -37,6 +37,12 @@ export function journal(g: Game): Clue[] {
     out.push({ id: 'turned', title: 'One of ours, on their side', text: s.stats.robotsReclaimed
       ? 'Its controller had been written over, line by line, by something that has learned our code. We wrote it back. It does not remember.'
       : 'It came out of a burrow with them, lamps red, and does not answer. Bring it down, carry it home, and its controller can be written back.', open: !s.stats.robotsReclaimed });
+  }
+  if (s.stats.adapted) {
+    const h = s.learned.habit;
+    out.push({ id: 'learned', title: 'They are watching how we live', text: h
+      ? `The attacks change after we do. Now it is ${HABIT_TEXT[h].learned}. ${HABIT_TEXT[h].answer}. If we change, they will have to learn again.`
+      : 'The attacks changed after we did. Then we changed, and what they had learned stopped being true. They learn from what happens to them, and they forget.', open: !!h });
   }
   if (s.nests.some((n) => n.discovered)) out.push({ id: 'burrow', title: 'The burrows', text: 'Built, not dug. The readings are strongest there, and grow when we come close.' });
   if (s.crewLanded) out.push({ id: 'contact', title: 'First contact', text: 'They came out only when people landed. Before that, they never attacked.' });

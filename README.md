@@ -5,8 +5,8 @@
 
 A strategy game of construction, automation, exploration and combat, with a mystery under it. The
 story has five acts; what is playable today is acts I to III and part of IV, in two phases the code
-calls Act 1 and Act 2. The direction, the story and what is planned (human factions, aliens that adapt
-to how you play, what lies under Mars, four endings) are in the design document.
+calls Act 1 and Act 2. The direction, the story and what is planned (human factions,
+what lies under Mars, four endings) are in the design document.
 
 A deterministic colony and defence strategy game on a realistic Mars. It opens with a rover
 alone on the map: you drive it through the unknown to find the mountain, then flat ground near
@@ -66,6 +66,16 @@ When the crew assault is beaten, Act 1 is complete and Act 2 begins (the top bar
 drops to its floor (500, threat 3), which now grows with the colony (+6 per building beyond
 24), and kills and building near them push it toward level 4. Raids resume until the second
 ship lands.
+
+- **They learn.** At the end of each sol the burrows settle on what they have come to expect of
+  you, and an alert, the evidence panel and Mission Control say what it is and what to do about it,
+  before it changes anything. They only know what their own creatures went through:
+  killed by turrets → they go for what no turret covers; killed by armed robots → more brutes;
+  digging in their territory → they go for the miners, water plants, smelters and outposts;
+  panels and batteries they got close enough to see → they go for the power. Play differently
+  and they forget within a few sols.
+- **Turned robots know your controls.** One that gets inside switches factories off, one after
+  another, instead of breaking them.
 
 - **Colonists.** Four colonists live in the habitat (4 per habitat). Each uses 8 kg of
   oxygen, water and food a sol (game-scaled), drawn every 250 ticks. The crew brought

@@ -21,6 +21,7 @@ import {
   TILE,
   OUTPOST_PARTS_KEEP,
   FILL_LOAD_KG,
+  HABIT_TEXT,
 } from '../engine/constants.ts';
 import { buildingCenter, inDustStorm, levelOf, nestCenter, sunFactor, threatName, type Building, type Game } from '../engine/game.ts';
 
@@ -43,6 +44,7 @@ export type AlertKind =
   | 'habitat'
   | 'buildingDamaged'
   | 'hostility'
+  | 'learned'
   | 'dust'
   | 'robotLow'
   | 'robotDamaged'
@@ -57,7 +59,7 @@ export type AlertKind =
 /** Display and tie-break order inside one severity (more urgent first). */
 export const ALERT_ORDER: AlertKind[] = [
   'raid', 'aliensInside', 'tunnel', 'colonists', 'missing', 'robotDown', 'outpostCut', 'stranded', 'nightBattery', 'unpowered', 'partsRunningOut', 'crew', 'ship2', 'habitat', 'food', 'buildingDamaged',
-  'jammed', 'tremors', 'hostility', 'dust', 'robotLow', 'robotDamaged', 'sitesNoParts', 'sitesNoStone', 'anomaly', 'factoriesOff',
+  'jammed', 'tremors', 'learned', 'hostility', 'dust', 'robotLow', 'robotDamaged', 'sitesNoParts', 'sitesNoStone', 'anomaly', 'factoriesOff',
 ];
 
 /** Glyph per alert kind: the shape carries the meaning, never colour alone. */
@@ -78,6 +80,7 @@ export const ALERT_ICONS: Record<AlertKind, string> = {
   habitat: '⌛',
   buildingDamaged: '⚒',
   hostility: '▲',
+  learned: '⟲',
   dust: '≋',
   robotLow: '◔',
   robotDamaged: '✚',
@@ -291,6 +294,15 @@ export function deriveAlerts(g: Game, mem?: AlertMemory): Alert[] {
     add({
       kind: 'jammed', severity: 'warn', title: `Stopped on its own: ${BUILDINGS[jammed[0].kind].name.toLowerCase()}${jammed.length > 1 ? ` and ${jammed.length - 1} more` : ''}`,
       detail: `Nothing is broken. Back in about ${sols(Math.max(...jammed.map((b) => b.jam)))} sol`, count: jammed.length, targets: jammed.map(bTarget),
+    });
+  }
+  const habit = s.learned.habit;
+  if (habit && s.act === 2) {
+    const t = HABIT_TEXT[habit];
+    const wait = s.learned.from - s.tick;
+    add({
+      kind: 'learned', severity: wait > 0 ? 'warn' : 'info', title: `They have learned ${t.learned}`,
+      detail: `${t.answer}${wait > 0 ? `, in ${sols(wait)} sol` : ''}. ${t.counter}`, count: 1, targets: [],
     });
   }
   const odd = s.anomalies.filter((a) => a.seen && !a.done);
