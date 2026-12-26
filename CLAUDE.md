@@ -127,6 +127,12 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
   standing burrow goes to `state.taken` and comes back turned after `TURN_TICKS`. A turned creature that falls leaves
   no specimen: its robot lies down with `Robot.reclaim`, and the `recover` task makes it ours again. Its account
   travels with it: never wreck it while it is taken.
+- **What they learn** (Act 2): `LEARN_*`, `HABITS`, `HABIT_TEXT` (what the player reads), `state.learned`. Evidence goes in
+  through `Game.teach` and only for something a creature went through or saw, never from the state of the colony itself:
+  that is what keeps it fair. `Game.learn` settles one habit a sol and announces it `LEARN_NOTICE` ticks before
+  `Game.habit()` returns it; the answers read `habit()` (`retarget`, `kindOf`). A new habit needs its evidence, its answer,
+  a counter the player can really use, its `HABIT_TEXT` and a Mission Control line. A turned robot switches factories off
+  (`canSabotage`, `SABOTAGE_TICKS`) instead of breaking them.
 - **Art direction**: worn industrial paint for humans (the wear is in the shader, `worn` in `web/scene/models.ts`).
   Turquoise light (`LIFE`) is only for what is alive and alien, red light for what is hostile, warm or white light for human lamps.
 - **Relief**: `placeRelief` in `engine/world.ts` (mountain, craters, ore veins) has its own random
@@ -184,7 +190,7 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
 
 1. Record the baseline: `npm run sim -- 1 20`. It prints `act1 N/M` (Act 1 completed:
    the crew assault beaten) and `won N/M` (the whole campaign: Act 2 complete); currently
-   act1 18/20, won 15/20. It plays from the rover on, like the real game (`--no-rover` starts with the ship down).
+   act1 18/20, won 16/20. It plays from the rover on, like the real game (`--no-rover` starts with the ship down).
    The reference player is `guided`: the robots build, and it only turns them to defence before each landing.
 2. Change constants only (one idea per change).
 3. Re-run the same sweep, and a wider one (`npm run sim -- 1 100`) for anything that
@@ -209,7 +215,7 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
 - Tests are deterministic: fixed seeds, no wall-clock assertions.
 - Browser e2e tests live in `e2e/` (Playwright). Open the page with a fixed `?seed=N`, pause
   with the pause button, and advance time with `window.game().step()` in `page.evaluate`, never
-  with sleeps. Read the camera/selection through the read-only `window.view()` hook, and get a
+  with sleeps. If another project's server is on port 5199 the suite talks to that one: set `PW_PORT`. Read the camera/selection through the read-only `window.view()` hook, and get a
   tile's page position from `window.tileOnPage(tx, ty)` (the camera is in perspective), and what the voice says from `window.control()`. Prefer
   ids and `data-act` selectors; avoid exact balance numbers. A new player-facing flow gets an
   e2e test. Fix accessibility violations; do not add entries to `KNOWN` in `e2e/a11y.spec.ts`

@@ -819,3 +819,42 @@ export const TURN_TICKS = 1200;
 /** What a captured robot comes back with (scaled by ALIEN_KIND_SPECS.turned). One never found comes with the crew assault, on its wave's numbers. */
 export const TURNED_HP = 100;
 export const TURNED_DMG = 4;
+/** A turned robot knows our controls: it switches a factory off for this long instead of breaking it, then goes for the next. */
+export const SABOTAGE_TICKS = 200;
+
+// ---------- what they learn (Act 2) ----------
+
+/**
+ * The burrows learn how the colony lives, and answer it. They know only what their own creatures went through:
+ * who kills them (`turrets`, `arms`), digging in their ground (`mining`), and solar panels and batteries a
+ * creature was close enough to see (`power`). Each is a counter, measured against its own LEARN_MIN (a battle
+ * leaves far more dead than a sol leaves digs). At the end of every sol the one furthest above it becomes the habit they
+ * answer, and all of them fade to LEARN_KEEP_PCT, so a colony that changes is forgotten.
+ */
+export type Habit = 'turrets' | 'arms' | 'mining' | 'power';
+/** Fixed order: ties go to the first. */
+export const HABITS: Habit[] = ['turrets', 'arms', 'mining', 'power'];
+/** What the player reads: what they learned, how they answer it, and what makes that answer worth less. */
+export const HABIT_TEXT: Record<Habit, { learned: string; answer: string; counter: string }> = {
+  turrets: { learned: 'your turrets', answer: 'They go for what no turret covers', counter: 'Cover the open sides, or arm robots to meet them there' },
+  arms: { learned: 'your armed robots', answer: 'Every fourth creature of a group is a brute', counter: 'Let turrets do the killing, or research weak points' },
+  mining: { learned: 'where you dig', answer: 'They go for miners, water plants, smelters and outposts', counter: 'Dig outside their territory, or guard the plants' },
+  power: { learned: 'your power grid', answer: 'They go for solar panels and batteries', counter: 'Stop them further out, and keep panels under turret cover' },
+};
+export const LEARN_MIN: Record<Habit, number> = { turrets: 100, arms: 80, mining: 40, power: 40 };
+export const LEARN_KEEP_PCT = 50;
+/** A learned habit is only dropped for another one this much stronger (%), or when it fades below half its LEARN_MIN. */
+export const LEARN_SWITCH_PCT = 130;
+/** Evidence: one creature killed, one dig in a burrow's territory, one creature with a panel or battery in sight (every LEARN_SIGHT_EVERY ticks). */
+export const LEARN_KILL = 10;
+export const LEARN_DIG = 6;
+export const LEARN_SIGHT = 2;
+export const LEARN_SIGHT_EVERY = 20;
+/** How far a creature sees, centi-tiles. */
+export const LEARN_SIGHT_DIST = 6 * TILE;
+/** From the warning to the first creatures that behave differently: time to answer. */
+export const LEARN_NOTICE = 300;
+/** Answers: how much nearer (%) what they are after seems to them. */
+export const LEARN_TARGET_PCT = 30;
+/** `arms`: creature i of a group comes as a brute when i % LEARN_BRUTE_EVERY is LEARN_BRUTE_EVERY - 1. */
+export const LEARN_BRUTE_EVERY = 4;

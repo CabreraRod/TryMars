@@ -2,7 +2,8 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
 
-const PORT = 5199;
+/** PW_PORT moves the test server when another project already uses this port (a running server is reused, whoever's it is). */
+const PORT = Number(process.env.PW_PORT ?? 5199);
 const CI = !!process.env.CI;
 
 /**

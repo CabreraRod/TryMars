@@ -167,6 +167,9 @@ body[data-ui='large'] { --hud-scale: 1.2; }
 .alert-card .al-text { display: flex; flex-direction: column; min-width: 0; }
 .alert-card .al-title { font-weight: 600; }
 .alert-card .al-detail { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* What they learned: the advice is the point, so it is never cut. */
+.alert-card[data-kind='learned'] .al-detail { white-space: normal; line-height: 1.25; }
+.alert-card[data-kind='learned'] { padding-top: 4px; padding-bottom: 4px; }
 .alert-card.enter { animation: alert-in 0.25s ease-out; }
 @keyframes alert-in { from { opacity: 0; transform: translateX(-16px); } to { opacity: 1; transform: none; } }
 #alerts .alerts-more { pointer-events: auto; align-self: flex-start; padding: 2px 8px; background: var(--glass); border: 1px solid var(--line); border-radius: 10px; color: var(--muted); font-size: 12px; }

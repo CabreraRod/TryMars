@@ -174,6 +174,20 @@ import {
   TILE,
   TRACKING_WARNING,
   TURRET_DPS,
+  HABITS,
+  LEARN_BRUTE_EVERY,
+  LEARN_DIG,
+  LEARN_KEEP_PCT,
+  LEARN_KILL,
+  LEARN_MIN,
+  LEARN_NOTICE,
+  LEARN_SIGHT,
+  LEARN_SIGHT_DIST,
+  LEARN_SIGHT_EVERY,
+  LEARN_SWITCH_PCT,
+  LEARN_TARGET_PCT,
+  SABOTAGE_TICKS,
+  type Habit,
   TURRET_FIRE_W,
   TURRET_RANGE,
   UPGRADES,
@@ -405,6 +419,8 @@ export interface Alien {
   seen: boolean;
   /** A turned robot: the robot itself, given back where it falls. */
   robot?: Robot | null;
+  /** What hit it last: a turret or an armed robot. Its burrow learns from it. */
+  by?: 'turrets' | 'arms';
   /** Hundredths of hp of damage carried over between hits (see damageTo). */
   chip?: number;
 }
@@ -554,6 +570,9 @@ export interface State {
     robotsTurned: number;
     robotsReclaimed: number;
     raids: number;
+    /** Times the burrows changed how they attack, and factories a turned robot switched off. */
+    adapted: number;
+    sabotaged: number;
     /** Specimens analysed by labs. */
     specimens: number;
     nestsDestroyed: number;
@@ -575,6 +594,8 @@ export interface State {
   taken: { robot: Robot; nest: number; back: number }[];
   /** Stones stacked by a straying robot, centi-tiles. */
   cairns: { x: number; y: number }[];
+  /** What the burrows have learned of the colony (LEARN_*): the evidence, the habit they answer, and the tick they start to. */
+  learned: { seen: Record<Habit, number>; habit: Habit | null; from: number };
   /** Alien tunnel mouths, open or being dug. */
   mouths: Mouth[];
   /** Colony threat level 1â€“4 (max over the burrows), as last announced. */
@@ -757,7 +778,7 @@ export function robotSpeed(r: Robot): number {
  * Version of the simulation rules. Bump it whenever a change can alter the
  * outcome of an existing order log (balance, rules, RNG use); saves record it.
  */
-export const GAME_VERSION = '0.13.0';
+export const GAME_VERSION = '0.14.0';
 
 export class Game {
   state: State;
@@ -812,7 +833,7 @@ export class Game {
       outcome: null,
       outcomeReason: '',
       waveIndex: 0,
-      stats: { waterMade: 0, o2Made: 0, partsPrinted: 0, stoneMined: 0, oreMined: 0, metalMade: 0, toolsFitted: 0, aliensKilled: 0, robotsBuilt: 0, repairs: 0, bermsBuilt: 0, outpostKg: 0, robotsRecovered: 0, tunnelsOpened: 0, tunnelsFilled: 0, observersSeen: 0, anomaliesStudied: 0, coresTaken: 0, coresAnalysed: 0, meddled: 0, robotsTaken: 0, robotsFreed: 0, strays: 0, robotsTurned: 0, robotsReclaimed: 0, raids: 0, specimens: 0, nestsDestroyed: 0, co2Captured: 0, ch4Made: 0, foodMade: 0, modulesMade: 0 },
+      stats: { waterMade: 0, o2Made: 0, partsPrinted: 0, stoneMined: 0, oreMined: 0, metalMade: 0, toolsFitted: 0, aliensKilled: 0, robotsBuilt: 0, repairs: 0, bermsBuilt: 0, outpostKg: 0, robotsRecovered: 0, tunnelsOpened: 0, tunnelsFilled: 0, observersSeen: 0, anomaliesStudied: 0, coresTaken: 0, coresAnalysed: 0, meddled: 0, robotsTaken: 0, robotsFreed: 0, strays: 0, robotsTurned: 0, robotsReclaimed: 0, raids: 0, adapted: 0, sabotaged: 0, specimens: 0, nestsDestroyed: 0, co2Captured: 0, ch4Made: 0, foodMade: 0, modulesMade: 0 },
       objectivesDone: [],
       hashes: [],
       explored: new Array<number>(MAP_W * MAP_H).fill(0),
@@ -822,6 +843,7 @@ export class Game {
       stray: null,
       taken: [],
       cairns: [],
+      learned: { seen: { turrets: 0, arms: 0, mining: 0, power: 0 }, habit: null, from: 0 },
       mouths: [],
       threat: 1,
       hostilityFloor: 0,
@@ -1774,6 +1796,7 @@ export class Game {
     this.updateBerms();
     if (s.tick % REVEAL_EVERY === 0) this.updateFog();
     if (s.tick > 0 && s.tick % HOSTILITY_PERIOD === 0) this.updateHostility();
+    if (s.crewLanded) this.learn();
     this.nestActivity();
     this.mystery();
     this.tunnels();
@@ -2071,6 +2094,58 @@ export class Game {
     this.event(up ? 'bad' : 'good', `Threat level ${lvl} Â· ${threatName(lvl)}. ${why}`);
   }
 
+  /** What the burrows are answering right now, or null: nothing learned, or not in effect yet (`state.learned.from`). */
+  habit(): Habit | null {
+    const l = this.state.learned;
+    return this.state.act === 2 && this.state.tick >= l.from ? l.habit : null;
+  }
+  /** Something their own creatures went through. Before the crew lands they have nothing to learn from. */
+  private teach(h: Habit, n: number): void {
+    if (this.state.crewLanded) this.state.learned.seen[h] += n;
+  }
+  /** Digging in a burrow's territory angers it, and tells it what the colony is after. */
+  private dugNear(n: Nest): void {
+    this.addHostility(n, HOST_MINE);
+    this.teach('mining', LEARN_DIG);
+  }
+  /** Creature `i` of a group: the usual mix, stiffened with brutes once armed robots are what kills them. */
+  private kindOf(mix: AlienKind[], i: number): AlienKind {
+    return this.habit() === 'arms' && i % LEARN_BRUTE_EVERY === LEARN_BRUTE_EVERY - 1 ? 'brute' : mix[i % mix.length];
+  }
+  private canSabotage(b: Building): boolean {
+    return b.built && b.enabled && !b.jam && !!BUILDINGS[b.kind].recipe;
+  }
+
+  /** Collects what the creatures see and, once a sol in Act 2, settles which habit of the colony they answer. */
+  private learn(): void {
+    const s = this.state;
+    const l = s.learned;
+    if (s.aliens.length && s.tick % LEARN_SIGHT_EVERY === 0) {
+      const power = s.buildings.filter((b) => b.built && (b.kind === 'solar' || b.kind === 'battery')).map(buildingCenter);
+      for (const a of s.aliens) if (a.hp > 0 && power.some((p) => dist2(a.x, a.y, p.x, p.y) <= LEARN_SIGHT_DIST * LEARN_SIGHT_DIST)) this.teach('power', LEARN_SIGHT);
+    }
+    if (s.act !== 2 || s.tick % TICKS_PER_SOL !== 0) return;
+    const weight = (h: Habit) => Math.floor((l.seen[h] * 100) / LEARN_MIN[h]); // 100 = enough to be learned
+    let top: Habit = HABITS[0];
+    for (const h of HABITS) if (weight(h) > weight(top)) top = h;
+    const old = l.habit;
+    let next = old;
+    if (!old || weight(old) < 50) next = weight(top) >= 100 ? top : null;
+    else if (weight(top) >= 100 && weight(top) * 100 >= weight(old) * LEARN_SWITCH_PCT) next = top;
+    for (const h of HABITS) l.seen[h] = Math.floor((l.seen[h] * LEARN_KEEP_PCT) / 100);
+    if (next === old) return;
+    l.habit = next;
+    l.from = next ? s.tick + LEARN_NOTICE : 0;
+    if (!next) return this.event('good', 'The burrows no longer expect anything of us: what they had learned is out of date.');
+    s.stats.adapted++;
+    this.event('bad', {
+      turrets: 'The burrows have learned from our turrets. The next ones will go for what no turret covers.',
+      arms: 'The burrows have learned from our armed robots. The next groups will bring more brutes.',
+      mining: 'The burrows have learned where our ice and metal come from. The next ones will go for the miners and what they feed.',
+      power: 'The burrows have learned what our panels and batteries are for. The next ones will go for the power.',
+    }[next]);
+  }
+
   /** Observers and raids, per burrow, on deterministic (Rng-jittered) timers. */
   private nestActivity(): void {
     const s = this.state;
@@ -2111,7 +2186,7 @@ export class Game {
       const lo = THREAT_LEVELS[lvl - 2];
       const count = spec.count + Math.floor((n.hostility - lo) / RAID_STEP);
       const mouth = this.openMouth(n);
-      for (let i = 0; i < count; i++) this.spawnAlien(n, 'raid', lvl, spec.hp, spec.dmg, mix[i % mix.length], mouth);
+      for (let i = 0; i < count; i++) this.spawnAlien(n, 'raid', lvl, spec.hp, spec.dmg, this.kindOf(mix, i), mouth);
       s.stats.raids++;
       const from = mouth ? nestCenter(mouth) : c;
       this.event('bad', mouth ? `Alien raid: ${count} creatures coming out of the tunnel to the ${this.dir(from.x, from.y)}.` : `Alien raid: ${count} creatures leaving the ${this.dir(c.x, c.y)} burrow.`);
@@ -2292,7 +2367,7 @@ export class Game {
       const spec = RAIDS[lvl - 2];
       const mix = RAID_MIX[lvl - 2];
       const count = TUNNEL_PARTY + (lvl > TUNNEL_LEVEL ? 1 : 0);
-      for (let i = 0; i < count; i++) this.spawnAlien(n, 'raid', lvl, spec.hp, spec.dmg, mix[i % mix.length], m);
+      for (let i = 0; i < count; i++) this.spawnAlien(n, 'raid', lvl, spec.hp, spec.dmg, this.kindOf(mix, i), m);
       s.stats.tunnelsOpened++;
       const c = nestCenter(m);
       this.event('bad', `An alien tunnel has opened to the ${this.dir(c.x, c.y)}, ${tileDist(m.tx, m.ty, this.cx, this.cy)} tiles from the lander. Fill it with stone, or more will come.`);
@@ -2392,7 +2467,7 @@ export class Game {
       // Half of a burrow's share comes through its tunnel, if it has one open.
       for (let i = 0; i < total; i++) {
         const n = nests[i % nests.length];
-        this.spawnAlien(n, 'assault', 4, w.hp, w.dmg, mix[i % mix.length], Math.floor(i / nests.length) % 2 === 1 ? this.openMouth(n) : undefined);
+        this.spawnAlien(n, 'assault', 4, w.hp, w.dmg, this.kindOf(mix, i), Math.floor(i / nests.length) % 2 === 1 ? this.openMouth(n) : undefined);
       }
       const dirs = nests.slice(0, Math.min(total, nests.length)).map((n) => this.dir(nestCenter(n).x, nestCenter(n).y));
       this.event('bad', `A large alien wave (${total}) is coming from the ${dirs.join(' and ')} burrow${dirs.length > 1 ? 's' : ''}!`);
@@ -2449,6 +2524,13 @@ export class Game {
     }
     if (a.target!.k === 'b') {
       const b = this.building(a.target!.id);
+      if (b && a.robot && this.canSabotage(b)) {
+        b.jam = SABOTAGE_TICKS;
+        s.stats.sabotaged++;
+        this.event('bad', `Turned robot #${a.robot.id} has switched off the ${BUILDINGS[b.kind].name.toLowerCase()}. It knows our controls.`);
+        this.retarget(a);
+        return;
+      }
       // Spit flies in an arc from range; a berm on the way stops half of it.
       const pct = a.kind === 'spitter' && !this.alienPaths.clear(a.x, a.y, pos.x, pos.y) ? COVER_PCT : 100;
       if (b) b.hp -= Math.max(1, Math.floor((a.dmg * k.bldPct * pct) / 10_000));
@@ -2501,10 +2583,13 @@ export class Game {
     const leash =
       a.role === 'defender' ? NEST_DEFEND_REACH * TILE : a.role === 'raid' && a.lvl <= 2 ? (NEST_TERRITORY + RAID_REACH) * TILE : 0;
     const inReach = (x: number, y: number) => !leash || dist2(x, y, home.x, home.y) <= leash * leash;
+    const habit = a.role === 'defender' ? null : this.habit();
+    const turrets = habit === 'turrets' ? this.state.buildings.filter((b) => b.kind === 'turret' && b.built).map(buildingCenter) : [];
     let best: Alien['target'] = null;
     let bestScore = Infinity;
     for (const b of this.state.buildings) {
       if (b.kind === 'berm') continue; // an obstacle, never a goal
+      if (a.robot && b.jam) continue; // it has done what it came to do there
       const c = buildingCenter(b);
       if (!inReach(c.x, c.y)) continue;
       let score = dist2(a.x, a.y, c.x, c.y);
@@ -2520,6 +2605,13 @@ export class Game {
         if (k === 'habitat') score = Math.floor((score * 5) / 10);
         else if (b.powered || BUILDINGS[k].solar) score = Math.floor((score * 7) / 10);
       }
+      if (a.robot && this.canSabotage(b)) score = Math.floor((score * LEARN_TARGET_PCT) / 100);
+      if (habit === 'turrets') {
+        // They go around: what turrets cover seems further away, the more of them the further.
+        for (const t of turrets) if (dist2(t.x, t.y, c.x, c.y) <= TURRET_RANGE * TURRET_RANGE) score += dist2(a.x, a.y, c.x, c.y);
+      } else if ((habit === 'power' && (k === 'solar' || k === 'battery')) || (habit === 'mining' && (k === 'waterplant' || k === 'smelter' || k === 'outpost'))) {
+        score = Math.floor((score * LEARN_TARGET_PCT) / 100);
+      }
       if (score < bestScore) { bestScore = score; best = { k: 'b', id: b.id }; }
     }
     for (const r of this.state.robots) {
@@ -2531,7 +2623,7 @@ export class Game {
       // within RUNNER_HUNT; level-2 raids hunt the miners digging in their ground.
       if (a.role === 'defender') d = Math.floor((d * 2) / 10);
       else if (a.kind === 'runner' && d < RUNNER_HUNT * RUNNER_HUNT) d = Math.floor((d * 2) / 10);
-      else if (leash && r.tools.includes('mining')) d = Math.floor((d * 3) / 10);
+      else if ((leash || (habit === 'mining' && d < RUNNER_HUNT * RUNNER_HUNT)) && r.tools.includes('mining')) d = Math.floor((d * 3) / 10);
       else if (d >= 300 * 300) continue;
       if (d < bestScore) { bestScore = d; best = { k: 'r', id: r.id }; }
     }
@@ -2583,14 +2675,18 @@ export class Game {
     for (const b of s.buildings) {
       if (!b.firing || !b.powered) continue;
       const a = s.aliens.find((x) => x.id === b.firing);
-      if (a) a.hp -= this.damageTo(a, TURRET_DPS);
+      if (!a) continue;
+      a.hp -= this.damageTo(a, TURRET_DPS);
+      a.by = 'turrets';
     }
     const dps = this.armedDps();
     for (const r of s.robots) {
       if (r.dead || r.down) continue;
       if (r.firing) {
         const a = s.aliens.find((x) => x.id === r.firing);
-        if (a) a.hp -= this.damageTo(a, dps);
+        if (!a) continue;
+        a.hp -= this.damageTo(a, dps);
+        a.by = 'arms';
       } else if (r.firingNest) {
         const n = this.nest(r.firingNest);
         if (n && n.hp > 0) this.hitNest(n, dps);
@@ -2639,6 +2735,7 @@ export class Game {
       s.stats.aliensKilled++;
       const n = this.nest(a.nest);
       if (n && n.hp > 0) this.addHostility(n, HOST_KILL);
+      if (a.by) this.teach(a.by, LEARN_KILL);
       // It leaves a specimen where it fell (from the 'alien' source account).
       const d: Drop = { id: s.nextId++, x: a.x, y: a.y };
       s.drops.push(d);
@@ -2976,7 +3073,7 @@ export class Game {
       L.post(what, 'ground', acc, OUTPOST_DIG_KG);
       s.stats.outpostKg += OUTPOST_DIG_KG;
       if (what === 'ore') s.stats.oreMined += OUTPOST_DIG_KG;
-      for (const n of s.nests) if (n.hp > 0 && tileDist(b.tx, b.ty, n.tx, n.ty) <= NEST_TERRITORY) this.addHostility(n, HOST_MINE);
+      for (const n of s.nests) if (n.hp > 0 && tileDist(b.tx, b.ty, n.tx, n.ty) <= NEST_TERRITORY) this.dugNear(n);
     }
   }
 
@@ -3681,7 +3778,7 @@ export class Game {
             // Digging in a burrow's territory angers it.
             const mx = Math.floor(t.x / TILE);
             const my = Math.floor(t.y / TILE);
-            for (const n of this.state.nests) if (n.hp > 0 && tileDist(mx, my, n.tx, n.ty) <= NEST_TERRITORY) this.addHostility(n, HOST_MINE);
+            for (const n of this.state.nests) if (n.hp > 0 && tileDist(mx, my, n.tx, n.ty) <= NEST_TERRITORY) this.dugNear(n);
           }
           return;
         }
