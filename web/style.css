@@ -55,7 +55,7 @@ canvas#marks { position: absolute; inset: 0; width: 100%; height: 100%; pointer-
 .hint { margin: 6px 0 0; padding: 7px 9px; background: #2c211a; border-left: 3px solid var(--accent); border-radius: 3px; color: #eadccd; }
 /* Operations panel */
 .op { padding: 3px 0 4px; border-bottom: 1px solid rgba(255,255,255,0.05); }
-.op-head { display: flex; align-items: baseline; gap: 6px; color: var(--text); font-weight: 600; }
+.op-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; color: var(--text); font-weight: 600; }
 .op-num { font-variant-numeric: tabular-nums; color: var(--accent); min-width: 1.6em; }
 .op-status { margin-left: auto; font-weight: 400; font-size: 0.85em; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
 .op.active .op-status { color: var(--warn); }
@@ -400,7 +400,19 @@ body.cinema #botbar { display: none; }
 .faction p { grid-column: 1 / -1; margin: 2px 0 0; color: var(--muted); }
 .faction.low .val, .faction.low p { color: var(--bad); }
 .faction.high .val { color: var(--good, #9ed67a); }
-.alert-card[data-kind='refusal'] .al-detail, .alert-card[data-kind='proposal'] .al-detail { white-space: normal; line-height: 1.25; }
+.alert-card[data-kind='waking'] .al-detail, .alert-card[data-kind='refusal'] .al-detail, .alert-card[data-kind='proposal'] .al-detail { white-space: normal; line-height: 1.25; }
+/* What lies under Mars. */
+#truth { background: linear-gradient(#12302f, #14201f); border-left: 3px solid #35f2dc; }
+#truth p { margin: 2px 0 8px; line-height: 1.35; }
+#truth .ask { font-style: italic; }
+#truth .bar.pulse > div { background: #35f2dc; }
+#truth .link { background: none; border: 0; padding: 0; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
+#truth .path { margin-top: 10px; padding-top: 10px; border-top: 1px solid #2b4f4c; }
+#truth h4 { margin: 0 0 4px; font: 600 18px var(--display); }
+#truth dl { margin: 0 0 8px; }
+#truth dl div { display: grid; grid-template-columns: 74px 1fr; gap: 8px; padding: 2px 0; }
+#truth dt { color: var(--muted); }
+#truth dd { margin: 0; }
 /* Signs in the ground. */
 .sign { display: grid; grid-template-columns: 14px 1fr auto; gap: 9px; align-items: center; padding: 5px 0; border-bottom: 1px solid #2e241d; line-height: 1.3; }
 .sign i { width: 11px; height: 11px; transform: rotate(45deg); background: #d8f0ff; justify-self: center; }

@@ -3,6 +3,7 @@
 
 import { ANOMALIES, HABIT_TEXT } from '../engine/constants.ts';
 import type { Game } from '../engine/game.ts';
+import { TRUTHS } from '../engine/truth.ts';
 
 export interface Clue {
   id: string;
@@ -46,5 +47,8 @@ export function journal(g: Game): Clue[] {
   }
   if (s.nests.some((n) => n.discovered)) out.push({ id: 'burrow', title: 'The burrows', text: 'Built, not dug. The readings are strongest there, and grow when we come close.' });
   if (s.crewLanded) out.push({ id: 'contact', title: 'First contact', text: 'They came out only when people landed. Before that, they never attacked.' });
+  const heard = s.truth.openings.filter((o) => o.heard).length;
+  if (s.act >= 3) out.push({ id: 'openings', title: 'The ground opened', text: heard ? 'The pulse we first heard in the buried signal comes from here. It was never a message.' : 'Three places, the same pulse. Nobody has listened to it from this close.', open: heard < s.truth.openings.length });
+  TRUTHS.slice(0, heard).forEach((text, i) => out.push({ id: `truth-${i + 1}`, title: ['One body', 'What the burrows are for', 'Nobody holds it'][i], text }));
   return out;
 }

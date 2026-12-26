@@ -7,8 +7,8 @@
 // Two counts, two floors:
 //   act1  matches that completed Act 1 (beat the crew assault). Act 1 is
 //         unchanged by Act 2, so this keeps its old floor (14/20).
-//   won   matches that won the campaign (Act 2 complete: the second ship
-//         landed and its assault was beaten). Its floor is ACT2_FLOOR unless
+//   won   matches that won the campaign (Act 3: the second ship's assault
+//         was beaten and the chosen path fulfilled). Its floor is ACT2_FLOOR unless
 //         a fifth argument overrides it.
 
 import { spawnSync } from 'node:child_process';

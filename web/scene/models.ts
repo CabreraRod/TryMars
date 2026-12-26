@@ -587,6 +587,26 @@ function filaments(): Model {
   caps(k, [[0.28, 0.24, 0.26], [-0.3, 0.12, 0.2], [0.02, -0.34, 0.3], [-0.16, -0.12, 0.15]]);
   return { ...k.done(), top: 0.5 };
 }
+/** An opening onto what lies under Mars: a lit shaft in broken ground, with ribs older than the rock curving over it. */
+function opening(): Model {
+  const k = new Kit();
+  k.cyl(0.62, 0.62, 0.02, '#071416', 0, 0.05, 0).cyl(0.4, 0.5, 0.02, LIFE, 0, 0.065, 0, undefined, 'glow').cyl(0.2, 0.24, 0.02, '#e8fffb', 0, 0.08, 0, undefined, 'glow');
+  for (let i = 0; i < 12; i++) {
+    const a = (i * Math.PI * 2) / 12;
+    k.add(heap(0.2 + (i % 4) * 0.05, 0.75, i + 40), i % 2 ? '#5e2c1f' : '#7d4230', [Math.cos(a) * (0.74 + (i % 3) * 0.05), 0.02, Math.sin(a) * (0.74 + (i % 3) * 0.05)]);
+  }
+  for (let i = 0; i < 5; i++) {
+    const a = i * 1.257 + (i % 2) * 0.22;
+    const h = 1 + (i % 3) * 0.28;
+    const at = (r: number, y: number, t: number) => new THREE.Vector3(Math.cos(a + t) * r, y, Math.sin(a + t) * r);
+    const curve = new THREE.CatmullRomCurve3([at(0.72, -0.05, 0), at(0.82, h * 0.45, 0.08), at(0.62, h * 0.85, 0.2), at(0.24, h, 0.42)]);
+    k.add(new THREE.TubeGeometry(curve, 18, 0.055, 7), CHITIN, [0, 0, 0]);
+    const vein = new THREE.CatmullRomCurve3([at(0.66, 0, 0), at(0.75, h * 0.45, 0.08), at(0.56, h * 0.84, 0.2), at(0.24, h - 0.05, 0.42)]);
+    k.add(new THREE.TubeGeometry(vein, 18, 0.014, 5), LIFE, [0, 0, 0], undefined, 'glow');
+  }
+  for (let i = 0; i < 9; i++) strand(k, i * 0.698, 0.5, 1.15 + (i % 3) * 0.2, 0.09, 7, 0.013);
+  return { ...k.done(), top: 1.5 };
+}
 /** The web over a robot that was taken. It lies along z, like the robot under it. */
 function wrap(): Model {
   const k = new Kit();
@@ -663,6 +683,7 @@ export const creatureModel = (k: CreatureShape) => cached('a:' + k, () => creatu
 export const nestModel = () => cached('nest', nest);
 export const tunnelModel = (open: boolean) => (open ? cached('tunnel', tunnel) : cached('tremor', tremor));
 export const anomalyModel = (k: AnomalyKind) => cached('n:' + k, { signal, stones, filaments }[k]);
+export const openingModel = () => cached('opening', opening);
 export const wrapModel = () => cached('wrap', wrap);
 export const dragModel = () => cached('drag', drag);
 export const flagModel = (frost: boolean) => cached('flag' + frost, () => flag(frost ? '#bfe6f5' : '#c2512c'));

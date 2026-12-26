@@ -43,6 +43,7 @@ import {
   HABIT_TEXT,
 } from '../engine/constants.ts';
 import { Game, tileDist, buildingCenter, inDustStorm, nestCenter, sunFactor, threatName, timeOfDay, type Building, type GameEvent, type MinerMode, type Robot } from '../engine/game.ts';
+import { LISTEN_TICKS, PATHS, PATH_IDS, TRUTHS, WAKE_MAX, type Ending, type Path } from '../engine/truth.ts';
 import { FACTIONS, FACTION_SPECS, PROJECTS, TRUST_START, type Project } from '../engine/factions.ts';
 import { currentObjective, operations } from '../engine/objectives.ts';
 import { DesyncError, SaveFormatError, SaveVersionError, loadGameFromText, saveGame, serializeSave } from '../engine/persist.ts';
@@ -445,6 +446,8 @@ function renderTop() {
     ? `<span class="stat countdown">${s.descent ? '<b>Cargo ship descending</b>' : `Cargo ship lands in <b>${(-s.tick / TICKS_PER_SOL).toFixed(2)} sols</b>`}</span>`
     : !s.crewLanded
     ? `<span class="stat countdown">Crew lands in <b>${(left / TICKS_PER_SOL).toFixed(2)} sols</b></span>`
+    : s.act === 3
+      ? `<span class="stat countdown">${s.truth.hold ? `Hold on for <b>${solsLeft(s.truth.hold)}</b>` : `It wakes in <b>${(game.wakesIn() / TICKS_PER_SOL).toFixed(1)} sols</b>`}</span>`
     : s.act === 2 && !s.ship2Landed && left2 > 0
       ? `<span class="stat countdown">Second ship in <b>${(left2 / TICKS_PER_SOL).toFixed(2)} sols</b></span>`
       : `<span class="stat countdown"><b>${s.ship2Landed ? 'Second crew on Mars' : 'Crew on Mars'}</b></span>`;
@@ -461,7 +464,7 @@ function renderTop() {
   const lvl = game.threatLevel();
   const host = game.maxHostility();
   // Until the crew lands nobody knows it is a threat: only that something reacts.
-  const threat = `<span class="stat threat" title="${s.crewLanded ? `Hostility of the angriest burrow: ${host}/${HOSTILITY_MAX}. Building or digging near a burrow, and killing its creatures, raise it; leaving it alone lets it fall.${s.act === 2 && s.learned.habit ? ` They have learned ${HABIT_TEXT[s.learned.habit].learned}: ${HABIT_TEXT[s.learned.habit].answer.toLowerCase()}.` : ''}` : 'Readings nobody can explain yet. They grow when the colony builds or digs close to their source, and fade when it keeps away.'}">` +
+  const threat = `<span class="stat threat" title="${s.crewLanded ? `Hostility of the angriest burrow: ${host}/${HOSTILITY_MAX}. Building or digging near a burrow, and killing its creatures, raise it; leaving it alone lets it fall.${s.act >= 2 && s.learned.habit ? ` They have learned ${HABIT_TEXT[s.learned.habit].learned}: ${HABIT_TEXT[s.learned.habit].answer.toLowerCase()}.` : ''}` : 'Readings nobody can explain yet. They grow when the colony builds or digs close to their source, and fade when it keeps away.'}">` +
     (s.crewLanded ? `Threat <b>${lvl}</b> · <b>${threatName(lvl)}</b>` : `Unexplained activity <b>${['none', 'some', 'growing', 'strong'][lvl - 1]}</b>`) +
     `<span class="tbar" aria-hidden="true"><span style="width:${Math.round((host * 100) / HOSTILITY_MAX)}%;background:${LEVEL_COLORS[lvl - 1]}"></span></span></span>`;
   setHtml($('topinfo'), `<h1 id="act" data-act-number="${s.act}">${s.act ? `Act ${s.act}` : 'Landing'}</h1>
@@ -539,6 +542,38 @@ function renderAuto() {
     <div class="focus" role="group" aria-label="What the robots favour">${FOCUSES.map((f) => `<button data-act="focus" data-v="${f}" class="${a.focus === f ? 'on' : ''}" aria-pressed="${a.focus === f}" title="${esc(FOCUS_TEXT[f].help)}">${FOCUS_TEXT[f].name}</button>`).join('')}</div>
     <div class="muted">${esc(FOCUS_TEXT[a.focus].help)}</div>
     <div class="actions"><button data-act="auto" data-v="0">Take over the building</button></div>`);
+}
+
+/** What lies under Mars: what is known, the clock, the three ways, and then how far the chosen one has come. */
+function renderTruth() {
+  const s = game.state;
+  const t = s.truth;
+  const el = $('truth');
+  el.hidden = s.act < 3;
+  if (el.hidden) return;
+  const heard = t.openings.filter((o) => o.heard).length;
+  const known = TRUTHS.slice(0, heard).map((x) => `<p>${esc(x)}</p>`).join('');
+  const clock = t.hold
+    ? `<div class="row"><span>It is done if the colony holds</span><span class="val">${solsLeft(t.hold)}</span></div>`
+    : `<div class="row"><span>The pulse</span><span class="val">${Math.floor((t.wake * 100) / WAKE_MAX)}% · wakes in ${(game.wakesIn() / TICKS_PER_SOL).toFixed(1)} sol</span></div><div class="bar pulse"><div style="width:${Math.min(100, Math.floor((t.wake * 100) / WAKE_MAX))}%"></div></div>`;
+  const spec = t.path ? PATHS[t.path] : null;
+  const openings = t.openings.map((o) => {
+    const c = nestCenter(o);
+    const state = !o.heard
+      ? o.work ? `listening, ${Math.floor((o.work * 100) / LISTEN_TICKS)}%` : 'nobody has listened yet'
+      : !spec ? 'heard' : game.openingLacks(o) ? `${o.given} of ${spec.each} ${MATERIAL_NAMES[spec.material].toLowerCase()}` : 'done';
+    return `<div class="row"><button class="link" data-act="goto" data-x="${c.x}" data-y="${c.y}">Opening to the ${game.dir(c.x, c.y)}</button><span class="val">${state}</span></div>`;
+  }).join('');
+  const line = (k: string, v: string) => `<div><dt>${k}</dt><dd>${esc(v)}.</dd></div>`;
+  const paths = spec || heard < t.openings.length ? '' : PATH_IDS.map((p) => {
+    const sp = PATHS[p];
+    const why = game.canChoose(p);
+    return `<div class="path" data-path="${p}"><h4>${esc(sp.name)}</h4><p class="ask">${esc(sp.goal)}.</p>
+      <dl>${line('Takes', sp.cost)}${line('Changes', sp.rule)}${line('Behind it', FACTION_SPECS[sp.by].name)}${line('Against', FACTION_SPECS[sp.against].name)}</dl>
+      <div class="actions"><button data-act="path" data-p="${p}" ${why ? 'disabled' : ''} title="${esc(why ?? '')}">Choose this</button>${why ? `<span class="muted">${esc(why)}.</span>` : ''}</div></div>`;
+  }).join('');
+  setHtml(el, `<h3>${spec ? esc(spec.name) : 'Under Mars'}</h3>${spec ? `<p class="ask">${esc(spec.goal)}.</p>` : known}${clock}${openings}
+    ${spec ? `<div class="muted">${esc(spec.rule)}.</div>` : heard < t.openings.length ? '<div class="muted">Robots listen at each opening while no creature is near. The rover can listen too.</div>' : '<h3 style="margin-top:12px">What do we do?</h3><div class="muted">It is decided once.</div>'}${paths}`);
 }
 
 /** The proposal waiting for an answer: everything needed to decide is on the card. */
@@ -876,14 +911,30 @@ function renderLog() {
   setHtml($('log'), '<h3>Event log</h3>' + items.map((e) => `<div class="entry ${e.kind}"><span class="ico">${icon[e.kind]}</span>[${(e.tick / TICKS_PER_SOL).toFixed(2)}] ${esc(e.text)}</div>`).join(''));
 }
 
+/** Title of each ending, reached on purpose or not. */
+const ENDING_TITLES: Record<Ending, [string, string]> = {
+  conquest: ['Conquest', 'Conquest'],
+  coexistence: ['Coexistence', 'Coexistence'],
+  awakening: ['The awakening', 'It woke alone'],
+  extinction: ['Extinction', 'Extinction'],
+};
+/** Where the four groups stood when it ended. */
+function epilogue(): string {
+  const s = game.state;
+  if (!s.truth.path) return '';
+  const say = FACTIONS.filter((f) => s.people.stance[f] !== 0).map((f) => `${FACTION_SPECS[f].name} ${s.people.stance[f] > 0 ? 'stood with you' : 'had turned against you'}`);
+  const left = game.liveNests().length;
+  return `<p>${esc(`You chose "${PATHS[s.truth.path].name}". ${say.length ? `${say.join('. ')}. ` : ''}${left ? `${left} burrow${left > 1 ? 's' : ''} still standing` : 'No burrow left standing'}.`)}</p>`;
+}
+
 function renderOverlay() {
   const s = game.state;
   const o = $('overlay');
   if (!s.outcome) { o.hidden = true; return; }
   if (!o.hidden) return;
   o.hidden = false;
-  o.innerHTML = `<div class="card"><h2 class="${s.outcome}">${s.outcome === 'won' ? 'Act 2 complete: the colony is established' : 'Mission failed'}</h2>
-    <p>${esc(s.outcomeReason)}</p>
+  o.innerHTML = `<div class="card"><h2 class="${s.outcome}" data-ending="${s.ending ?? ''}">${s.ending ? ENDING_TITLES[s.ending][s.outcome === 'won' ? 0 : 1] : 'Mission failed'}</h2>
+    <p>${esc(s.outcomeReason)}</p>${epilogue()}
     <p>Sol ${(s.tick / TICKS_PER_SOL).toFixed(2)} · ${s.stats.aliensKilled} aliens stopped · ${s.robots.length} robots left</p>
     <div class="actions" style="justify-content:center">${s.outcome === 'lost' && readOpt(AUTOSAVE_SLOT) ? '<button data-act="loadauto">Load autosave</button>' : ''}<button data-act="retry">Retry this seed</button><button data-act="new">New map</button></div></div>`;
 }
@@ -899,6 +950,7 @@ function renderPanels() {
   renderSelection();
   renderColony();
   renderOffer();
+  renderTruth();
   renderPeople();
   renderRobots();
   renderJournal();
@@ -1149,9 +1201,11 @@ document.addEventListener('click', (ev) => {
     case 'chase': toggleChase(); break;
     case 'tab': tab = d.v as TabId; document.getElementById(`tabbtn-${d.v}`)?.focus(); break;
     case 'auto': game.order({ type: 'auto', on: d.v === '1' }); break;
+    case 'path': game.order({ type: 'path', path: d.p as Path }); break;
     case 'answer': game.order({ type: 'answer', project: d.p as Project, yes: d.v === '1' }); break;
     case 'focus': game.order({ type: 'focus', focus: d.v as Focus }); break;
     case 'sample': { const p = game.state.prospects.find((x) => x.id === id); game.order({ type: 'sample', id }); if (p) lookAt(p.tx * TILE + 50, p.ty * TILE + 50); break; }
+    case 'goto': centreOn(Number(d.x), Number(d.y)); break;
     case 'gosign': { const p = game.state.prospects.find((x) => x.id === id)!; driving = false; game.order({ type: 'rover', tx: p.tx, ty: p.ty }); break; }
     case 'gosite': { const c = game.state.candidates[Number(d.i)]; driving = false; game.order({ type: 'rover', tx: c.tx, ty: c.ty }); if (speed === 0) stepGame(); break; }
     case 'landsite': { const c = game.state.candidates[Number(d.i)]; callShip(c.tx, c.ty); break; }
@@ -1185,7 +1239,7 @@ document.addEventListener('click', (ev) => {
     default: return;
   }
   // Orders apply on the next tick; step once when paused so the change shows.
-  if (speed === 0 && ['toggle', 'queue', 'fit', 'arm', 'attack', 'recall', 'research', 'pri', 'miner', 'cancel', 'auto', 'focus', 'answer', 'sample', 'gosign'].includes(d.act!)) stepGame();
+  if (speed === 0 && ['toggle', 'queue', 'fit', 'arm', 'attack', 'recall', 'research', 'pri', 'miner', 'cancel', 'auto', 'focus', 'answer', 'path', 'sample', 'gosign'].includes(d.act!)) stepGame();
   renderPanels();
 });
 
@@ -1323,6 +1377,7 @@ function frame(now: number) {
     if (lastAct === 1 && game.state.act === 2 && lastActGame === game) {
       notice('Act 1 complete! Act 2 · Arrival and growth: prepare for the second ship (see Operation 04).');
     }
+    if (lastAct === 2 && game.state.act === 3 && lastActGame === game) notice('Act 2 complete! Act 3 · The truth: the ground has opened (see the Plan tab).');
     lastAct = game.state.act;
     lastActGame = game;
   }

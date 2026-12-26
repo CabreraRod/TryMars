@@ -30,14 +30,15 @@ describe('Mission Control script', () => {
   });
 
   it('guides a whole campaign, each line once and the landing first', () => {
-    const { g, heard } = listen(3, 24_000);
+    const { g, heard } = listen(3, 36_000);
     const ids = heard.map((h) => h.id);
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids.slice(0, 2)).toEqual(['sites', 'drive']);
     for (const id of ['mountain', 'descent', 'sign', 'touchdown', 'stone', 'chain', 'metal', 'storm', 'crew']) expect(ids).toContain(id);
     expect(ids.indexOf('descent')).toBeLessThan(ids.indexOf('touchdown'));
     expect(ids.indexOf('stone')).toBeLessThan(ids.indexOf('metal'));
-    if (g.state.outcome) expect(ids).toContain(g.state.outcome);
+    if (g.state.outcome === 'won') for (const id of ['act3', 'choose', 'hold', `end-${g.state.ending}`]) expect(ids).toContain(id);
+    else expect(ids).toContain(g.state.ending === 'awakening' ? 'woke-alone' : 'lost');
   }, 60_000);
 
   it('does not retell the past of a loaded match', () => {

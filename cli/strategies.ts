@@ -8,12 +8,13 @@
 
 import { CREW2_TICK, CREW_LANDING_TICK, DUST_END, DUST_START, MAP_H, MAP_W, PROLOGUE_TICKS, type BuildingKind, type Tool, type Upgrade } from '../engine/constants.ts';
 import type { Game, Order } from '../engine/game.ts';
+import type { Path } from '../engine/truth.ts';
 
 export type Controller = (g: Game) => Order[];
 export type Strategy = (g: Game) => Controller;
 
-/** Tick budget for a whole campaign (Act 1 and Act 2; the second assault ends around sol 21). */
-export const MATCH_TICKS = 24_000;
+/** Tick budget for a whole campaign (Act 1 and Act 2; the second assault ends around sol 21; Act 3 lasts ten more at most). */
+export const MATCH_TICKS = 36_000;
 
 // ---------------------------------------------------------------- layout
 
@@ -594,7 +595,7 @@ const guidedFocus = (g: Game): 'defence' | 'balanced' => {
   return left < 3500 || (s.crewLanded && s.act === 1) ? 'defence' : 'balanced';
 };
 /** The robots build; the player only turns them to defence before each landing and back to industry after it. */
-export const guided: Strategy = () => (g) => {
+const guidedBy = (paths: Path[]): Strategy => () => (g) => {
   const s = g.state;
   if (!s.auto.on) return [{ type: 'auto', on: true }];
   // The player hears people out: yes to whatever the colony can pay for.
@@ -603,9 +604,15 @@ export const guided: Strategy = () => (g) => {
     if (g.canAccept(offer.id) === null) return [{ type: 'answer', project: offer.id, yes: true }];
     if (offer.until - s.tick < 50) return [{ type: 'answer', project: offer.id, yes: false }];
   }
+  const path = paths.find((p) => g.canChoose(p) === null);
+  if (path) return [{ type: 'path', path }];
   const want = guidedFocus(g);
   return s.auto.focus === want ? [] : [{ type: 'focus', focus: want }];
 };
+export const guided = guidedBy(['coexistence', 'conquest', 'awakening']);
+/** Diagnostics: 'guided' set on another ending. */
+export const guidedConquest = guidedBy(['conquest']);
+export const guidedAwakening = guidedBy(['awakening']);
 
 /**
  * Diagnostic: 'careful' through Act 1 (never attacks), then in Act 2 the robot
@@ -710,6 +717,8 @@ export const VARIANTS: Record<string, Strategy> = {
   'guided-berms': guidedBerms,
   'guided-outposts': guidedOutposts,
   'guided-no': guidedNo,
+  'guided-conquest': guidedConquest,
+  'guided-awakening': guidedAwakening,
   'guided-silent': guidedSilent,
 };
 

@@ -78,6 +78,13 @@ function wants(g: Game): Want[] {
     w('turret', f === 'defence' ? 9 : 5, 'The second landing will rouse them again');
     w('solar', 17, 'Spare power');
   }
+  // What was decided about the thing under Mars comes before anything still missing.
+  if (s.truth.path && !s.truth.hold) {
+    const all = out.splice(0);
+    if (s.truth.path === 'coexistence') w('waterplant', 2, 'The openings need more water than one plant gives');
+    if (s.truth.path === 'awakening') w('smelter', 2, 'The openings need more metal than one smelter gives');
+    out.push(...all);
+  }
   return out;
 }
 
@@ -201,6 +208,8 @@ export function planColony(g: Game): { orders: { order: Order; why?: string }[];
   const open = s.buildings.filter((b) => !b.built && g.siteLacks(b, 'parts') > 0).length;
   // Until metal comes in there are no more parts: keep the chain's, and a few to mend a robot or a wall.
   let kept = s.stats.partsPrinted > 0 ? 0 : SPARE_PARTS;
+  // The charges are made of parts: they come before anything new.
+  if (s.truth.path === 'conquest') for (const o of s.truth.openings) kept += g.openingLacks(o);
   let next: Intent | null = null;
   for (const want of wants(g)) {
     if (count(g, want.kind) >= want.count || s.auto.vetoes.some((v) => v.kind === want.kind)) continue;

@@ -36,6 +36,8 @@ export function taskText(g: Game, r: Robot): string {
     case 'scout': return 'Scouting unexplored ground';
     case 'sample': return t.phase === 'go' ? 'Drilling a soil sample' : 'Taking a soil sample to the lander';
     case 'study': return 'Studying an anomaly';
+    case 'listen': return 'Listening at an opening';
+    case 'give': return t.phase === 'fetch' ? 'Loading for an opening' : 'Carrying a load to an opening';
     case 'search': return g.state.missing ? `Following the trail of robot #${g.state.missing.robot.id}` : 'Searching';
     case 'return': return 'Returning cargo to the lander';
     case 'attack': return 'Moving to attack a burrow';

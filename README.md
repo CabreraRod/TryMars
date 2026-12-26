@@ -4,9 +4,8 @@
 > out that you were building on somebody else's home.
 
 A strategy game of construction, automation, exploration and combat, with a mystery under it. The
-story has five acts; what is playable today is acts I to III and part of IV, in two phases the code
-calls Act 1 and Act 2. The direction, the story and what is planned (what lies under Mars, four
-endings) are in the design document.
+story has five acts and four endings, and all of it can be played today, in three phases the code calls
+Acts 1, 2 and 3. The direction and the story are in the design document.
 
 A deterministic colony and defence strategy game on a realistic Mars. It opens with a rover
 alone on the map: you drive it through the unknown to find the mountain, then flat ground near
@@ -80,6 +79,11 @@ ship lands.
   projects go wrong, and some are promises you have to keep. A group that stops trusting you refuses: no upgrades, no
   more armed robots, no parts with the second ship, or no new robots and weapon modules. One that trusts you gives more.
   The Colony tab shows where each stands. The robots never answer for you.
+- **What lies under Mars.** With the second crew safe, the ground opens in three places onto something that runs under the
+  whole planet, and it is waking. Robots listen at each opening; then you choose, once: give back the water and live
+  beside those who tend it, bring it all down with charges, or join your machines to it and wake it yourself. Each way
+  needs one of the four groups behind it, asks for different work at the openings and changes the rules. If nobody acts in
+  about six sols, it wakes alone.
 - **Turned robots know your controls.** One that gets inside switches factories off, one after
   another, instead of breaking them.
 
@@ -99,9 +103,24 @@ ship lands.
   the habitats have room for everyone (a second habitat) and the depots hold 120 kg methane
   and 360 kg oxygen, which it loads for its return flight. Otherwise it turns back and the
   match is lost. Its landing rouses the burrows (+300) and brings a second assault: beat it
-  and the campaign is won.
+  and the ground opens (Act 3, below).
 - With an armory, armed robots are no longer limited to the crew's four modules, so
   attacking a burrow becomes a real option in Act 2.
+
+## Act 3: the truth
+
+- **The openings.** Three, one of them near a burrow. A robot listens at each for 0.4 sol, by itself, while no creature is near.
+- **The pulse** wakes what is below in about 6 sols; every ruined burrow and every dig on alien ground speeds it up.
+- **Three ways, chosen once** (Plan tab):
+
+  | | Into each opening | Behind it | What changes |
+  |---|---|---|---|
+  | Live beside them | 320 kg of water | Scientists | No building, digging or attacking on their ground; each opening calms every burrow by 200 |
+  | Bring it down | 20 parts | Soldiers | Every burrow +150 hostility, the pulse is faster, and a last assault comes. Destroying every burrow also ends it |
+  | Wake it | 300 kg of metal | The company | Each opening gives 6 kW and angers the burrows by 80, the pulse is faster, and a last assault comes |
+
+- After the last delivery the colony has to hold one more sol. **Four endings:** coexistence, conquest, the awakening, and
+  extinction if the colony falls. If the pulse is complete before that, it wakes alone and the campaign is lost.
 
 ## Play
 

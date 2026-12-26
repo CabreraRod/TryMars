@@ -257,6 +257,10 @@ import {
   STRIKE_ANGER, STRIKE_PCT, TRUST_AGAINST, TRUST_BROKEN, TRUST_DEATH, TRUST_HIGH, TRUST_HIGH_END, TRUST_KEPT, TRUST_LOW, TRUST_LOW_END, TRUST_NEST_MILITARY,
   TRUST_NEST_SCIENCE, TRUST_NO, TRUST_SHORTAGE, TRUST_SILENCE, TRUST_STUDY, TRUST_YES, newPeople, type Faction, type People, type Project,
 } from './factions.ts';
+import {
+  CONQUEST_ANGER, HOLD_TICKS, JOIN_ANGER, JOIN_W, LAST_ASSAULT, LAST_ASSAULT_DELAY, LISTEN_POINTS, LISTEN_TICKS, OPENINGS, OPENING_REVEAL, OPENING_SPACING, PACT_CALM, PATHS, TRUST_PATH_AGAINST, TRUST_PATH_FOR,
+  TRUTHS, WAKE_BASE, WAKE_DIG, WAKE_MAX, WAKE_PERIOD, WAKE_RUIN, newTruth, type Ending, type Opening, type Path, type Truth,
+} from './truth.ts';
 import { planColony, type Focus, type Intent } from './planner.ts';
 import { Rng } from './rng.ts';
 import { FLAT, LANDER_CX, LANDER_CY, LANDER_TX, LANDER_TY, MOUNTAIN, generateWorld, type World } from './world.ts';
@@ -302,6 +306,9 @@ export type Task =
   | { type: 'return' }
   /** Look closely at an anomaly. */
   | { type: 'study'; anomaly: number }
+  /** Listen at an opening (Act 3), or carry it what the chosen path asks for. */
+  | { type: 'listen'; opening: number }
+  | { type: 'give'; opening: number; phase: 'fetch' | 'deliver' }
   /** Drill a core at a prospect and take it to the lander. */
   | { type: 'sample'; prospect: number; phase: 'go' | 'deliver' }
   /** Follow the trail of a robot that disappeared. */
@@ -526,8 +533,8 @@ export interface State {
   priorities: Record<JobCategory, number>;
   minerMode: MinerMode;
   crewLanded: boolean;
-  /** Act 0: the rover looks for a landing site. Act 1: build the colony and survive the crew assault. Act 2: arrival and growth (second ship). */
-  act: 0 | 1 | 2;
+  /** Act 0: the rover looks for a landing site. Act 1: build the colony and survive the crew assault. Act 2: arrival and growth (second ship). Act 3: what lies under Mars. */
+  act: 0 | 1 | 2 | 3;
   /** The lander's top-left tile (the map's centre until a site is chosen). */
   site: { tx: number; ty: number };
   /** Null in a match played without the prologue. */
@@ -539,6 +546,9 @@ export interface State {
   candidates: Candidate[];
   /** Tick Act 2 began (0 while in Act 1). */
   act2Tick: number;
+  act3Tick: number;
+  /** What lies under Mars, and what the colony does about it (Act 3). */
+  truth: Truth;
   /** The colonists (counted, not simulated one by one); health is a percentage shared by all. */
   crew: { colonists: number; health: number; deaths: number };
   /** What the four groups of the colony think, ask for and are doing (Act 2). */
@@ -547,6 +557,8 @@ export interface State {
   ship2Landed: boolean;
   outcome: 'won' | 'lost' | null;
   outcomeReason: string;
+  /** Which of the four endings it was; null while playing, or when the mission failed before people landed. */
+  ending: Ending | null;
   waveIndex: number;
   stats: {
     waterMade: number;
@@ -648,6 +660,8 @@ export type Order =
   | { type: 'auto'; on: boolean }
   /** Answers the proposal that is open (Act 2). */
   | { type: 'answer'; project: Project; yes: boolean }
+  /** Chooses, once, what to do about what lies under Mars (Act 3). */
+  | { type: 'path'; path: Path }
   /** What the robots should favour. */
   | { type: 'focus'; focus: Focus }
   /** An armed robot walks to a discovered burrow and fires at it until it collapses. */
@@ -791,7 +805,7 @@ export function robotSpeed(r: Robot): number {
  * Version of the simulation rules. Bump it whenever a change can alter the
  * outcome of an existing order log (balance, rules, RNG use); saves record it.
  */
-export const GAME_VERSION = '0.15.0';
+export const GAME_VERSION = '0.16.0';
 
 export class Game {
   state: State;
@@ -841,11 +855,14 @@ export class Game {
       mountainFound: false,
       candidates: [],
       act2Tick: 0,
+      act3Tick: 0,
+      truth: newTruth(),
       crew: { colonists: 0, health: 100, deaths: 0 },
       people: newPeople(),
       ship2Landed: false,
       outcome: null,
       outcomeReason: '',
+      ending: null,
       waveIndex: 0,
       stats: { waterMade: 0, o2Made: 0, partsPrinted: 0, stoneMined: 0, oreMined: 0, metalMade: 0, toolsFitted: 0, aliensKilled: 0, robotsBuilt: 0, repairs: 0, bermsBuilt: 0, outpostKg: 0, robotsRecovered: 0, tunnelsOpened: 0, tunnelsFilled: 0, observersSeen: 0, anomaliesStudied: 0, coresTaken: 0, coresAnalysed: 0, meddled: 0, robotsTaken: 0, robotsFreed: 0, strays: 0, robotsTurned: 0, robotsReclaimed: 0, raids: 0, adapted: 0, projects: 0, projectsFailed: 0, sabotaged: 0, specimens: 0, nestsDestroyed: 0, co2Captured: 0, ch4Made: 0, foodMade: 0, modulesMade: 0 },
       objectivesDone: [],
@@ -1449,6 +1466,8 @@ export class Game {
   canPlace(kind: BuildingKind, tx: number, ty: number): string | null {
     if (this.state.anomalies.some((a) => a.seen && a.tx === tx && a.ty === ty)) return 'There is something in the ground here';
     if (tx < 0 || ty < 0 || tx >= MAP_W || ty >= MAP_H) return 'Outside the map';
+    if (this.state.truth.openings.some((o) => o.tx === tx && o.ty === ty)) return 'The ground is open here';
+    if (this.state.truth.path === 'coexistence' && this.territoryAt(tx, ty)?.inside) return 'This is their ground: we agreed to leave it alone';
     if (this.state.act === 0) return 'Nothing can be built before the cargo ship lands';
     if (!this.isExplored(tx, ty)) return 'Unexplored ground: let robots scout it first';
     if (this.world.ground[ty * MAP_W + tx] === MOUNTAIN) return 'Too steep to build on';
@@ -1721,6 +1740,8 @@ export class Game {
         return;
       case 'answer':
         return this.answer(o.project, o.yes);
+      case 'path':
+        return this.choosePath(o.path);
       case 'minerMode':
         s.minerMode = o.mode;
         return;
@@ -1774,6 +1795,7 @@ export class Game {
         const r = this.robot(o.robotId);
         const n = this.nest(o.nestId);
         if (!r || r.down) return;
+        if (s.truth.path === 'coexistence') return this.event('warn', 'We agreed to leave the burrows alone.');
         if (!r.armed) return this.event('warn', 'Only a robot with a weapon module can attack a burrow.');
         if (!n || !n.discovered || n.hp <= 0) return this.event('warn', 'No standing burrow there to attack.');
         this.dropTask(r);
@@ -1824,7 +1846,8 @@ export class Game {
     if (s.tick % REVEAL_EVERY === 0) this.updateFog();
     if (s.tick > 0 && s.tick % HOSTILITY_PERIOD === 0) this.updateHostility();
     if (s.crewLanded) this.learn();
-    if (s.act === 2) this.politics();
+    if (s.act >= 2) this.politics();
+    if (s.act === 3) this.truth();
     this.nestActivity();
     this.mystery();
     this.tunnels();
@@ -2125,7 +2148,7 @@ export class Game {
   /** What the burrows are answering right now, or null: nothing learned, or not in effect yet (`state.learned.from`). */
   habit(): Habit | null {
     const l = this.state.learned;
-    return this.state.act === 2 && this.state.tick >= l.from ? l.habit : null;
+    return this.state.act >= 2 && this.state.tick >= l.from ? l.habit : null;
   }
   /** Something their own creatures went through. Before the crew lands they have nothing to learn from. */
   private teach(h: Habit, n: number): void {
@@ -2135,6 +2158,7 @@ export class Game {
   private dugNear(n: Nest): void {
     this.addHostility(n, HOST_MINE);
     this.teach('mining', LEARN_DIG);
+    if (this.state.act === 3) this.state.truth.wake += WAKE_DIG;
   }
   /** Creature `i` of a group: the usual mix, stiffened with brutes once armed robots are what kills them. */
   private kindOf(mix: AlienKind[], i: number): AlienKind {
@@ -2152,7 +2176,7 @@ export class Game {
       const power = s.buildings.filter((b) => b.built && (b.kind === 'solar' || b.kind === 'battery')).map(buildingCenter);
       for (const a of s.aliens) if (a.hp > 0 && power.some((p) => dist2(a.x, a.y, p.x, p.y) <= LEARN_SIGHT_DIST * LEARN_SIGHT_DIST)) this.teach('power', LEARN_SIGHT);
     }
-    if (s.act !== 2 || s.tick % TICKS_PER_SOL !== 0) return;
+    if (s.act < 2 || s.tick % TICKS_PER_SOL !== 0) return;
     const weight = (h: Habit) => Math.floor((l.seen[h] * 100) / LEARN_MIN[h]); // 100 = enough to be learned
     let top: Habit = HABITS[0];
     for (const h of HABITS) if (weight(h) > weight(top)) top = h;
@@ -2187,7 +2211,7 @@ export class Game {
         const c = nestCenter(n);
         this.event('bad', `The ${this.dir(c.x, c.y)} burrow is sending out ${NEST_DEFENDERS} defenders.`);
       }
-      if (s.crewLanded && (s.act === 1 || s.tick >= CREW2_TICK)) {
+      if (s.crewLanded && (s.act === 1 || (s.act === 2 && s.tick >= CREW2_TICK))) {
         n.nextRaid = 0; // the arrival assaults replace the raids; between them (Act 2) the raids resume
         continue;
       }
@@ -2482,6 +2506,21 @@ export class Game {
   // ---------- waves and aliens ----------
 
   /** The crew-arrival assault: spawned at the burrows, scaled by the angriest burrow's hostility. */
+  /** Sends a wave from every burrow left, the angriest first, and returns them. */
+  private assault(w: { count: number; hp: number; dmg: number }, mix: AlienKind[]): Nest[] {
+    const nests = this.liveNests().sort((a, b) => b.hostility - a.hostility || a.id - b.id);
+    if (!nests.length) return nests;
+    const total = Math.max(1, Math.floor((w.count * this.maxHostility()) / HOSTILITY_MAX));
+    // Half of a burrow's share comes through its tunnel, if it has one open.
+    for (let i = 0; i < total; i++) {
+      const n = nests[i % nests.length];
+      this.spawnAlien(n, 'assault', 4, w.hp, w.dmg, this.kindOf(mix, i), Math.floor(i / nests.length) % 2 === 1 ? this.openMouth(n) : undefined);
+    }
+    const dirs = nests.slice(0, Math.min(total, nests.length)).map((n) => this.dir(nestCenter(n).x, nestCenter(n).y));
+    this.event('bad', `A large alien wave (${total}) is coming from the ${dirs.join(' and ')} burrow${dirs.length > 1 ? 's' : ''}!`);
+    return nests;
+  }
+
   private spawnWaves(): void {
     const s = this.state;
     // `<=` rather than `===`: a wave whose tick has passed (a late second landing) still comes.
@@ -2489,17 +2528,8 @@ export class Game {
       // The second arrival's waves only come if the second ship has landed.
       if (s.waveIndex >= WAVES.length && !s.ship2Landed) return;
       const w = ALL_WAVES[s.waveIndex++];
-      const nests = s.nests.filter((n) => n.hp > 0).sort((a, b) => b.hostility - a.hostility || a.id - b.id);
+      const nests = this.assault(w, WAVE_MIX[Math.min(s.waveIndex - 1, WAVE_MIX.length - 1)]);
       if (!nests.length) continue;
-      const total = Math.max(1, Math.floor((w.count * this.maxHostility()) / HOSTILITY_MAX));
-      const mix = WAVE_MIX[Math.min(s.waveIndex - 1, WAVE_MIX.length - 1)];
-      // Half of a burrow's share comes through its tunnel, if it has one open.
-      for (let i = 0; i < total; i++) {
-        const n = nests[i % nests.length];
-        this.spawnAlien(n, 'assault', 4, w.hp, w.dmg, this.kindOf(mix, i), Math.floor(i / nests.length) % 2 === 1 ? this.openMouth(n) : undefined);
-      }
-      const dirs = nests.slice(0, Math.min(total, nests.length)).map((n) => this.dir(nestCenter(n).x, nestCenter(n).y));
-      this.event('bad', `A large alien wave (${total}) is coming from the ${dirs.join(' and ')} burrow${dirs.length > 1 ? 's' : ''}!`);
       const m = s.missing;
       if (s.waveIndex === 1 && m) {
         // Never found: it comes back with the first wave, from the burrow it was taken to.
@@ -3032,7 +3062,7 @@ export class Game {
       this.sway(by, TRUST_SILENCE);
     }
     if (p.next === 0) p.next = s.tick + OFFER_FIRST;
-    if (s.tick < p.next || p.offer || s.tick >= CREW2_TICK - OFFER_QUIET) return;
+    if (s.tick < p.next || p.offer || (s.act === 2 && s.tick >= CREW2_TICK - OFFER_QUIET)) return;
     p.next = s.tick + OFFER_EVERY;
     // Whoever has asked least goes first; between them, chance.
     const times = (f: Faction) => p.asked.filter((x) => PROJECTS[x].by === f).length;
@@ -3152,6 +3182,182 @@ export class Game {
     );
   }
 
+  // ---------- what lies under Mars (Act 3) ----------
+
+  /** Nobody digs on a burrow's ground: for a while (the scientists' project), or for good (the agreement). */
+  offLimits(): boolean {
+    return this.runs('quiet') || this.state.truth.path === 'coexistence';
+  }
+  /** What an opening still needs for the chosen path, in units of its material. */
+  openingLacks(o: Opening): number {
+    const p = this.state.truth.path;
+    return p ? Math.max(0, PATHS[p].each - o.given) : 0;
+  }
+  /** How much closer to waking it gets every WAKE_PERIOD ticks, digging aside. */
+  wakeRate(): number {
+    const { path } = this.state.truth;
+    return WAKE_BASE + this.state.nests.filter((n) => n.hp <= 0).length * WAKE_RUIN + (path ? PATHS[path].wake : 0);
+  }
+  /** Ticks until it wakes by itself, at the present rate. */
+  wakesIn(): number {
+    return Math.max(0, Math.ceil((WAKE_MAX - this.state.truth.wake) / this.wakeRate()) * WAKE_PERIOD);
+  }
+  /** Why a path cannot be chosen now, or null if it can. */
+  canChoose(p: Path): string | null {
+    const t = this.state.truth;
+    if (this.state.act !== 3) return 'There is nothing to decide yet';
+    if (t.path) return 'It is decided';
+    if (t.openings.some((o) => !o.heard)) return 'Listen at every opening first';
+    const { by } = PATHS[p];
+    return this.refuses(by) ? `${FACTION_SPECS[by].name} refuse${by === 'company' ? 's' : ''}: win back their trust first` : null;
+  }
+
+  /** The second crew is safe: the ground opens. */
+  private startAct3(): void {
+    const s = this.state;
+    s.act = 3;
+    s.act3Tick = s.tick;
+    const rng = new Rng(s.seed ^ 0x5d1e33);
+    const near = this.primaryNest() ?? s.nests[0];
+    const list = s.truth.openings;
+    for (const spec of OPENINGS) {
+      const c = spec.from === 'burrow' && near ? near : { tx: this.cx, ty: this.cy };
+      // Crowded ground: look a little further out each time.
+      for (let wider = 0; wider < 20; wider++) {
+        const free: { tx: number; ty: number }[] = [];
+        for (let ty = 1; ty < MAP_H - 1; ty++) {
+          for (let tx = 1; tx < MAP_W - 1; tx++) {
+            const i = ty * MAP_W + tx;
+            const d = tileDist(tx, ty, c.tx, c.ty);
+            if (d < spec.min || d > spec.max + wider || this.world.ground[i] !== FLAT || this.isIce(tx, ty) || this.world.minerals[i] || this.occupied(tx, ty)) continue;
+            if (list.some((o) => tileDist(o.tx, o.ty, tx, ty) < OPENING_SPACING) || s.anomalies.some((a) => a.tx === tx && a.ty === ty) || s.mouths.some((m) => m.tx === tx && m.ty === ty)) continue;
+            if (s.nests.some((n) => tileDist(n.tx, n.ty, tx, ty) < 3)) continue;
+            free.push({ tx, ty });
+          }
+        }
+        if (!free.length) continue;
+        list.push({ id: s.nextId++, ...free[rng.int(free.length)], work: 0, heard: false, given: 0 });
+        break;
+      }
+    }
+    let fresh = 0;
+    for (const o of list) { const c = nestCenter(o); fresh += this.reveal(c.x, c.y, OPENING_REVEAL); }
+    if (fresh > 0) this.checkDiscoveries();
+    for (const n of s.nests) {
+      if (n.hp <= 0) continue;
+      n.hostility = this.hostilityFloorOf(n);
+      n.pressure = 0;
+      n.nextRaid = 0;
+    }
+    // The groups may bring back what they asked for before.
+    s.people.asked = [];
+    s.people.next = s.tick + OFFER_FIRST;
+    this.event('good', `The second crew is safe and its arrival assault is beaten: ${s.crew.colonists} colonists live on Mars. Act 2 complete!`);
+    this.event('bad', `The ground has opened in ${list.length} places, and something under it is pulsing. Every burrow has gone still.`);
+    this.event('warn', 'Act 3 · The truth. The pulse is getting faster. Robots will listen at each opening; then somebody has to decide.');
+  }
+
+  /** The clock under the ground. */
+  private truth(): void {
+    const s = this.state;
+    const t = s.truth;
+    if (s.rover) for (const o of t.openings) { const c = nestCenter(o); if (dist2(s.rover.x, s.rover.y, c.x, c.y) <= STUDY_REACH * STUDY_REACH) this.listen(o); }
+    if (t.path && t.hold && s.tick === t.hold - HOLD_TICKS + LAST_ASSAULT_DELAY && PATHS[t.path].assault) this.assault({ count: PATHS[t.path].assault, ...LAST_ASSAULT }, WAVE_MIX[WAVE_MIX.length - 1]);
+    if (s.tick % WAKE_PERIOD !== 0 || t.hold) return;
+    const before = t.wake;
+    t.wake += this.wakeRate();
+    for (const pct of [50, 75, 90]) {
+      const at = Math.floor((WAKE_MAX * pct) / 100);
+      if (before < at && t.wake >= at) this.event('bad', `The pulse under Mars is at ${pct}% of the rhythm it is climbing to. ${t.path ? 'There is less time than we thought.' : 'Nobody has decided what to do.'}`);
+    }
+  }
+
+  private listen(o: Opening): void {
+    if (o.heard || ++o.work < LISTEN_TICKS) return;
+    const s = this.state;
+    const n = s.truth.openings.filter((x) => x.heard).length;
+    o.heard = true;
+    s.research.points += LISTEN_POINTS;
+    this.sway('science', TRUST_STUDY);
+    this.event('good', `${TRUTHS[Math.min(n, TRUTHS.length - 1)]} (+${LISTEN_POINTS} research)`);
+    if (s.truth.openings.every((x) => x.heard)) this.event('warn', 'We know what it is. Now the colony has to choose what to do about it.');
+  }
+
+  private choosePath(p: Path): void {
+    const why = this.canChoose(p);
+    if (why) return this.event('warn', `${why}.`);
+    const s = this.state;
+    s.truth.path = p;
+    const { name, goal, by, against } = PATHS[p];
+    this.event('good', `It is decided: "${name}". ${goal}.`);
+    this.sway(by, TRUST_PATH_FOR);
+    this.sway(against, TRUST_PATH_AGAINST);
+    if (p === 'conquest') for (const n of s.nests) if (n.hp > 0) this.addHostility(n, CONQUEST_ANGER);
+    if (p === 'coexistence') for (const r of s.robots) if (r.task?.type === 'attack' || r.task?.type === 'mine') this.dropTask(r);
+  }
+
+  /** Listening comes before any other work, one robot at each opening; then carrying, a few at a time. */
+  private openingJob(r: Robot): Task | null {
+    const t = this.state.truth;
+    const l = this.lander();
+    const safe = t.openings.filter((o) => { const c = nestCenter(o); return !this.danger(c.x, c.y); });
+    const mute = this.nearest(r, safe.filter((o) => !o.heard && !this.reservedBy((x) => x.type === 'listen' && x.opening === o.id)), nestCenter);
+    if (mute) return { type: 'listen', opening: mute.id };
+    if (!t.path || t.hold || !l) return null;
+    const { material, keep } = PATHS[t.path];
+    const load = Math.floor(this.loadKg(r) / KG_PER_UNIT[material]);
+    let carriers = 0;
+    for (const x of this.state.robots) if (x.task?.type === 'give') carriers++;
+    if (carriers * 2 >= this.state.robots.length) return null; // the colony still has to live
+    // One opening at a time, the nearest first: each one finished counts.
+    const o = safe.filter((x) => this.openingLacks(x) > 0).sort((a, b) => tileDist(a.tx, a.ty, this.cx, this.cy) - tileDist(b.tx, b.ty, this.cx, this.cy) || a.id - b.id)[0];
+    if (!o || this.stock(l, material) - keep < Math.min(load, 4, this.openingLacks(o))) return null;
+    return { type: 'give', opening: o.id, phase: 'fetch' };
+  }
+
+  /** A robot puts its load into an opening. */
+  private give(o: Opening, r: Robot): void {
+    const s = this.state;
+    const t = s.truth;
+    if (!t.path) return;
+    const { material } = PATHS[t.path];
+    const q = Math.min(this.cargo(r, material), this.openingLacks(o));
+    this.ledger.post(material, rAcc(r), 'deep', q);
+    o.given += q;
+    if (this.openingLacks(o)) return;
+    const c = nestCenter(o);
+    const where = `The opening to the ${this.dir(c.x, c.y)}`;
+    if (t.path === 'coexistence') {
+      s.people.calm += PACT_CALM;
+      for (const n of s.nests) n.hostility = Math.max(0, n.hostility - PACT_CALM);
+      this.event('good', `${where} has its water back. The burrows felt it: hostility falls by ${PACT_CALM}.`);
+    } else if (t.path === 'awakening') {
+      for (const n of s.nests) if (n.hp > 0) this.addHostility(n, JOIN_ANGER);
+      this.event('good', `${where} is joined to the colony. It gives us power, and the burrows do not like it.`);
+    } else this.event('good', `${where} is mined.`);
+    if (t.openings.some((x) => this.openingLacks(x))) return;
+    t.hold = s.tick + HOLD_TICKS;
+    this.event('warn', {
+      coexistence: 'The pulse is slowing. If the colony lasts one more sol, they will know that we meant it.',
+      conquest: 'Every charge is in place. The soldiers need one sol to clear the tunnels under our own feet. Hold on.',
+      awakening: 'It has noticed us. In one sol it will be awake, and we have to be here to answer.',
+    }[t.path]);
+  }
+
+  private checkEnding(): void {
+    const s = this.state;
+    const t = s.truth;
+    const end = (outcome: 'won' | 'lost', ending: Ending, reason: string) => { s.outcome = outcome; s.ending = ending; s.outcomeReason = reason; };
+    const people = `${s.crew.colonists} people live on Mars`;
+    if (t.path === 'conquest' && (s.nests.every((n) => n.hp <= 0) || (t.hold && s.tick >= t.hold))) {
+      for (const n of s.nests) n.hp = 0;
+      end('won', 'conquest', `The burrows are gone, and what they tended has gone silent under us. ${people}, and nothing else does.`);
+    } else if (t.hold && s.tick >= t.hold) {
+      if (t.path === 'coexistence') end('won', 'coexistence', `The pulse has slowed to one beat a day again. ${people}, beside those who were here first, within limits both have to keep.`);
+      else end('won', 'awakening', `It is awake, and the first thing it heard was us. ${people}. The war was a small part of something neither side understands yet.`);
+    } else if (!t.hold && t.wake >= WAKE_MAX) end('lost', 'awakening', 'It woke by itself, and nobody was there to answer. The ground closed over the colony and the burrows alike.');
+  }
+
   private checkOutcome(): void {
     const s = this.state;
     if (s.outcome) return;
@@ -3168,10 +3374,11 @@ export class Game {
     } else if (s.act === 1 && s.crewLanded && s.waveIndex >= WAVES.length && calm) {
       this.startAct2();
     } else if (s.act === 2 && s.ship2Landed && s.waveIndex >= ALL_WAVES.length && calm) {
-      s.outcome = 'won';
-      s.outcomeReason = `The second crew is safe and its arrival assault is beaten: ${s.crew.colonists} colonists live on Mars. Act 2 complete!`;
-    }
-    if (s.outcome) this.event(s.outcome === 'won' ? 'good' : 'bad', s.outcomeReason);
+      this.startAct3();
+    } else if (s.act === 3) this.checkEnding();
+    if (s.outcome === 'lost' && s.crewLanded && !s.ending) s.ending = 'extinction';
+    const end = s.outcome as State['outcome']; // checkEnding may have set it
+    if (end) this.event(end === 'won' ? 'good' : 'bad', s.outcomeReason);
   }
 
   // ---------- power ----------
@@ -3188,6 +3395,11 @@ export class Game {
       if (!peak || !b.built || !b.enabled) continue;
       const e = joulesPerTick(Math.floor((peak * sun * dust) / 1_000_000));
       if (e > 0) L.post('J', 'sun', 'grid', e);
+      gen += e;
+    }
+    if (s.truth.path === 'awakening') {
+      const e = joulesPerTick(JOIN_W * s.truth.openings.filter((o) => this.openingLacks(o) === 0).length);
+      L.post('J', 'deep', 'grid', e);
       gen += e;
     }
     const stores = s.buildings.filter((b) => b.built && BUILDINGS[b.kind].storage);
@@ -3285,7 +3497,7 @@ export class Game {
         if (!r.charging || r.task?.type !== 'charge' || r.task.at !== b.id) continue;
         L.post('J', acc, rAcc(r), Math.min(joulesPerTick(OUTPOST_CHARGE_W), ROBOT_BATTERY - this.battery(r), L.get(acc, 'J')));
       }
-      if (this.runs('quiet') && this.territoryAt(b.tx, b.ty)?.inside) continue;
+      if (this.offLimits() && this.territoryAt(b.tx, b.ty)?.inside) continue;
       const what = this.depositAt(b.tx, b.ty);
       const need = joulesPerTick(OUTPOST_DRILL_W);
       if (!what || L.get(acc, 'J') < need || this.stock(b, what) >= OUTPOST_STORE_KG) continue;
@@ -3470,6 +3682,8 @@ export class Game {
     }
     const asked = this.sampleJob(r, 'first');
     if (asked) return asked;
+    const deep = this.state.act === 3 ? this.openingJob(r) : null;
+    if (deep) return deep;
     const cats = JOB_CATEGORIES.filter((c) => this.state.priorities[c] > 0)
       .map((c, i) => ({ c, score: this.state.priorities[c] * 10 + (skilled(r, c) ? 20 : 0) - i }))
       .sort((a, b) => b.score - a.score);
@@ -3657,7 +3871,7 @@ export class Game {
       if (!(what === 'ice' ? this.iceKnown(it.tx, it.ty) : this.oreKnown(it.tx, it.ty)) || (what === 'ore' && this.occupied(it.tx, it.ty))) continue;
       let d = dist2(dc.x, dc.y, it.tx * TILE + 50, it.ty * TILE + 50);
       if (this.territoryAt(it.tx, it.ty)?.inside) {
-        if (this.runs('quiet')) continue; // the scientists asked for silence there
+        if (this.offLimits()) continue; // the scientists asked for silence there, or it was promised
         d *= 4;
       }
       if (d < bd) { bd = d; best = it; }
@@ -3689,6 +3903,8 @@ export class Game {
     const plants = built.filter((b) => b.kind === 'waterplant' && this.stock(b, 'ice') < 30);
     const printers = built.filter((b) => b.kind === 'printer' && this.stock(b, 'metal') < 60);
     const smelters = built.filter((b) => b.kind === 'smelter' && b.enabled);
+    // Metal promised to the openings is not printed, unless there is hardly a part left.
+    const saveMetal = this.state.truth.path === 'awakening' && !this.state.truth.hold && this.stock(l, 'parts') >= Math.floor(PARTS_FEW / 2);
     const oreDest = (): Building | undefined => smelters.find((b) => this.stock(b, 'ore') < 160);
     // Hydrogen on its way round: the smelters need some in stock to keep going.
     const wantMetal = this.wantsMetal();
@@ -3709,6 +3925,8 @@ export class Game {
       if (hab && habWater < waterTarget) return hab;
       const gh = greenhouses.find((b) => this.stock(b, 'water') < 18);
       if (gh) return gh;
+      // Promised water goes to the openings, by way of the lander, before it is split for anything but breathing.
+      if (this.state.truth.path === 'coexistence' && !this.state.truth.hold && !needO2) return l;
       return electrolyzers[0] ?? l;
     };
     const o2Dest = (): Building | undefined => {
@@ -3738,7 +3956,7 @@ export class Game {
       }
       if (b.kind === 'printer' && this.stock(b, 'parts') >= 2) add(b, l, 'parts');
       if (b.kind === 'smelter') {
-        if (this.stock(b, 'metal') >= 10) add(b, printers[0] ?? l, 'metal');
+        if (this.stock(b, 'metal') >= 10) add(b, (saveMetal ? undefined : printers[0]) ?? l, 'metal');
         if (this.stock(b, 'water') >= 9) add(b, waterDest(), 'water');
       }
       if (b.kind === 'co2capture' && this.stock(b, 'co2') >= 10) add(b, co2Dest(), 'co2');
@@ -3754,7 +3972,7 @@ export class Game {
     }
     if (this.stock(l, 'ice') >= 10 && plants.length) jobs.push({ from: l.id, to: plants[0].id, material: 'ice' });
     if (this.stock(l, 'ore') >= 10) add(l, oreDest(), 'ore');
-    if (this.stock(l, 'metal') >= 5 && printers.length) jobs.push({ from: l.id, to: printers[0].id, material: 'metal' });
+    if (this.stock(l, 'metal') >= 5 && printers.length && !saveMetal) jobs.push({ from: l.id, to: printers[0].id, material: 'metal' });
     if (this.stock(l, 'parts') >= 1 && bays.length) jobs.push({ from: l.id, to: bays[0].id, material: 'parts' });
     else if (armory && this.stock(l, 'parts') >= ARMORY_PARTS_KEEP && this.stock(l, 'module') < ARMORY_MODULE_STOCK) add(l, armory, 'parts');
     if (this.stock(l, 'water') >= 10) add(l, waterDest(), 'water');
@@ -4067,6 +4285,34 @@ export class Game {
         }
         if (this.study(a, r)) this.dropTask(r);
         return;
+      }
+      case 'listen': {
+        const o = this.state.truth.openings.find((x) => x.id === t.opening);
+        if (!o || o.heard) return this.dropTask(r);
+        r.active = true;
+        const c = nestCenter(o);
+        if (dist2(r.x, r.y, c.x, c.y) > TILE * TILE) this.walk(r, c.x, c.y, speed);
+        else this.listen(o);
+        return;
+      }
+      case 'give': {
+        const o = this.state.truth.openings.find((x) => x.id === t.opening);
+        const path = this.state.truth.path;
+        if (!o || !path || !l || !this.openingLacks(o)) return this.dropTask(r);
+        const { material, keep } = PATHS[path];
+        if (t.phase === 'fetch') {
+          if (!this.goTo(r, l)) return;
+          const q = Math.min(Math.floor(this.loadKg(r) / KG_PER_UNIT[material]), this.openingLacks(o), this.stock(l, material) - keep);
+          if (q <= 0) return this.dropTask(r);
+          L.post(material, bAcc(l), rAcc(r), q);
+          t.phase = 'deliver';
+          return;
+        }
+        r.active = true;
+        const c = nestCenter(o);
+        if (!this.walk(r, c.x, c.y, speed)) return;
+        this.give(o, r);
+        return this.dropTask(r);
       }
       case 'search': {
         const m = this.state.missing;

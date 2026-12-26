@@ -2,7 +2,7 @@
 
 Deterministic strategy game in TypeScript: construction, automation, exploration and combat, with a mystery.
 The aliens are defending their home; nothing in the game may call them invaders, and before the crew lands
-nothing may name them or attack. (The story has five acts; `state.act` 1 and 2 are the two phases built so far.) These rules are
+nothing may name them or attack. (The story has five acts; the code counts three phases in `state.act`: 1 and 2 cover acts I to IV, 3 is act V.) These rules are
 enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge.
 
 ## Architecture boundary
@@ -25,7 +25,7 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
 - Any new player action is a new `Order` variant handled in `Game.order()`, so it is
   logged and replayable, and is accepted by `validateOrder` in `engine/persist.ts` (saves
   reject unknown orders). Orders: place, cancel, toggle, priority, minerMode, arm,
-  queueRobot, fit, attack, recall, research, rover, land, sample, auto, focus, answer.
+  queueRobot, fit, attack, recall, research, rover, land, sample, auto, focus, answer, path.
 
 ## Determinism rules (engine/)
 
@@ -139,6 +139,12 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
   stated on the card before the player decides, a rule it changes, and an end in `settleProject`. A refusal must never feed
   the shortage that caused it (greenhouses at half speed starved the colony further). The planner never answers a proposal:
   that is the player's part. Parts spent go to the `projects` account.
+- **What lies under Mars** (Act 3): `engine/truth.ts` has the tables (`PATHS`, `OPENINGS`, `WAKE_*`, `TRUTHS`) and `state.truth`; the behaviour is in
+  `Game`: `startAct3`, `truth` (the clock), `listen`, `choosePath`, `openingJob` / `give`, `checkEnding`. A path is chosen once, after every
+  opening is heard, and needs the group behind it. Each has its cost and its rule on the card, a pressure of its own, and what the robots
+  must build for it in `wants` (without that they stood idle and the water never came). What goes into an opening goes to the account
+  `deep`, which also gives the power of a joined one. `state.ending` is one of four: a path fulfilled wins; waking by itself is
+  `awakening` lost; a colony that falls with people in it is `extinction`. The client must not tell what it is before it is heard.
 - **Art direction**: worn industrial paint for humans (the wear is in the shader, `worn` in `web/scene/models.ts`).
   Turquoise light (`LIFE`) is only for what is alive and alien, red light for what is hostile, warm or white light for human lamps.
 - **Relief**: `placeRelief` in `engine/world.ts` (mountain, craters, ore veins) has its own random
@@ -159,7 +165,7 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
   the `recover` task brings it back (`DOWN_TICKS`, `RECOVER_*`, `DRAG_PCT`). Anything that loops over
   working robots must skip `r.down` as well as `r.dead`.
 - **Acts**: `state.act` is 1 until the crew assault is beaten, then 2 (`startAct2` in
-  `engine/game.ts`); only Act 2's end is `outcome: 'won'`. Act 2 numbers: colonists and
+  `engine/game.ts`), and 3 once the second assault is beaten (`startAct3`); only a path fulfilled in Act 3 is `outcome: 'won'`. Act 2 numbers: colonists and
   supplies `CREW_*` / `CREW2_*` / `ACT2_PARTS`, life support `LIFE_PERIOD`, `CREW_O2/WATER/
   FOOD`, `CREW_HEALTH_*`, `HABITAT_CAPACITY`, the second ship's reserve `RESERVE_*`,
   depots `DEPOT_CAPACITY_KG`, armory `ARMORY_*`, hostility `HOST_EXPANSION*`. Missions
@@ -195,9 +201,10 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
 ## Tuning workflow
 
 1. Record the baseline: `npm run sim -- 1 20`. It prints `act1 N/M` (Act 1 completed:
-   the crew assault beaten) and `won N/M` (the whole campaign: Act 2 complete); currently
-   act1 18/20, won 16/20. It plays from the rover on, like the real game (`--no-rover` starts with the ship down).
-   The reference player is `guided`: the robots build, and it only turns them to defence before each landing.
+   the crew assault beaten), `act2 N/M` (the second assault beaten) and `won N/M` (the whole campaign: a path fulfilled); currently
+   act1 18/20, act2 16/20, won 16/20. It plays from the rover on, like the real game (`--no-rover` starts with the ship down).
+   The reference player is `guided`: the robots build, and it turns them to defence before each landing, answers the
+   colony's proposals and chooses coexistence (`guided-conquest` and `guided-awakening` try the other paths).
 2. Change constants only (one idea per change).
 3. Re-run the same sweep, and a wider one (`npm run sim -- 1 100`) for anything that
    moves the result. Compare both rates and the loss reasons against the baseline.
