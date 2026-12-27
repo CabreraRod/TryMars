@@ -108,8 +108,9 @@ describe('continuation: Act 1 completes, Act 2 begins', () => {
   let partsAfter = 0;
   let raidsAtAct2 = 0;
   let raidsAtShip2 = 0;
+  let raidsAtAct3 = 0;
   const audits: string[] = [];
-  beforeAll(() => runStrategy(g, guided, 24_000, (gg) => {
+  beforeAll(() => runStrategy(g, guided, undefined, (gg) => {
     if (gg.state.tick % 50 === 0) {
       const p = gg.ledger.audit();
       if (p.length) audits.push(`tick ${gg.state.tick}: ${p.join('; ')}`);
@@ -121,6 +122,7 @@ describe('continuation: Act 1 completes, Act 2 begins', () => {
     }
     if (act2Tick < 0) partsBefore = gg.stock(gg.lander()!, 'parts');
     if (gg.state.tick === CREW2_TICK) raidsAtShip2 = gg.state.stats.raids;
+    if (gg.state.act === 3 && !raidsAtAct3) raidsAtAct3 = gg.state.stats.raids;
   }), 60_000);
 
   it('does not end the match when the crew assault is beaten', () => {
@@ -135,7 +137,7 @@ describe('continuation: Act 1 completes, Act 2 begins', () => {
 
   it('resumes the raids in Act 2 and stops them when the second ship lands', () => {
     expect(raidsAtShip2).toBeGreaterThan(raidsAtAct2);
-    expect(g.state.stats.raids).toBe(raidsAtShip2);
+    expect(raidsAtAct3).toBe(raidsAtShip2);
   });
 
   it('wins the campaign with the second crew, and the books close on every audited tick', () => {
@@ -441,12 +443,12 @@ describe('the second ship', () => {
     steps(g, 201);
     expect(g.state.waveIndex).toBe(WAVES.length + 1);
     expect(g.state.aliens.some((a) => a.role === 'assault')).toBe(true);
-    // Beaten (test-side: the last wave is over and every attacker gone): the campaign is won.
+    // Beaten (test-side: the last wave is over and every attacker gone): Act 2 is complete, and Act 3 begins.
     g.state.waveIndex = ALL_WAVES.length;
     g.state.aliens = [];
     steps(g, 1);
-    expect(g.state.outcome).toBe('won');
-    expect(g.state.outcomeReason).toMatch(/Act 2 complete/);
+    expect(g.state.act).toBe(3);
+    expect(g.state.outcome).toBeNull();
   });
 });
 
@@ -515,11 +517,12 @@ describe('operations in Act 2', () => {
   });
 });
 
-describe('determinism across the Act 1 -> Act 2 transition', () => {
+describe('determinism across the acts', () => {
   it('replays a whole campaign to identical per-sol hashes', () => {
     const a = new Game(WIN_SEED);
-    runStrategy(a, guided, 24_000);
-    expect(a.state.act).toBe(2);
+    runStrategy(a, guided);
+    expect(a.state.outcome).toBe('won');
+    expect(a.state.ending).toBe('coexistence');
     expect(a.state.hashes.length).toBeGreaterThanOrEqual(20);
     const r = Game.replay(WIN_SEED, a.orderLog, a.state.tick);
     expect(r.state.hashes).toEqual(a.state.hashes);
@@ -527,25 +530,25 @@ describe('determinism across the Act 1 -> Act 2 transition', () => {
     expect(r.state.crew).toEqual(a.state.crew);
   }, 60_000);
 
-  it('a save made just before Act 2 and one made in Act 2 load and play on identically', () => {
-    const ref = new Game(WIN_SEED);
-    runStrategy(ref, guided, 24_000);
-    const t2 = ref.state.act2Tick;
-    for (const at of [t2 - 30, t2 + 1, t2 + 1500]) {
+  const ref = new Game(WIN_SEED);
+  beforeAll(() => runStrategy(ref, guided), 60_000);
+  for (const [when, from] of [['just before Act 2', () => ref.state.act2Tick - 30], ['as Act 2 begins', () => ref.state.act2Tick + 1], ['in Act 2', () => ref.state.act2Tick + 1500], ['in Act 3', () => ref.state.act3Tick + 1200]] as const) {
+    it(`a save made ${when} loads and plays on identically`, () => {
+      const at = from();
       const g = new Game(WIN_SEED);
       runStrategy(g, guided, at);
       const save = parseSave(serializeSave(saveGame(g)));
       const loaded = loadGame(save);
       expect(loaded.hashState()).toBe(g.hashState());
       // Both continue with a fresh controller from the same state, so they must stay identical.
-      runStrategy(g, guided, 24_000);
-      runStrategy(loaded, guided, 24_000);
-      expect(loaded.state.act).toBe(2);
+      runStrategy(g, guided);
+      runStrategy(loaded, guided);
+      expect(loaded.state.act).toBe(3);
       expect(loaded.state.hashes).toEqual(g.state.hashes);
       expect(loaded.state.outcome).toBe(g.state.outcome);
       expect(loaded.hashState()).toBe(g.hashState());
-    }
-  }, 120_000);
+    }, 60_000);
+  }
 });
 
 describe('Act 2 expansion hostility (review follow-up)', () => {

@@ -4,9 +4,10 @@
 // Each match starts with the rover, like the real game, and the scripted pilot picks the landing site.
 // With --no-rover the ship is already down at the map's centre.
 //
-// Two summary lines, both parsed by cli/check-balance.ts:
+// Three summary lines; act1 and won are parsed by cli/check-balance.ts:
 //   act1 N/M  matches that completed Act 1 (beat the crew assault)
-//   won N/M   matches won outright (Act 2 complete)
+//   act2 N/M  matches that completed Act 2 (beat the second arrival's assault)
+//   won N/M   matches that reached a good ending (Act 3)
 
 import { TICKS_PER_SOL } from '../engine/constants.ts';
 import { Game } from '../engine/game.ts';
@@ -19,6 +20,7 @@ const seed = Number(args[0] ?? 1);
 const count = Number(args[1] ?? 1);
 let wins = 0;
 let act1 = 0;
+let act2 = 0;
 for (let s = seed; s < seed + count; s++) {
   const g = new Game(s, { prologue });
   const t0 = Date.now();
@@ -28,9 +30,10 @@ for (let s = seed; s < seed + count; s++) {
   const h = g.habitatStatus();
   if (g.state.outcome === 'won') wins++;
   if (g.state.act >= 2) act1++;
+  if (g.state.act >= 3) act2++;
   const st = g.state;
   console.log(
-    `seed ${s}: ${st.outcome ?? 'running'} at sol ${(st.tick / TICKS_PER_SOL).toFixed(2)} ` +
+    `seed ${s}: ${st.outcome ?? 'running'}${st.ending ? ` (${st.ending})` : ''} at sol ${(st.tick / TICKS_PER_SOL).toFixed(2)} ` +
       `| act 1 ${st.act >= 2 ? `done sol ${(st.act2Tick / TICKS_PER_SOL).toFixed(2)}` : 'failed'} ` +
       `| colonists ${st.crew.colonists} (${st.crew.deaths} died) | depots ch4 ${g.stockOf('fueldepot', 'ch4')} o2 ${g.stockOf('fueldepot', 'o2')} ` +
       `| habitat water ${h.water} o2 ${h.o2} | robots ${st.robots.length} | killed ${st.stats.aliensKilled} ` +
@@ -45,4 +48,5 @@ for (let s = seed; s < seed + count; s++) {
 }
 // Always printed (also for count 1): cli/check-balance.ts parses them.
 console.log(`act1 ${act1}/${count}`);
+console.log(`act2 ${act2}/${count}`);
 console.log(`won ${wins}/${count}`);

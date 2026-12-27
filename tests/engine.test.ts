@@ -75,7 +75,7 @@ describe('simulation', () => {
     playScripted(w);
     expect(w.state.outcome).toBe('won');
     expect(w.state.ship2Landed).toBe(true);
-  });
+  }, 60_000);
 
   it('is lost when nothing is built before the crew lands', () => {
     const g = new Game(3);

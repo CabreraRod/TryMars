@@ -24,6 +24,7 @@ import {
   HABIT_TEXT,
 } from '../engine/constants.ts';
 import { FACTIONS, FACTION_SPECS, PROJECTS } from '../engine/factions.ts';
+import { PATHS } from '../engine/truth.ts';
 import { buildingCenter, inDustStorm, levelOf, nestCenter, sunFactor, threatName, type Building, type Game } from '../engine/game.ts';
 
 export type Severity = 'bad' | 'warn' | 'info';
@@ -48,6 +49,7 @@ export type AlertKind =
   | 'learned'
   | 'proposal'
   | 'refusal'
+  | 'waking'
   | 'dust'
   | 'robotLow'
   | 'robotDamaged'
@@ -62,7 +64,7 @@ export type AlertKind =
 /** Display and tie-break order inside one severity (more urgent first). */
 export const ALERT_ORDER: AlertKind[] = [
   'raid', 'aliensInside', 'tunnel', 'colonists', 'missing', 'robotDown', 'outpostCut', 'stranded', 'nightBattery', 'unpowered', 'partsRunningOut', 'crew', 'ship2', 'habitat', 'food', 'buildingDamaged',
-  'jammed', 'tremors', 'proposal', 'refusal', 'learned', 'hostility', 'dust', 'robotLow', 'robotDamaged', 'sitesNoParts', 'sitesNoStone', 'anomaly', 'factoriesOff',
+  'jammed', 'tremors', 'waking', 'proposal', 'refusal', 'learned', 'hostility', 'dust', 'robotLow', 'robotDamaged', 'sitesNoParts', 'sitesNoStone', 'anomaly', 'factoriesOff',
 ];
 
 /** Glyph per alert kind: the shape carries the meaning, never colour alone. */
@@ -86,6 +88,7 @@ export const ALERT_ICONS: Record<AlertKind, string> = {
   learned: '⟲',
   proposal: '✎',
   refusal: '⊗',
+  waking: '◎',
   dust: '≋',
   robotLow: '◔',
   robotDamaged: '✚',
@@ -301,6 +304,16 @@ export function deriveAlerts(g: Game, mem?: AlertMemory): Alert[] {
       detail: `Nothing is broken. Back in about ${sols(Math.max(...jammed.map((b) => b.jam)))} sol`, count: jammed.length, targets: jammed.map(bTarget),
     });
   }
+  if (s.act === 3 && !s.truth.hold) {
+    const t = s.truth;
+    const left = g.wakesIn();
+    const mute = t.openings.filter((o) => !o.heard);
+    add({
+      kind: 'waking', severity: left < 1500 ? 'bad' : 'warn', title: mute.length ? 'Something is waking' : t.path ? PATHS[t.path].name : 'Time to decide',
+      detail: `It wakes in ${sols(left)} sol. ${mute.length ? `Openings to listen to: ${mute.length}` : t.path ? `Openings left: ${t.openings.filter((o) => g.openingLacks(o)).length}` : 'Choose what to do in the Plan tab'}`,
+      count: 1, targets: (mute.length ? mute : t.openings.filter((o) => g.openingLacks(o))).map(nestCenter),
+    });
+  }
   if (s.people.offer) {
     const { id, until } = s.people.offer;
     add({
@@ -316,7 +329,7 @@ export function deriveAlerts(g: Game, mem?: AlertMemory): Alert[] {
     });
   }
   const habit = s.learned.habit;
-  if (habit && s.act === 2) {
+  if (habit && s.act >= 2) {
     const t = HABIT_TEXT[habit];
     const wait = s.learned.from - s.tick;
     add({

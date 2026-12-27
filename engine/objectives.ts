@@ -31,6 +31,7 @@ import {
   type BuildingKind,
 } from './constants.ts';
 import { buildingCenter, nestCenter, type Game } from './game.ts';
+import { PATHS } from './truth.ts';
 
 export interface Mission {
   id: string;
@@ -61,6 +62,7 @@ export interface Objective {
 
 /** Order in which missions are suggested (the guidance the panel highlights). */
 const SUGGEST = [
+  'listen', 'choose', 'openings', 'hold', // Act 3: nothing else matters as much
   'inspect', 'rover', 'site', 'touchdown', 'power', 'minerals', 'tool', 'battery', 'pad', 'ice', 'vein', 'ore', 'water', 'oxygen', 'smelter', 'parts', 'missing', 'anomaly', 'nest', 'turret', 'habitat', 'berm',
   'reserve', 'stock', 'map', 'observer', 'repair', 'specimen', 'research', 'landing', 'crew',
   'greenhouse', 'co2', 'sabatier', 'depot', 'habitat2', 'food', 'armory', 'tunnel', 'outpost', 'propellant', 'ship2', 'assault2',
@@ -79,7 +81,7 @@ const FIRST_STONE_KG = 50;
 const FIRST_ORE_KG = 80;
 
 /** Display order of the operations. */
-const OP_ORDER = ['00', '01', '02', '03', '05', '07', '08', '06', '04'];
+const OP_ORDER = ['00', '01', '02', '03', '05', '07', '08', '06', '04', '09'];
 
 const PARTS_RESERVE = 20;
 /** A defence turret must stand within this many tiles of the lander. */
@@ -443,7 +445,7 @@ export function operations(g: Game): Operation[] {
           act2: true,
           text: 'Survive the second arrival assault',
           hint: 'The second crew brings weapon modules too. Keep turrets powered and armed robots near the habitats.',
-          done: s.outcome === 'won',
+          done: s.act >= 3,
         },
       ],
     },
@@ -483,11 +485,43 @@ export function operations(g: Game): Operation[] {
         },
       ],
     },
+    {
+      id: '09',
+      title: 'Under Mars',
+      lockedHint: '',
+      unlocked: s.act >= 3,
+      missions: [
+        {
+          id: 'listen',
+          text: `Listen at the openings (${s.truth.openings.filter((o) => o.heard).length}/${s.truth.openings.length})`,
+          hint: 'Robots go by themselves when no creature is near; the rover can listen too. What lies there wakes when the pulse is complete.',
+          done: s.act >= 3 && s.truth.openings.every((o) => o.heard),
+        },
+        {
+          id: 'choose',
+          text: 'Decide what to do about it',
+          hint: 'The Plan tab shows the three ways, what each takes and who stands behind it. It is decided once.',
+          done: s.truth.path !== null,
+        },
+        {
+          id: 'openings',
+          text: s.truth.path ? `${PATHS[s.truth.path].name}: ${s.truth.openings.filter((o) => !g.openingLacks(o)).length}/${s.truth.openings.length} openings` : 'Do what was decided at every opening',
+          hint: s.truth.path ? `${PATHS[s.truth.path].cost}, from the lander. Robots carry it while no creature is near.` : 'First listen, then decide.',
+          done: s.truth.hold > 0,
+        },
+        {
+          id: 'hold',
+          text: 'Hold on for one more sol',
+          hint: 'Keep the lander, the habitats and the people safe until it is over.',
+          done: s.outcome === 'won',
+        },
+      ],
+    },
   ];
 
   const byId = new Map(raw.map((o) => [o.id, o]));
   // The landing operation belongs to matches played with the prologue; until touchdown it is the only one.
-  return OP_ORDER.filter((id) => (id === '00' ? s.rover !== null : s.act > 0)).map((id) => {
+  return OP_ORDER.filter((id) => (id === '00' ? s.rover !== null : id === '09' ? s.act >= 3 : s.act > 0)).map((id) => {
     const o = byId.get(id)!;
     const missions: Mission[] = o.missions
       .filter((m) => act2 || !m.act2)

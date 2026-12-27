@@ -16,7 +16,7 @@ import { buildingCenter, inDustStorm, levelOf, nestCenter, sunFactor, timeOfDay,
 import type { Fx } from '../fx.ts';
 import { LEVEL_COLORS, MAP_PX, PX, chasing, lineTiles, nearestIceDeposit, type View } from '../view.ts';
 import { Particles } from './particles.ts';
-import { Instance, MATERIALS, setBevels, anomalyModel, cairnModel, buildingModel, dragModel, flagModel, tubeModel, wrapModel, creatureModel, nestModel, robotModel, roverModel, ruinModel, shipModel, specimenModel, tunnelModel, type Model } from './models.ts';
+import { Instance, MATERIALS, setBevels, anomalyModel, openingModel, cairnModel, buildingModel, dragModel, flagModel, tubeModel, wrapModel, creatureModel, nestModel, robotModel, roverModel, ruinModel, shipModel, specimenModel, tunnelModel, type Model } from './models.ts';
 import { Landing } from './landing.ts';
 import { Terrain } from './terrain.ts';
 
@@ -801,6 +801,16 @@ export class Scene3D {
         this.things.add(e.halo);
         this.anomalies.set(a.id, e);
       }
+    }
+    for (const o of s.truth.openings) {
+      if (this.anomalies.has(o.id)) continue;
+      const x = o.tx + 0.5;
+      const z = o.ty + 0.5;
+      const e = { inst: this.instance(openingModel()), halo: this.decal(x, z, 6, this.lifeMat) };
+      e.inst.root.position.set(x, this.height(x, z), z);
+      e.inst.root.rotation.y = o.id;
+      this.things.add(e.halo);
+      this.anomalies.set(o.id, e);
     }
     for (const r of s.robots) {
       let w = this.wraps.get(r.id);

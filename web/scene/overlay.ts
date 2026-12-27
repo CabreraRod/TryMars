@@ -5,6 +5,7 @@
 
 import { ALIEN_KIND_SPECS, ASSAY_TICKS, BUILDINGS, CO2_CAPTURE_TICKS, CORE_TICKS, DEPOT_CAPACITY_KG, DOWN_TICKS, FILL_STONE_KG, MAP_W, NEST_HP, ROBOT_BATTERY, STUDY_TICKS, TILE, TUNNEL_DIG, TURRET_RANGE } from '../../engine/constants.ts';
 import { buildingCenter, levelOf, nestCenter, type Building, type Game } from '../../engine/game.ts';
+import { LISTEN_TICKS, PATHS } from '../../engine/truth.ts';
 import type { Fx } from '../fx.ts';
 import { LEVEL_COLORS, PX, chasing, type View } from '../view.ts';
 import { buildingModel } from './models.ts';
@@ -276,6 +277,12 @@ export class Overlay {
       if (!a.seen) continue;
       const q = mark((a.tx + 0.5) * PX, (a.ty + 0.5) * PX, 1.3, a.done ? '✓' : '?', a.done ? '' : 'ANOMALY', a.done);
       if (q && a.work && !a.done) this.bar(q.x, q.y, 32 * this.k, a.work / STUDY_TICKS, '#35f2dc');
+    }
+    const need = s.truth.path ? PATHS[s.truth.path].each : 0;
+    for (const o of s.truth.openings) {
+      const done = o.heard && need > 0 && !g.openingLacks(o);
+      const q = mark((o.tx + 0.5) * PX, (o.ty + 0.5) * PX, 1.9, done ? '✓' : o.heard ? '◎' : '?', done ? '' : 'OPENING', done);
+      if (q && !done && (o.given || (o.work && !o.heard))) this.bar(q.x, q.y, 36 * this.k, o.heard ? o.given / need : o.work / LISTEN_TICKS, '#35f2dc');
     }
     if (s.missing) mark(px(s.missing.trail[0].x), px(s.missing.trail[0].y), 1, '!', `ROBOT #${s.missing.robot.id} LAST SEEN`, false);
   }

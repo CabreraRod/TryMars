@@ -262,6 +262,13 @@ export class Minimap {
       c.moveTo(x - 4, y); c.lineTo(x + 4, y); c.moveTo(x, y - 4); c.lineTo(x, y + 4);
       c.stroke();
     }
+    for (const o of g.state.truth.openings) {
+      for (const r of [T * 0.8, T * 1.7]) {
+        c.beginPath();
+        c.arc((o.tx + 0.5) * T, (o.ty + 0.5) * T, r, 0, Math.PI * 2);
+        c.stroke();
+      }
+    }
     if (g.state.missing) {
       c.beginPath();
       c.arc(k(g.state.missing.trail[0].x), k(g.state.missing.trail[0].y), T * 1.2, 0, Math.PI * 2);

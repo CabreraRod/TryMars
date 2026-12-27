@@ -3,7 +3,8 @@
 import { ALIEN_KIND_SPECS, BUILDINGS, DEPOT_CAPACITY_KG, FILL_STONE_KG, MAP_H, MAP_W, NEST_HP, ROBOT_HP, TILE, TOOLS } from '../engine/constants.ts';
 import { levelOf, threatName, type Game } from '../engine/game.ts';
 import { MOUNTAIN } from '../engine/world.ts';
-import { esc, taskText } from './format.ts';
+import { LISTEN_TICKS, PATHS } from '../engine/truth.ts';
+import { MATERIAL_NAMES, esc, taskText } from './format.ts';
 import { journal } from './journal.ts';
 import { PX, sectorName } from './view.ts';
 
@@ -41,6 +42,11 @@ export function tooltipHtml(g: Game, mx: number, my: number): string {
   if (odd) {
     const clue = journal(g).find((c) => c.id === odd.kind)!;
     return `<b>${esc(clue.title)}</b><div>${esc(clue.text)}</div>`;
+  }
+  const hole = g.state.truth.openings.find((o) => Math.abs(o.tx - tx) <= 1 && Math.abs(o.ty - ty) <= 1);
+  if (hole) {
+    const path = g.state.truth.path;
+    return `<b>Opening</b><div>${!hole.heard ? (hole.work ? `Listening: ${Math.floor((hole.work * 100) / LISTEN_TICKS)}%` : 'Nobody has listened yet') : path ? (g.openingLacks(hole) ? `${hole.given} of ${PATHS[path].each} ${MATERIAL_NAMES[PATHS[path].material].toLowerCase()}` : 'Done') : 'Heard'}</div><div class="tt-muted">${path ? `${esc(PATHS[path].cost)}. Robots do it while no creature is near.` : 'The pulse under Mars comes out here. Robots listen by themselves; the rover can too.'}</div>`;
   }
   const last = g.state.missing?.trail[0];
   if (last && (last.x - x) ** 2 + (last.y - y) ** 2 < PICK_R * PICK_R) return `<b>Last position of robot #${g.state.missing!.robot.id}</b><div class="tt-muted">The marks on the ground lead away from here. Follow them with the rover; the other robots will search too, after a while.</div>`;
