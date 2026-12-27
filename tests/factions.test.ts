@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { ALL_WAVES, BUILDINGS, CREW2_PARTS, CREW2_TICK, LIFE_PERIOD, NEST_HP, TICKS_PER_SOL } from '../engine/constants.ts';
 import {
   ADVANCE_METAL_KG, ADVANCE_PARTS, COMPANY_HIGH_PARTS, FACTIONS, OFFER_FIRST, OFFER_OPEN, PROJECTS, PROJECT_IDS, QUIET_CALM, TRUST_AGAINST, TRUST_BROKEN,
-  TRUST_KEPT, TRUST_NO, TRUST_SILENCE, TRUST_START, TRUST_YES, type Faction, type Project,
+  TRUST_KEPT, TRUST_NO, TRUST_NO_RIVAL, TRUST_SILENCE, TRUST_START, TRUST_YES, type Faction, type Project,
 } from '../engine/factions.ts';
 import { Game, bAcc, type Building } from '../engine/game.ts';
+import { planColony } from '../engine/planner.ts';
 import { deriveAlerts } from '../web/alertRules.ts';
 
 /** A quiet colony at the start of Act 2: crew at home, burrows known, robots told to do nothing. */
@@ -80,6 +81,7 @@ describe('proposals', () => {
     expect(g.state.people.trust.science).toBe(TRUST_START + TRUST_AGAINST);
     answer(g, 'pantry', false);
     expect(g.state.people.trust.colonists).toBe(TRUST_START + TRUST_NO);
+    expect(g.state.people.trust.company).toBe(TRUST_START + TRUST_NO_RIVAL);
     expect(TRUST_NO).toBeGreaterThan(TRUST_SILENCE);
   });
 
@@ -207,6 +209,28 @@ describe('what the projects do', () => {
     expect(g.promise('shelter', g.state.people.running[0].from)).toEqual({ have: 0, need: 1 });
     put(g, 'turret', -7, 3);
     expect(g.promise('shelter', g.state.people.running[0].from)).toEqual({ have: 1, need: 1 });
+  });
+
+  it('a promise is kept the moment it is met, not on its last day', () => {
+    const g = colony();
+    answer(g, 'shelter', true);
+    put(g, 'turret', -4, 6);
+    g.step();
+    expect(g.runs('shelter')).toBe(false);
+    expect(g.state.people.trust.colonists).toBe(TRUST_START + TRUST_YES + TRUST_KEPT);
+  });
+
+  it('the robots build the turret that was promised, where it covers the habitat', () => {
+    const g = colony();
+    const asked = () => planColony(g).orders.find((o) => o.why === 'We promised a turret by the door')?.order;
+    expect(asked()).toBeUndefined();
+    answer(g, 'shelter', true);
+    const o = asked();
+    expect(o).toMatchObject({ type: 'place', kind: 'turret' });
+    g.order(o!);
+    g.step();
+    expect(g.turretsAtHome(false)).toBe(1);
+    expect(asked()).toBeUndefined(); // one is on its way
   });
 
   it('people at the turrets make them hit harder, while it lasts', () => {

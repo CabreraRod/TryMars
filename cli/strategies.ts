@@ -9,6 +9,7 @@
 import { CREW2_TICK, CREW_LANDING_TICK, DUST_END, DUST_START, MAP_H, MAP_W, PROLOGUE_TICKS, type BuildingKind, type Tool, type Upgrade } from '../engine/constants.ts';
 import type { Game, Order } from '../engine/game.ts';
 import type { Path } from '../engine/truth.ts';
+import { PROJECTS, TRUST_AGAINST, TRUST_LOW, TRUST_NO, type Faction, type Project } from '../engine/factions.ts';
 
 export type Controller = (g: Game) => Order[];
 export type Strategy = (g: Game) => Controller;
@@ -595,21 +596,42 @@ const guidedFocus = (g: Game): 'defence' | 'balanced' => {
   return left < 3500 || (s.crewLanded && s.act === 1) ? 'defence' : 'balanced';
 };
 /** The robots build; the player only turns them to defence before each landing and back to industry after it. */
-const guidedBy = (paths: Path[]): Strategy => () => (g) => {
+const guidedBy = (paths: Path[], says: (g: Game, p: Project) => boolean | null = () => true): Strategy => () => (g) => {
   const s = g.state;
   if (!s.auto.on) return [{ type: 'auto', on: true }];
-  // The player hears people out: yes to whatever the colony can pay for.
+  // The player hears people out: yes to what `says` agrees to and the colony can pay for.
   const offer = s.people.offer;
   if (offer) {
-    if (g.canAccept(offer.id) === null) return [{ type: 'answer', project: offer.id, yes: true }];
-    if (offer.until - s.tick < 50) return [{ type: 'answer', project: offer.id, yes: false }];
+    const yes = says(g, offer.id);
+    if (yes === false) return [{ type: 'answer', project: offer.id, yes: false }];
+    if (yes && g.canAccept(offer.id) === null) return [{ type: 'answer', project: offer.id, yes: true }];
+    if (yes && offer.until - s.tick < 50) return [{ type: 'answer', project: offer.id, yes: false }];
   }
   const path = paths.find((p) => g.canChoose(p) === null);
   if (path) return [{ type: 'path', path }];
   const want = guidedFocus(g);
   return s.auto.focus === want ? [] : [{ type: 'focus', focus: want }];
 };
-export const guided = guidedBy(['coexistence', 'conquest', 'awakening']);
+const ANY_PATH: Path[] = ['coexistence', 'conquest', 'awakening'];
+export const guided = guidedBy(ANY_PATH);
+/** Diagnostics: the same player answering every proposal alike, or reading the card first. */
+export const guidedNo = guidedBy(ANY_PATH, () => false);
+export const guidedSilent = guidedBy(ANY_PATH, () => null);
+export const guidedPicks = guidedBy(ANY_PATH, (g, p) => picks(g, p));
+const NEEDED: Faction[] = ['colonists', 'military', 'company', 'science'];
+/** What somebody who reads the card would say: promises they can keep, risks at a good time, and nobody pushed into refusing. */
+function picks(g: Game, p: Project): boolean {
+  const s = g.state;
+  const { by, against } = PROJECTS[p];
+  const trust = s.people.trust;
+  const loses = trust[against] + TRUST_AGAINST <= TRUST_LOW;
+  const spurned = trust[by] + TRUST_NO <= TRUST_LOW;
+  // Somebody will refuse whatever the answer: keep those the colony cannot do without.
+  if (loses && spurned) return NEEDED.indexOf(by) < NEEDED.indexOf(against);
+  if (loses || spurned) return spurned;
+  if (p === 'pantry') return s.buildings.filter((b) => b.kind === 'greenhouse' && b.built).length >= 2;
+  return true;
+}
 /** Diagnostics: 'guided' set on another ending. */
 export const guidedConquest = guidedBy(['conquest']);
 export const guidedAwakening = guidedBy(['awakening']);
@@ -680,15 +702,6 @@ export function outpostPlan(after: number): Controller {
 }
 /** Diagnostic: 'guided' that founds outposts in Act 2. */
 export const guidedOutposts: Strategy = (g) => { const base = guided(g); const out = outpostPlan(1500); return (gg) => [...base(gg), ...out(gg)]; };
-/** Diagnostics: 'guided' that says no to every proposal, and one that never answers. */
-export const guidedNo: Strategy = (g) => { const base = guided(g); return (gg) => base(gg).map((o) => (o.type === 'answer' ? { ...o, yes: false } : o)); };
-export const guidedSilent: Strategy = () => (g) => {
-  // Without the offer in the way, the same decisions as 'guided'.
-  const s = g.state;
-  if (!s.auto.on) return [{ type: 'auto', on: true }];
-  const want = guidedFocus(g);
-  return s.auto.focus === want ? [] : [{ type: 'focus', focus: want }];
-};
 export const rushHabitatNaive: Strategy = (g) =>
   compose(fitPlan(KIT_TOOLS), timetable(g, RUSH_HABITAT_NAIVE, { avoid: true }), shedFactoriesForStorm, armRobots, act2Plan());
 
@@ -717,6 +730,7 @@ export const VARIANTS: Record<string, Strategy> = {
   'guided-berms': guidedBerms,
   'guided-outposts': guidedOutposts,
   'guided-no': guidedNo,
+  'guided-picks': guidedPicks,
   'guided-conquest': guidedConquest,
   'guided-awakening': guidedAwakening,
   'guided-silent': guidedSilent,

@@ -78,6 +78,14 @@ function wants(g: Game): Want[] {
     w('turret', f === 'defence' ? 9 : 5, 'The second landing will rouse them again');
     w('solar', 17, 'Spare power');
   }
+  // A promise the player made is kept with work, not luck: before anything else still missing.
+  for (const r of s.people.running) {
+    const goal = g.promise(r.id, r.from);
+    if (!goal || goal.have >= goal.need) continue;
+    const all = out.splice(0);
+    if (r.id === 'shelter' && !g.turretsAtHome(false)) w('turret', count(g, 'turret') + 1, 'We promised a turret by the door');
+    out.push(...all);
+  }
   // What was decided about the thing under Mars comes before anything still missing.
   if (s.truth.path && !s.truth.hold) {
     const all = out.splice(0);
@@ -112,7 +120,10 @@ export function bestTile(g: Game, kind: BuildingKind): { tx: number; ty: number 
   if (kind === 'turret') {
     const i = turrets.length;
     const frail = [...of('habitat'), ...of('waterplant')];
-    if (nests.length && i % 3 !== 2) {
+    const homes = of('habitat');
+    if (g.runs('shelter') && homes.length && !g.turretsAtHome(false)) {
+      aim = { x: homes[0].tx, y: homes[0].ty };
+    } else if (nests.length && i % 3 !== 2) {
       const n = nests[(i - Math.floor(i / 3)) % nests.length];
       const d = Math.max(1, tileDist(n.tx, n.ty, g.cx, g.cy));
       aim = { x: g.cx + Math.trunc(((n.tx - g.cx) * 4) / d), y: g.cy + Math.trunc(((n.ty - g.cy) * 4) / d) };

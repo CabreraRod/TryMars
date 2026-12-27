@@ -255,7 +255,7 @@ import {
   ADVANCE_METAL_KG, ADVANCE_PARTS, COLONISTS_HIGH_LOSS, COMPANY_HIGH_PARTS, FACTION_SPECS, GUNNERS_PCT, MILITARY_HIGH_PCT, MISTAKE_ONE_IN,
   OFFER_EVERY, OFFER_FIRST, OFFER_OPEN, OFFER_QUIET, PANTRY_KG, PROBE_ANGER, PROBE_POINTS, PROJECTS, PROJECT_IDS, QUIET_CALM, QUIET_POINTS, SCIENCE_HIGH_POINTS,
   STRIKE_ANGER, STRIKE_PCT, TRUST_AGAINST, TRUST_BROKEN, TRUST_DEATH, TRUST_HIGH, TRUST_HIGH_END, TRUST_KEPT, TRUST_LOW, TRUST_LOW_END, TRUST_NEST_MILITARY,
-  TRUST_NEST_SCIENCE, TRUST_NO, TRUST_SHORTAGE, TRUST_SILENCE, TRUST_STUDY, TRUST_YES, newPeople, type Faction, type People, type Project,
+  TRUST_NEST_SCIENCE, TRUST_NO, TRUST_NO_RIVAL, TRUST_SHORTAGE, TRUST_SILENCE, TRUST_STUDY, TRUST_YES, newPeople, type Faction, type People, type Project,
 } from './factions.ts';
 import {
   CONQUEST_ANGER, HOLD_TICKS, JOIN_ANGER, JOIN_W, LAST_ASSAULT, LAST_ASSAULT_DELAY, LISTEN_POINTS, LISTEN_TICKS, OPENINGS, OPENING_REVEAL, OPENING_SPACING, PACT_CALM, PATHS, TRUST_PATH_AGAINST, TRUST_PATH_FOR,
@@ -805,7 +805,7 @@ export function robotSpeed(r: Robot): number {
  * Version of the simulation rules. Bump it whenever a change can alter the
  * outcome of an existing order log (balance, rules, RNG use); saves record it.
  */
-export const GAME_VERSION = '0.16.0';
+export const GAME_VERSION = '0.17.0';
 
 export class Game {
   state: State;
@@ -2983,12 +2983,12 @@ export class Game {
   runs(p: Project): boolean {
     return this.state.people.running.some((r) => r.id === p);
   }
-  /** Turrets at work whose reach covers a habitat. */
-  turretsAtHome(): number {
+  /** Turrets whose reach covers a habitat: those at work, or those still being built. */
+  turretsAtHome(done = true): number {
     const homes = this.habitats().map(buildingCenter);
     let n = 0;
     for (const b of this.state.buildings) {
-      if (b.kind !== 'turret' || !b.built || !b.enabled) continue;
+      if (b.kind !== 'turret' || b.built !== done || !b.enabled) continue;
       const c = buildingCenter(b);
       if (homes.some((h) => dist2(h.x, h.y, c.x, c.y) <= TURRET_RANGE * TURRET_RANGE)) n++;
     }
@@ -3027,6 +3027,8 @@ export class Game {
     if (p === 'strike') return !!this.strikeTarget();
     if (p === 'advance') return built('smelter');
     if (p === 'overdrive') return built('smelter') || built('electrolyzer');
+    // Nobody asks for full shelves in front of full shelves.
+    if (p === 'pantry') return this.habitats().length > 0 && this.promise(p, 0)!.have < PANTRY_KG;
     return this.habitats().length > 0;
   }
 
@@ -3051,7 +3053,9 @@ export class Game {
     const s = this.state;
     const p = s.people;
     for (const r of [...p.running]) {
-      if (s.tick < r.end) continue;
+      // A promise is kept the moment it is met; anything else runs its time.
+      const goal = this.promise(r.id, r.from);
+      if (s.tick < r.end && !(goal && goal.have >= goal.need)) continue;
       p.running = p.running.filter((x) => x !== r);
       this.settleProject(r.id, r.from);
     }
@@ -3084,6 +3088,7 @@ export class Game {
     if (!yes) {
       p.offer = null;
       this.event('info', `You turned down "${title}".`);
+      this.sway(against, TRUST_NO_RIVAL);
       return this.sway(by, TRUST_NO);
     }
     const why = this.canAccept(id);

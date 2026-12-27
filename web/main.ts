@@ -576,6 +576,13 @@ function renderTruth() {
     ${spec ? `<div class="muted">${esc(spec.rule)}.</div>` : heard < t.openings.length ? '<div class="muted">Robots listen at each opening while no creature is near. The rover can listen too.</div>' : '<h3 style="margin-top:12px">What do we do?</h3><div class="muted">It is decided once.</div>'}${paths}`);
 }
 
+/** How far the colony is from keeping a promise, said before it is made. */
+function offerNow(id: Project): string {
+  if (id !== 'pantry') return '';
+  const g = game.state.buildings.filter((b) => b.kind === 'greenhouse' && b.built).length;
+  return `${game.promise(id, 0)!.have} kg on the shelves and ${g} greenhouse${g === 1 ? '' : 's'}. With two it can be done`;
+}
+
 /** The proposal waiting for an answer: everything needed to decide is on the card. */
 function renderOffer() {
   const p = game.state.people;
@@ -587,7 +594,7 @@ function renderOffer() {
   const why = game.canAccept(id);
   const line = (k: string, v: string) => (v ? `<div><dt>${k}</dt><dd>${esc(v)}.</dd></div>` : '');
   setHtml(el, `<h3>${esc(FACTION_SPECS[sp.by].name)}: ${esc(sp.title.toLowerCase())}</h3><p class="ask">“${esc(sp.ask)}”</p>
-    <dl>${line('Gives', sp.gain)}${line('Costs', sp.cost)}${line('Risk', sp.risk)}${line('Against', FACTION_SPECS[sp.against].name)}</dl>
+    <dl>${line('Gives', sp.gain)}${line('Costs', sp.cost)}${line('Risk', sp.risk)}${line('Now', offerNow(id))}${line('Against', `${FACTION_SPECS[sp.against].name}. A yes loses their trust, a no wins some of it`)}</dl>
     <div class="actions"><button data-act="answer" data-p="${id}" data-v="1" ${why ? 'disabled' : ''} title="${esc(why ?? '')}">Go ahead</button><button data-act="answer" data-p="${id}" data-v="0">No</button>
     <span class="muted">${why ? `${esc(why)}. ` : ''}${solsLeft(until)} to answer</span></div>`);
 }

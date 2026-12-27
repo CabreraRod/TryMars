@@ -138,7 +138,8 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
   move trust), `trusts` / `refuses` / `runs` (what rules ask). A new project needs who is for and against it, its price and risk
   stated on the card before the player decides, a rule it changes, and an end in `settleProject`. A refusal must never feed
   the shortage that caused it (greenhouses at half speed starved the colony further). The planner never answers a proposal:
-  that is the player's part. Parts spent go to the `projects` account.
+  that is the player's part. What the planner does is keep a promise already made (`promise`, the `shelter` line in `wants`): one that
+  depends on luck is not a choice, so measure how often a new one is kept (`guided`, `guided-picks`, `guided-no` compare the answers). Parts spent go to the `projects` account.
 - **What lies under Mars** (Act 3): `engine/truth.ts` has the tables (`PATHS`, `OPENINGS`, `WAKE_*`, `TRUTHS`) and `state.truth`; the behaviour is in
   `Game`: `startAct3`, `truth` (the clock), `listen`, `choosePath`, `openingJob` / `give`, `checkEnding`. A path is chosen once, after every
   opening is heard, and needs the group behind it. Each has its cost and its rule on the card, a pressure of its own, and what the robots
@@ -202,7 +203,7 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
 
 1. Record the baseline: `npm run sim -- 1 20`. It prints `act1 N/M` (Act 1 completed:
    the crew assault beaten), `act2 N/M` (the second assault beaten) and `won N/M` (the whole campaign: a path fulfilled); currently
-   act1 18/20, act2 16/20, won 16/20. It plays from the rover on, like the real game (`--no-rover` starts with the ship down).
+   act1 18/20, act2 15/20, won 15/20. It plays from the rover on, like the real game (`--no-rover` starts with the ship down).
    The reference player is `guided`: the robots build, and it turns them to defence before each landing, answers the
    colony's proposals and chooses coexistence (`guided-conquest` and `guided-awakening` try the other paths).
 2. Change constants only (one idea per change).

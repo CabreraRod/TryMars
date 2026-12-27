@@ -29,8 +29,10 @@ export const TRUST_HIGH = 75;
 export const TRUST_HIGH_END = 65;
 /** What the answer to a proposal does, and what comes of it. */
 export const TRUST_YES = 10;
-export const TRUST_AGAINST = -10;
+export const TRUST_AGAINST = -15;
 export const TRUST_NO = -10;
+/** A no pleases whoever was against it: every answer takes a side. */
+export const TRUST_NO_RIVAL = 10;
 /** No answer at all is worse than a no. */
 export const TRUST_SILENCE = -15;
 export const TRUST_KEPT = 10;
@@ -67,7 +69,7 @@ export const STRIKE_PCT = 35;
 export const STRIKE_ANGER = 60;
 export const ADVANCE_PARTS = 20;
 export const ADVANCE_METAL_KG = 300;
-export const PANTRY_KG = 50;
+export const PANTRY_KG = 40;
 
 export type Project = 'quiet' | 'probe' | 'gunners' | 'strike' | 'advance' | 'overdrive' | 'pantry' | 'shelter';
 export interface ProjectSpec {

@@ -15,7 +15,9 @@ function listen(seed: number, ticks: number) {
   const pilot = roverPilot();
   while (g.inPrologue()) { for (const o of pilot(g)) g.order(o); g.step(); hear(); }
   const play = guided(g);
-  while (g.state.tick < ticks && !g.state.outcome) { for (const o of play(g)) g.order(o); g.step(); if (g.state.tick % 5 === 0 || g.state.outcome) hear(); }
+  // Every fifth tick is enough, but for the choice in Act 3: this player makes it at once.
+  const choosing = () => g.state.act === 3 && !g.state.truth.path;
+  while (g.state.tick < ticks && !g.state.outcome) { for (const o of play(g)) g.order(o); g.step(); if (g.state.tick % 5 === 0 || g.state.outcome || choosing()) hear(); }
   return { g, heard, said };
 }
 
