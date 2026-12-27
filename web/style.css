@@ -394,6 +394,9 @@ body.cinema #botbar { display: none; }
 #offer dl div { display: grid; grid-template-columns: 62px 1fr; gap: 8px; padding: 2px 0; }
 #offer dt { color: var(--muted); }
 #offer dd { margin: 0; }
+#offer .either { color: var(--accent); }
+#offer .option + .option { margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,0.14); }
+#offer .option + .actions { margin-top: 12px; }
 .faction { display: grid; grid-template-columns: 1fr auto; gap: 1px 10px; padding: 6px 0; border-bottom: 1px solid #3a2d24; }
 .faction b { font: 600 17px var(--display); }
 .faction .bar { grid-column: 1 / -1; height: 5px; }

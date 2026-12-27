@@ -30,8 +30,8 @@ function put(g: Game, kind: Building['kind'], dx: number, dy: number): Building 
   return b;
 }
 const steps = (g: Game, n: number) => { for (let i = 0; i < n; i++) { g.step(); expect(g.ledger.audit()).toEqual([]); } };
-function offer(g: Game, id: Project): void {
-  g.state.people.offer = { id, until: g.state.tick + OFFER_OPEN };
+function offer(g: Game, id: Project, rival: Project | null = null): void {
+  g.state.people.offer = { id, rival, until: g.state.tick + OFFER_OPEN };
   g.state.people.next = 1_000_000; // nothing else is put to the player
 }
 function answer(g: Game, id: Project, yes: boolean): void {
@@ -55,12 +55,12 @@ describe('proposals', () => {
   it('come in Act 2, one at a time, and lapse without an answer', () => {
     const g = colony();
     steps(g, OFFER_FIRST + 1);
-    const id = g.state.people.offer!.id;
+    const { id, rival } = g.state.people.offer!;
     expect(deriveAlerts(g).some((a) => a.kind === 'proposal')).toBe(true);
     steps(g, OFFER_OPEN + 1);
     expect(g.state.people.offer).toBeNull();
-    expect(g.state.people.trust[PROJECTS[id].by]).toBe(TRUST_START + TRUST_SILENCE);
-    expect(g.state.people.asked).toEqual([id]);
+    for (const p of [id, rival!]) expect(g.state.people.trust[PROJECTS[p].by]).toBe(TRUST_START + TRUST_SILENCE);
+    expect(g.state.people.asked).toEqual([id, rival]);
   });
 
   it('never come before Act 2', () => {
@@ -74,7 +74,50 @@ describe('proposals', () => {
     expect(g.state.people.asked).toEqual([]);
   });
 
-  it('please one group and annoy another; a no costs less than silence', () => {
+  it('come in pairs from different groups, the rival first, and never the same one twice running', () => {
+    const g = colony();
+    put(g, 'turret', 4, 0);
+    put(g, 'smelter', 4, 3);
+    let last: Project[] = [];
+    for (let i = 0; i < 4; i++) {
+      g.state.people.next = g.state.tick + 1;
+      steps(g, 2);
+      const { id, rival } = g.state.people.offer!;
+      expect(PROJECTS[rival!].by).not.toBe(PROJECTS[id].by);
+      if (i === 0) expect(PROJECTS[rival!].by).toBe(PROJECTS[id].against);
+      expect(last).not.toContain(id);
+      last = [id, rival!];
+      g.order({ type: 'answer', project: id, yes: true });
+      g.step();
+      expect(g.state.people.asked).toContain(id);
+      expect(g.state.people.asked).not.toContain(rival);
+    }
+  });
+
+  it('only one of a pair goes ahead: the other group loses trust, and nobody else does', () => {
+    for (const chosen of ['gunners', 'probe'] as const) {
+      const g = colony();
+      offer(g, 'gunners', 'probe');
+      g.order({ type: 'answer', project: chosen, yes: true });
+      g.step();
+      const [won, lost] = chosen === 'gunners' ? ['military', 'science'] as const : ['science', 'military'] as const;
+      expect(g.state.people.running.map((r) => r.id)).toEqual([chosen]);
+      expect(g.state.people.trust).toEqual({ company: TRUST_START, colonists: TRUST_START, [won]: TRUST_START + TRUST_YES, [lost]: TRUST_START + TRUST_AGAINST });
+      expect(g.state.people.offer).toBeNull();
+    }
+  });
+
+  it('turning both down costs both, and neither insists', () => {
+    const g = colony();
+    offer(g, 'gunners', 'probe');
+    g.order({ type: 'answer', project: 'gunners', yes: false });
+    g.step();
+    expect(g.state.people.trust).toMatchObject({ military: TRUST_START + TRUST_NO, science: TRUST_START + TRUST_NO });
+    expect(g.state.people.running).toEqual([]);
+    expect(g.state.people.asked).toEqual(['gunners', 'probe']);
+  });
+
+  it('alone, please one group and annoy another; a no costs less than silence', () => {
     const g = colony();
     answer(g, 'gunners', true);
     expect(g.state.people.trust.military).toBe(TRUST_START + TRUST_YES);

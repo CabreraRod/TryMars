@@ -29,9 +29,10 @@ export const TRUST_HIGH = 75;
 export const TRUST_HIGH_END = 65;
 /** What the answer to a proposal does, and what comes of it. */
 export const TRUST_YES = 10;
+/** Who sees the other side get its way. */
 export const TRUST_AGAINST = -15;
 export const TRUST_NO = -10;
-/** A no pleases whoever was against it: every answer takes a side. */
+/** A no to a project that came alone pleases whoever was against it: every answer takes a side. */
 export const TRUST_NO_RIVAL = 10;
 /** No answer at all is worse than a no. */
 export const TRUST_SILENCE = -15;
@@ -104,18 +105,23 @@ export interface People {
   trust: Record<Faction, number>;
   /** 1 while a group trusts the player, -1 while it refuses, 0 otherwise. */
   stance: Record<Faction, number>;
-  /** The proposal waiting for an answer, and the tick it lapses. */
-  offer: { id: Project; until: number } | null;
+  /**
+   * What waits for an answer, and the tick it lapses: a project and, when somebody has one to set against it, the
+   * rival group's. Only one of the two can go ahead.
+   */
+  offer: { id: Project; rival: Project | null; until: number } | null;
   /** Tick of the next proposal; 0 = none planned yet. */
   next: number;
   /** Accepted ones: when each is settled, and the figure it is measured from. */
   running: { id: Project; end: number; from: number }[];
-  /** Every one put to the player so far. */
+  /** Those that will not be asked for again: accepted, turned down or left without an answer. One passed over for its rival may come back. */
   asked: Project[];
+  /** Those of the last proposal: nobody brings the same one twice running. */
+  last: Project[];
   /** How far listening has calmed the burrows (QUIET_CALM). */
   calm: number;
 }
 export function newPeople(): People {
   const all = (n: number): Record<Faction, number> => ({ science: n, military: n, company: n, colonists: n });
-  return { trust: all(TRUST_START), stance: all(0), offer: null, next: 0, running: [], asked: [], calm: 0 };
+  return { trust: all(TRUST_START), stance: all(0), offer: null, next: 0, running: [], asked: [], last: [], calm: 0 };
 }

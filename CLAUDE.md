@@ -135,7 +135,8 @@ enforced by CI (`.github/workflows/ci.yml`); a PR that breaks one does not merge
   (`canSabotage`, `SABOTAGE_TICKS`) instead of breaking them.
 - **The people** (Act 2): `engine/factions.ts` has the tables (`FACTION_SPECS`, `PROJECTS`, `TRUST_*`, `OFFER_*`) and `People`
   (`state.people`); the behaviour is in `Game`: `politics` (offers and ends), `answer`, `settleProject`, `sway` (the only way to
-  move trust), `trusts` / `refuses` / `runs` (what rules ask). A new project needs who is for and against it, its price and risk
+  move trust), `trusts` / `refuses` / `runs` (what rules ask). Proposals come in pairs (`offer.id`, `offer.rival`): the group most against a
+  project brings its own, one goes ahead, and the other may come back; one comes alone only when nobody else has any left. A new project needs who is for and against it, its price and risk
   stated on the card before the player decides, a rule it changes, and an end in `settleProject`. A refusal must never feed
   the shortage that caused it (greenhouses at half speed starved the colony further). The planner never answers a proposal:
   that is the player's part. What the planner does is keep a promise already made (`promise`, the `shelter` line in `wants`): one that

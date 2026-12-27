@@ -315,10 +315,10 @@ export function deriveAlerts(g: Game, mem?: AlertMemory): Alert[] {
     });
   }
   if (s.people.offer) {
-    const { id, until } = s.people.offer;
+    const { id, rival, until } = s.people.offer;
     add({
-      kind: 'proposal', severity: until - s.tick < 250 ? 'warn' : 'info', title: `${FACTION_SPECS[PROJECTS[id].by].name}: a proposal`,
-      detail: `${PROJECTS[id].title}. Answer in the Plan tab, ${sols(until - s.tick)} sol left`, count: 1, targets: [],
+      kind: 'proposal', severity: until - s.tick < 250 ? 'warn' : 'info', title: rival ? 'Two groups, one choice' : `${FACTION_SPECS[PROJECTS[id].by].name}: a proposal`,
+      detail: `${PROJECTS[id].title}${rival ? `, or ${PROJECTS[rival].title.toLowerCase()}` : ''}. Answer in the Plan tab, ${sols(until - s.tick)} sol left`, count: 1, targets: [],
     });
   }
   const no = FACTIONS.filter((f) => g.refuses(f));

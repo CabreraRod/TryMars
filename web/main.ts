@@ -583,20 +583,24 @@ function offerNow(id: Project): string {
   return `${game.promise(id, 0)!.have} kg on the shelves and ${g} greenhouse${g === 1 ? '' : 's'}. With two it can be done`;
 }
 
-/** The proposal waiting for an answer: everything needed to decide is on the card. */
+/** What waits for an answer: everything needed to decide is on the card. Two rival projects stand side by side, and one goes ahead. */
 function renderOffer() {
   const p = game.state.people;
   const el = $('offer');
   el.hidden = !p.offer;
   if (!p.offer) return;
-  const { id, until } = p.offer;
-  const sp = PROJECTS[id];
-  const why = game.canAccept(id);
+  const { id, rival, until } = p.offer;
   const line = (k: string, v: string) => (v ? `<div><dt>${k}</dt><dd>${esc(v)}.</dd></div>` : '');
-  setHtml(el, `<h3>${esc(FACTION_SPECS[sp.by].name)}: ${esc(sp.title.toLowerCase())}</h3><p class="ask">“${esc(sp.ask)}”</p>
-    <dl>${line('Gives', sp.gain)}${line('Costs', sp.cost)}${line('Risk', sp.risk)}${line('Now', offerNow(id))}${line('Against', `${FACTION_SPECS[sp.against].name}. A yes loses their trust, a no wins some of it`)}</dl>
-    <div class="actions"><button data-act="answer" data-p="${id}" data-v="1" ${why ? 'disabled' : ''} title="${esc(why ?? '')}">Go ahead</button><button data-act="answer" data-p="${id}" data-v="0">No</button>
-    <span class="muted">${why ? `${esc(why)}. ` : ''}${solsLeft(until)} to answer</span></div>`);
+  const option = (x: Project, other: Project | null) => {
+    const sp = PROJECTS[x];
+    const why = game.canAccept(x);
+    const loses = other ? `${FACTION_SPECS[PROJECTS[other].by].name} lose trust in you` : `${FACTION_SPECS[sp.against].name}. A yes loses their trust, a no wins some of it`;
+    return `<div class="option" data-project="${x}"><h3>${esc(FACTION_SPECS[sp.by].name)}: ${esc(sp.title.toLowerCase())}</h3><p class="ask">“${esc(sp.ask)}”</p>
+      <dl>${line('Gives', sp.gain)}${line('Costs', sp.cost)}${line('Risk', sp.risk)}${line('Now', offerNow(x))}${line('Against', other && PROJECTS[other].by === 'company' ? 'The company loses trust in you' : loses)}</dl>
+      <div class="actions"><button data-act="answer" data-p="${x}" data-v="1" ${why ? 'disabled' : ''} title="${esc(why ?? '')}">Go ahead</button>${why ? `<span class="muted">${esc(why)}</span>` : ''}</div></div>`;
+  };
+  setHtml(el, `${rival ? '<h3 class="either">Two proposals: only one can go ahead</h3>' : ''}${option(id, rival)}${rival ? option(rival, id) : ''}
+    <div class="actions"><button data-act="answer" data-p="${id}" data-v="0">${rival ? 'Neither' : 'No'}</button><span class="muted">${solsLeft(until)} to answer</span></div>`);
 }
 const solsLeft = (tick: number) => `${(Math.max(0, tick - game.state.tick) / TICKS_PER_SOL).toFixed(1)} sol`;
 
