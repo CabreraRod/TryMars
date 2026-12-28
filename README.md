@@ -74,8 +74,9 @@ ship lands.
   panels and batteries they got close enough to see → they go for the power. Play differently
   and they forget within a few sols.
 - **The people want different things.** Four groups live in the colony: scientists, soldiers, the company and the
-  colonists. About once a sol one of them brings a project; the card says what it gives, costs and risks, and who
-  is against it. A yes pleases them and annoys the other side, a no costs trust, and silence costs more. Some
+  colonists. About once a sol two rival groups bring a project each, and only one can go ahead; the card says
+  what each gives, costs and risks. Backing one wins its trust and loses the other's, turning both down costs both, and
+  silence costs more. The one you passed over may ask again. Some
   projects go wrong, and some are promises you have to keep. A group that stops trusting you refuses: no upgrades, no
   more armed robots, no parts with the second ship, or no new robots and weapon modules. One that trusts you gives more.
   The Colony tab shows where each stands. The robots never answer for you.

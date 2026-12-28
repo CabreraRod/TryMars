@@ -255,7 +255,7 @@ import {
   ADVANCE_METAL_KG, ADVANCE_PARTS, COLONISTS_HIGH_LOSS, COMPANY_HIGH_PARTS, FACTION_SPECS, GUNNERS_PCT, MILITARY_HIGH_PCT, MISTAKE_ONE_IN,
   OFFER_EVERY, OFFER_FIRST, OFFER_OPEN, OFFER_QUIET, PANTRY_KG, PROBE_ANGER, PROBE_POINTS, PROJECTS, PROJECT_IDS, QUIET_CALM, QUIET_POINTS, SCIENCE_HIGH_POINTS,
   STRIKE_ANGER, STRIKE_PCT, TRUST_AGAINST, TRUST_BROKEN, TRUST_DEATH, TRUST_HIGH, TRUST_HIGH_END, TRUST_KEPT, TRUST_LOW, TRUST_LOW_END, TRUST_NEST_MILITARY,
-  TRUST_NEST_SCIENCE, TRUST_NO, TRUST_SHORTAGE, TRUST_SILENCE, TRUST_STUDY, TRUST_YES, newPeople, type Faction, type People, type Project,
+  TRUST_NEST_SCIENCE, TRUST_NO, TRUST_NO_RIVAL, TRUST_SHORTAGE, TRUST_SILENCE, TRUST_STUDY, TRUST_YES, newPeople, type Faction, type People, type Project,
 } from './factions.ts';
 import {
   CONQUEST_ANGER, HOLD_TICKS, JOIN_ANGER, JOIN_W, LAST_ASSAULT, LAST_ASSAULT_DELAY, LISTEN_POINTS, LISTEN_TICKS, OPENINGS, OPENING_REVEAL, OPENING_SPACING, PACT_CALM, PATHS, TRUST_PATH_AGAINST, TRUST_PATH_FOR,
@@ -805,7 +805,7 @@ export function robotSpeed(r: Robot): number {
  * Version of the simulation rules. Bump it whenever a change can alter the
  * outcome of an existing order log (balance, rules, RNG use); saves record it.
  */
-export const GAME_VERSION = '0.16.0';
+export const GAME_VERSION = '0.17.0';
 
 export class Game {
   state: State;
@@ -2983,12 +2983,12 @@ export class Game {
   runs(p: Project): boolean {
     return this.state.people.running.some((r) => r.id === p);
   }
-  /** Turrets at work whose reach covers a habitat. */
-  turretsAtHome(): number {
+  /** Turrets whose reach covers a habitat: those at work, or those still being built. */
+  turretsAtHome(done = true): number {
     const homes = this.habitats().map(buildingCenter);
     let n = 0;
     for (const b of this.state.buildings) {
-      if (b.kind !== 'turret' || !b.built || !b.enabled) continue;
+      if (b.kind !== 'turret' || b.built !== done || !b.enabled) continue;
       const c = buildingCenter(b);
       if (homes.some((h) => dist2(h.x, h.y, c.x, c.y) <= TURRET_RANGE * TURRET_RANGE)) n++;
     }
@@ -3003,7 +3003,8 @@ export class Game {
   }
   /** Why the open proposal cannot be accepted now, or null if it can. */
   canAccept(p: Project): string | null {
-    if (this.state.people.offer?.id !== p) return 'Nobody is asking for that now';
+    const o = this.state.people.offer;
+    if (!o || (o.id !== p && o.rival !== p)) return 'Nobody is asking for that now';
     const l = this.lander();
     const parts = PROJECTS[p].parts;
     return parts && (!l || this.stock(l, 'parts') < parts) ? `Needs ${parts} parts at the lander` : null;
@@ -3027,6 +3028,8 @@ export class Game {
     if (p === 'strike') return !!this.strikeTarget();
     if (p === 'advance') return built('smelter');
     if (p === 'overdrive') return built('smelter') || built('electrolyzer');
+    // Nobody asks for full shelves in front of full shelves.
+    if (p === 'pantry') return this.habitats().length > 0 && this.promise(p, 0)!.have < PANTRY_KG;
     return this.habitats().length > 0;
   }
 
@@ -3051,44 +3054,71 @@ export class Game {
     const s = this.state;
     const p = s.people;
     for (const r of [...p.running]) {
-      if (s.tick < r.end) continue;
+      // A promise is kept the moment it is met; anything else runs its time.
+      const goal = this.promise(r.id, r.from);
+      if (s.tick < r.end && !(goal && goal.have >= goal.need)) continue;
       p.running = p.running.filter((x) => x !== r);
       this.settleProject(r.id, r.from);
     }
     if (p.offer && s.tick >= p.offer.until) {
-      const { by, title } = PROJECTS[p.offer.id];
+      const { id, rival } = p.offer;
       p.offer = null;
-      this.event('warn', `${FACTION_SPECS[by].name}: "${title}" never got an answer.`);
-      this.sway(by, TRUST_SILENCE);
+      for (const x of rival ? [id, rival] : [id]) {
+        p.asked.push(x);
+        const { by, title } = PROJECTS[x];
+        this.event('warn', `${FACTION_SPECS[by].name}: "${title}" never got an answer.`);
+        this.sway(by, TRUST_SILENCE);
+      }
     }
     if (p.next === 0) p.next = s.tick + OFFER_FIRST;
     if (s.tick < p.next || p.offer || (s.act === 2 && s.tick >= CREW2_TICK - OFFER_QUIET)) return;
     p.next = s.tick + OFFER_EVERY;
-    // Whoever has asked least goes first; between them, chance.
+    // Whoever has been given least goes first; between them, chance. Then the group most against it brings its own.
     const times = (f: Faction) => p.asked.filter((x) => PROJECTS[x].by === f).length;
-    const open = PROJECT_IDS.filter((x) => !p.asked.includes(x) && this.worthAsking(x));
+    const left = PROJECT_IDS.filter((x) => !p.asked.includes(x) && !this.runs(x) && this.worthAsking(x));
+    const fresh = left.filter((x) => !p.last.includes(x));
+    const open = fresh.length ? fresh : left;
     if (!open.length) return;
     const least = open.reduce((m, x) => Math.min(m, times(PROJECTS[x].by)), 99);
     const pool = open.filter((x) => times(PROJECTS[x].by) === least);
     const id = pool[this.rng.int(pool.length)];
-    p.offer = { id, until: s.tick + OFFER_OPEN };
-    p.asked.push(id);
-    this.event('info', `${FACTION_SPECS[PROJECTS[id].by].name} have a proposal: "${PROJECTS[id].title}".`);
+    const { by, against, title } = PROJECTS[id];
+    const others = left.filter((x) => PROJECTS[x].by !== by);
+    const foes = others.filter((x) => PROJECTS[x].by === against);
+    const set = foes.length ? foes : others;
+    const rival = set.length ? set[this.rng.int(set.length)] : null;
+    p.offer = { id, rival, until: s.tick + OFFER_OPEN };
+    p.last = rival ? [id, rival] : [id];
+    this.event('info', rival
+      ? `Two proposals, and only one can go ahead: "${title}" (${FACTION_SPECS[by].name}) or "${PROJECTS[rival].title}" (${FACTION_SPECS[PROJECTS[rival].by].name}).`
+      : `${FACTION_SPECS[by].name}: a proposal, "${title}".`);
   }
 
   private answer(id: Project, yes: boolean): void {
     const s = this.state;
     const p = s.people;
-    if (p.offer?.id !== id) return;
+    const o = p.offer;
+    if (!o || (o.id !== id && o.rival !== id)) return;
+    const other = o.id === id ? o.rival : o.id;
     const { by, against, title, parts, ticks } = PROJECTS[id];
     if (!yes) {
       p.offer = null;
+      if (other) {
+        // Neither: nobody is pleased, and nobody insists.
+        p.asked.push(id, other);
+        this.event('info', `You turned down both "${title}" and "${PROJECTS[other].title}".`);
+        this.sway(PROJECTS[other].by, TRUST_NO);
+        return this.sway(by, TRUST_NO);
+      }
+      p.asked.push(id);
       this.event('info', `You turned down "${title}".`);
+      this.sway(against, TRUST_NO_RIVAL);
       return this.sway(by, TRUST_NO);
     }
     const why = this.canAccept(id);
     if (why) return this.event('warn', why);
     p.offer = null;
+    p.asked.push(id);
     const l = this.lander();
     if (l) {
       if (parts) this.ledger.post('parts', bAcc(l), 'projects', parts);
@@ -3098,7 +3128,7 @@ export class Game {
     s.stats.projects++;
     this.event('good', `"${title}" goes ahead.`);
     this.sway(by, TRUST_YES);
-    this.sway(against, TRUST_AGAINST);
+    this.sway(other ? PROJECTS[other].by : against, TRUST_AGAINST);
   }
 
   /** What comes of a project when its time is up. */
@@ -3251,6 +3281,7 @@ export class Game {
     }
     // The groups may bring back what they asked for before.
     s.people.asked = [];
+    s.people.last = [];
     s.people.next = s.tick + OFFER_FIRST;
     this.event('good', `The second crew is safe and its arrival assault is beaten: ${s.crew.colonists} colonists live on Mars. Act 2 complete!`);
     this.event('bad', `The ground has opened in ${list.length} places, and something under it is pulsing. Every burrow has gone still.`);

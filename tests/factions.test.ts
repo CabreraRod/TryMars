@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { ALL_WAVES, BUILDINGS, CREW2_PARTS, CREW2_TICK, LIFE_PERIOD, NEST_HP, TICKS_PER_SOL } from '../engine/constants.ts';
 import {
   ADVANCE_METAL_KG, ADVANCE_PARTS, COMPANY_HIGH_PARTS, FACTIONS, OFFER_FIRST, OFFER_OPEN, PROJECTS, PROJECT_IDS, QUIET_CALM, TRUST_AGAINST, TRUST_BROKEN,
-  TRUST_KEPT, TRUST_NO, TRUST_SILENCE, TRUST_START, TRUST_YES, type Faction, type Project,
+  TRUST_KEPT, TRUST_NO, TRUST_NO_RIVAL, TRUST_SILENCE, TRUST_START, TRUST_YES, type Faction, type Project,
 } from '../engine/factions.ts';
 import { Game, bAcc, type Building } from '../engine/game.ts';
+import { planColony } from '../engine/planner.ts';
 import { deriveAlerts } from '../web/alertRules.ts';
 
 /** A quiet colony at the start of Act 2: crew at home, burrows known, robots told to do nothing. */
@@ -29,8 +30,8 @@ function put(g: Game, kind: Building['kind'], dx: number, dy: number): Building 
   return b;
 }
 const steps = (g: Game, n: number) => { for (let i = 0; i < n; i++) { g.step(); expect(g.ledger.audit()).toEqual([]); } };
-function offer(g: Game, id: Project): void {
-  g.state.people.offer = { id, until: g.state.tick + OFFER_OPEN };
+function offer(g: Game, id: Project, rival: Project | null = null): void {
+  g.state.people.offer = { id, rival, until: g.state.tick + OFFER_OPEN };
   g.state.people.next = 1_000_000; // nothing else is put to the player
 }
 function answer(g: Game, id: Project, yes: boolean): void {
@@ -54,12 +55,12 @@ describe('proposals', () => {
   it('come in Act 2, one at a time, and lapse without an answer', () => {
     const g = colony();
     steps(g, OFFER_FIRST + 1);
-    const id = g.state.people.offer!.id;
+    const { id, rival } = g.state.people.offer!;
     expect(deriveAlerts(g).some((a) => a.kind === 'proposal')).toBe(true);
     steps(g, OFFER_OPEN + 1);
     expect(g.state.people.offer).toBeNull();
-    expect(g.state.people.trust[PROJECTS[id].by]).toBe(TRUST_START + TRUST_SILENCE);
-    expect(g.state.people.asked).toEqual([id]);
+    for (const p of [id, rival!]) expect(g.state.people.trust[PROJECTS[p].by]).toBe(TRUST_START + TRUST_SILENCE);
+    expect(g.state.people.asked).toEqual([id, rival]);
   });
 
   it('never come before Act 2', () => {
@@ -73,13 +74,57 @@ describe('proposals', () => {
     expect(g.state.people.asked).toEqual([]);
   });
 
-  it('please one group and annoy another; a no costs less than silence', () => {
+  it('come in pairs from different groups, the rival first, and never the same one twice running', () => {
+    const g = colony();
+    put(g, 'turret', 4, 0);
+    put(g, 'smelter', 4, 3);
+    let last: Project[] = [];
+    for (let i = 0; i < 4; i++) {
+      g.state.people.next = g.state.tick + 1;
+      steps(g, 2);
+      const { id, rival } = g.state.people.offer!;
+      expect(PROJECTS[rival!].by).not.toBe(PROJECTS[id].by);
+      if (i === 0) expect(PROJECTS[rival!].by).toBe(PROJECTS[id].against);
+      expect(last).not.toContain(id);
+      last = [id, rival!];
+      g.order({ type: 'answer', project: id, yes: true });
+      g.step();
+      expect(g.state.people.asked).toContain(id);
+      expect(g.state.people.asked).not.toContain(rival);
+    }
+  });
+
+  it('only one of a pair goes ahead: the other group loses trust, and nobody else does', () => {
+    for (const chosen of ['gunners', 'probe'] as const) {
+      const g = colony();
+      offer(g, 'gunners', 'probe');
+      g.order({ type: 'answer', project: chosen, yes: true });
+      g.step();
+      const [won, lost] = chosen === 'gunners' ? ['military', 'science'] as const : ['science', 'military'] as const;
+      expect(g.state.people.running.map((r) => r.id)).toEqual([chosen]);
+      expect(g.state.people.trust).toEqual({ company: TRUST_START, colonists: TRUST_START, [won]: TRUST_START + TRUST_YES, [lost]: TRUST_START + TRUST_AGAINST });
+      expect(g.state.people.offer).toBeNull();
+    }
+  });
+
+  it('turning both down costs both, and neither insists', () => {
+    const g = colony();
+    offer(g, 'gunners', 'probe');
+    g.order({ type: 'answer', project: 'gunners', yes: false });
+    g.step();
+    expect(g.state.people.trust).toMatchObject({ military: TRUST_START + TRUST_NO, science: TRUST_START + TRUST_NO });
+    expect(g.state.people.running).toEqual([]);
+    expect(g.state.people.asked).toEqual(['gunners', 'probe']);
+  });
+
+  it('alone, please one group and annoy another; a no costs less than silence', () => {
     const g = colony();
     answer(g, 'gunners', true);
     expect(g.state.people.trust.military).toBe(TRUST_START + TRUST_YES);
     expect(g.state.people.trust.science).toBe(TRUST_START + TRUST_AGAINST);
     answer(g, 'pantry', false);
     expect(g.state.people.trust.colonists).toBe(TRUST_START + TRUST_NO);
+    expect(g.state.people.trust.company).toBe(TRUST_START + TRUST_NO_RIVAL);
     expect(TRUST_NO).toBeGreaterThan(TRUST_SILENCE);
   });
 
@@ -207,6 +252,28 @@ describe('what the projects do', () => {
     expect(g.promise('shelter', g.state.people.running[0].from)).toEqual({ have: 0, need: 1 });
     put(g, 'turret', -7, 3);
     expect(g.promise('shelter', g.state.people.running[0].from)).toEqual({ have: 1, need: 1 });
+  });
+
+  it('a promise is kept the moment it is met, not on its last day', () => {
+    const g = colony();
+    answer(g, 'shelter', true);
+    put(g, 'turret', -4, 6);
+    g.step();
+    expect(g.runs('shelter')).toBe(false);
+    expect(g.state.people.trust.colonists).toBe(TRUST_START + TRUST_YES + TRUST_KEPT);
+  });
+
+  it('the robots build the turret that was promised, where it covers the habitat', () => {
+    const g = colony();
+    const asked = () => planColony(g).orders.find((o) => o.why === 'We promised a turret by the door')?.order;
+    expect(asked()).toBeUndefined();
+    answer(g, 'shelter', true);
+    const o = asked();
+    expect(o).toMatchObject({ type: 'place', kind: 'turret' });
+    g.order(o!);
+    g.step();
+    expect(g.turretsAtHome(false)).toBe(1);
+    expect(asked()).toBeUndefined(); // one is on its way
   });
 
   it('people at the turrets make them hit harder, while it lasts', () => {
